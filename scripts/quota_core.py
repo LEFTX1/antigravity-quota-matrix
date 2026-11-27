@@ -543,6 +543,7 @@ def _check_due(st, now, toasts):
                 f.pop("api_fraction", None)
                 f.pop("api_reset", None)
         we = acct.get("weekly_exhausted")
+        we_fired = False
         if we and now >= float(we.get("reset") or 0):
             w_reset = float(we.get("reset") or 0)
             acct.pop("weekly_exhausted", None)
@@ -551,6 +552,18 @@ def _check_due(st, now, toasts):
             text = f"{email} 的周额度已刷新{when}"
             _add_event(st, now, "reset", email, text)
             toasts.append(("周额度已刷新", text, "info", "reset"))
+            we_fired = True
+        wi = acct.get("weekly_info")
+        if wi and now >= float(wi.get("reset") or 0):
+            wi_reset = float(wi.get("reset") or 0)
+            acct.pop("weekly_info", None)
+            already_due = we_fired or any(abs(r - wi_reset) < 5 for _, r in due)
+            if not already_due and float(wi.get("fraction", 1.0)) < FULL_THRESHOLD:
+                late = now - wi_reset > 90
+                when = f"（{_fmt_dt(wi_reset)} 已刷新）" if late else ""
+                text = f"{email} 的周额度已刷新{when}"
+                _add_event(st, now, "reset", email, text)
+                toasts.append(("周额度已刷新", text, "info", "reset"))
 
 
 def _apply_record(st, parsed, now, toasts):
@@ -632,6 +645,19 @@ def _apply_record(st, parsed, now, toasts):
     for fam in acct["families"].values():
         fam["updated"] = now
 
+    wk_fams = [
+        nf for key, nf in parsed["families"].items()
+        if is_gemini_label(nf.get("label") or key)
+        and nf.get("window") == "weekly"
+        and float(nf.get("reset") or 0) > now
+    ]
+    if wk_fams:
+        acct["weekly_info"] = {
+            "fraction": min(float(nf.get("api_fraction", nf.get("fraction", 0))) for nf in wk_fams),
+            "reset": min(float(nf.get("api_reset", nf.get("reset", 0))) for nf in wk_fams),
+            "updated": now,
+        }
+
 
 def tick(do_notify=True):
     """读一次当前账号额度 + 检查所有账号到点刷新（网络请求不占用状态锁）。返回最新 state。"""
@@ -685,6 +711,11 @@ def next_due(st, now=None):
             wr = float(we.get("reset") or 0)
             if wr and (best is None or wr < best):
                 best = wr
+        wi = acct.get("weekly_info")
+        if wi:
+            wr = float(wi.get("reset") or 0)
+            if wr and float(wi.get("fraction", 1.0)) < FULL_THRESHOLD and (best is None or wr < best):
+                best = wr
     return best
 
 
@@ -718,6 +749,26 @@ def get_snapshot(st=None):
                 "ts_ms": int(float(we.get("ts") or 0) * 1000),
                 "reset_ms": int(float(we.get("reset") or 0) * 1000),
             }
+        wi = a.get("weekly_info")
+        wi_snap = None
+        if wi and float(wi.get("reset") or 0) > now:
+            wi_snap = {
+                "fraction": float(wi.get("fraction", 0.0)),
+                "reset_ms": int(float(wi.get("reset") or 0) * 1000),
+                "updated_ms": int(float(wi.get("updated") or 0) * 1000),
+            }
+        else:
+            now_ms = int(now * 1000)
+            wk_gem = [
+                f for f in fams.values()
+                if is_gemini_label(f.get("label")) and f.get("window") == "weekly" and f.get("reset_ms", 0) > now_ms
+            ]
+            if wk_gem:
+                wi_snap = {
+                    "fraction": min(float(f.get("fraction", 0.0)) for f in wk_gem),
+                    "reset_ms": min(int(f.get("reset_ms", 0)) for f in wk_gem),
+                    "updated_ms": max(int(f.get("updated_ms", 0)) for f in wk_gem),
+                }
         accounts.append({
             "email": email,
             "name": a.get("name", ""),
@@ -725,6 +776,7 @@ def get_snapshot(st=None):
             "is_current": email == st.get("current"),
             "manual_exhausted": bool(a.get("manual_exhausted")),
             "weekly_exhausted": we_snap,
+            "weekly_info": wi_snap,
             "last_seen_ms": int((a.get("last_seen") or 0) * 1000),
             "first_seen_ms": int((a.get("first_seen") or 0) * 1000),
             "credits": a.get("credits") or {},
@@ -772,6 +824,16 @@ def summary_text(snap):
         we = a.get("weekly_exhausted")
         if we and we.get("reset_ms", 0) > now:
             parts.append(f"周额度已用完（距刷新 {_fmt_dh((we['reset_ms'] - now) / 1000)}）")
+        else:
+            wi = a.get("weekly_info")
+            has_gem_wk = any(
+                is_gemini_label(f.get("label")) and f.get("window") == "weekly" and f.get("reset_ms", 0) > now
+                for f in a["families"].values()
+            )
+            if wi and wi.get("reset_ms", 0) > now and not has_gem_wk:
+                parts.append(
+                    f"已记住周刷新（上次余 {wi['fraction'] * 100:.0f}%，{_fmt_dh((wi['reset_ms'] - now) / 1000)} 后刷新）"
+                )
         lines.append(("▶ " if a["is_current"] else "  ") + a["email"] + "：" + "；".join(parts))
     return "\n".join(lines)
 
