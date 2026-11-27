@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "quota-matrix",
+  "displayName": "额度矩阵",
+  "version": "1.1.0",
+  "description": "多账号 Google Antigravity 模型额度监控看板（额度矩阵）：自动记录各账号 5h 额度与实时倒计时，支持手动标注 5h / 每周额度已用完（距刷新 day/h）及到点弹窗提醒。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开额度矩阵看板",
+    "查看各账号额度还有多少、什么时候刷新",
+    "标注当前账号一周额度已用完并设置刷新倒计时"
+  ],
+  "author": {
+    "name": "LEFTX1",
+    "url": "https://github.com/LEFTX1"
+  },
+  "homepage": "https://github.com/LEFTX1/antigravity-quota-matrix",
+  "repository": "https://github.com/LEFTX1/antigravity-quota-matrix",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "quota",
+    "quota-matrix",
+    "gemini",
+    "mcp-app",
+    "countdown",
+    "monitor",
+    "multi-account"
+  ]
+}

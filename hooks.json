@@ -1,0 +1,10 @@
+{
+  "quota-matrix": {
+    "SessionStart": [
+      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 20 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 20 }
+    ]
+  }
+}
