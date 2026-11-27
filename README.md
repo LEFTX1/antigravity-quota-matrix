@@ -75,6 +75,29 @@ python -m pip install mcp
 
 ---
 
+## 支持作者 / Sponsor
+
+如果这个插件对你有帮助，欢迎请作者喝杯咖啡 ☕
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="./docs/alipay.jpg" width="220" alt="支付宝 Alipay" />
+        <br />
+        <sub><b>支付宝 (Alipay)</b></sub>
+      </td>
+      <td align="center">
+        <img src="./docs/wechat.png" width="220" alt="微信支付 WeChat Pay" />
+        <br />
+        <sub><b>微信支付 (WeChat Pay)</b></sub>
+      </td>
+    </tr>
+  </table>
+</p>
+
+---
+
 ## License
 
 [MIT](./LICENSE)
