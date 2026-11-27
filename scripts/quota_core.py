@@ -160,10 +160,10 @@ def mark_exhausted(email=None, hours=5.0):
         fams = acct.setdefault("families", {})
         gem_keys = [k for k, f in fams.items() if is_gemini_label(f.get("label") or k)]
 
-        # 保留现有尚未到点的最早刷新时间，否则按 5h 窗口推算
+        # 保留现有尚未到点的最早 5h 刷新时间（不采纳超过 30h 的周刷新时间），否则按 5h 窗口推算
         future_resets = [
             float(f["reset"]) for k in gem_keys
-            if (f := fams[k]).get("reset") and float(f["reset"]) > now
+            if (f := fams[k]).get("reset") and 0 < float(f["reset"]) - now <= 30 * 3600
         ]
         target_reset = min(future_resets) if future_resets else (now + float(hours) * 3600)
 
@@ -173,10 +173,12 @@ def mark_exhausted(email=None, hours=5.0):
                 "models": ["Gemini"],
                 "fraction": 0.0,
                 "reset": target_reset,
+                "window": "5h",
                 "announced": None,
                 "updated": now,
                 "api_fraction": 1.0,
                 "api_reset": 0.0,
+                "api_window": "5h",
             }
         else:
             for k in gem_keys:
@@ -185,8 +187,11 @@ def mark_exhausted(email=None, hours=5.0):
                     f["api_fraction"] = f.get("fraction", 0.0)
                 if "api_reset" not in f:
                     f["api_reset"] = f.get("reset", 0.0)
+                if "api_window" not in f:
+                    f["api_window"] = f.get("window", "5h")
                 f["fraction"] = 0.0
                 f["reset"] = target_reset
+                f["window"] = "5h"
                 f["announced"] = None
                 f["updated"] = now
 
@@ -221,6 +226,8 @@ def clear_manual_exhausted(email=None):
                 f["fraction"] = f.pop("api_fraction")
             if "api_reset" in f:
                 f["reset"] = f.pop("api_reset")
+            if "api_window" in f:
+                f["window"] = f.pop("api_window")
             f["updated"] = now
         _add_event(st, now, "start", email, f"已取消 {email} 的手动用完标记")
         save_state(st)
@@ -433,6 +440,7 @@ def parse_status(d):
     info = plan.get("planInfo") or {}
     tier = u.get("userTier") or {}
     fams = {}
+    now = time.time()
     for m in (u.get("cascadeModelConfigData") or {}).get("clientModelConfigs") or []:
         q = m.get("quotaInfo")
         if not q:
@@ -441,17 +449,21 @@ def parse_status(d):
         key = LEVEL_RE.sub("", label).strip() or label
         frac = float(q.get("remainingFraction") or 0.0)
         reset = _iso_to_epoch(q.get("resetTime")) if q.get("resetTime") else 0.0
-        # 只保留 5 小时窗口（≤30 小时后刷新）；跳过每周额度
-        if reset and reset - time.time() > 30 * 3600:
-            continue
+        win = "weekly" if (reset and reset - now > 30 * 3600) else "5h"
         f = fams.get(key)
         if f is None:
-            fams[key] = {"label": key, "models": [label], "fraction": frac, "reset": reset}
+            fams[key] = {"label": key, "models": [label], "fraction": frac, "reset": reset, "window": win}
         else:
             f["models"].append(label)
-            f["fraction"] = min(f["fraction"], frac)
+            if frac < f["fraction"]:
+                f["fraction"] = frac
+                if win == "weekly":
+                    f["window"] = "weekly"
             if reset and (not f["reset"] or reset < f["reset"]):
                 f["reset"] = reset
+                f["window"] = win
+            elif reset and f["reset"] == reset and win == "weekly":
+                f["window"] = "weekly"
     credits = {
         "prompt": plan.get("availablePromptCredits"),
         "prompt_max": info.get("monthlyPromptCredits"),
@@ -566,6 +578,7 @@ def _apply_record(st, parsed, now, toasts):
     for key, nf in parsed["families"].items():
         nf["api_fraction"] = nf["fraction"]
         nf["api_reset"] = nf["reset"]
+        nf["api_window"] = nf.get("window", "5h")
         if me and is_gemini_label(nf.get("label") or key):
             pf = acct["families"].get(key) or {}
             prev_api = float(pf.get("api_fraction", pf.get("fraction", 1.0)))
@@ -593,12 +606,12 @@ def _apply_record(st, parsed, now, toasts):
         _add_event(st, now, "reset", email, text)
         toasts.append(("额度已刷新", text, "info", "reset"))
 
-    # 保持手动用完覆盖：沿用更早的未来 reset（或保留手动 5h reset）
+    # 保持手动用完覆盖：沿用更早的未来 5h reset（或保留手动 5h reset）
     if me:
         m_reset = float(me.get("reset") or 0)
         api_resets = [
             float(nf["reset"]) for key, nf in parsed["families"].items()
-            if is_gemini_label(nf.get("label") or key) and nf.get("reset") and float(nf["reset"]) > now and nf.get("fraction", 1.0) < FULL_THRESHOLD
+            if is_gemini_label(nf.get("label") or key) and nf.get("reset") and 0 < float(nf["reset"]) - now <= 30 * 3600 and nf.get("fraction", 1.0) < FULL_THRESHOLD
         ]
         eff_reset = min(api_resets) if api_resets else m_reset
         me["reset"] = eff_reset
@@ -607,6 +620,7 @@ def _apply_record(st, parsed, now, toasts):
                 pf = acct["families"].get(key) or {}
                 nf["fraction"] = 0.0
                 nf["reset"] = eff_reset
+                nf["window"] = "5h"
                 if pf.get("reset") != eff_reset:
                     nf["announced"] = None
 
@@ -691,6 +705,11 @@ def get_snapshot(st=None):
                 "fraction": f.get("fraction", 0),
                 "reset_ms": int((f.get("reset") or 0) * 1000),
                 "updated_ms": int((f.get("updated") or 0) * 1000),
+                "window": f.get("window") or (
+                    "weekly"
+                    if (f.get("reset") and f.get("updated") and (float(f["reset"]) - float(f["updated"])) > 30 * 3600)
+                    else "5h"
+                ),
             }
         we = a.get("weekly_exhausted")
         we_snap = None
@@ -736,14 +755,17 @@ def summary_text(snap):
     for a in snap["accounts"]:
         pools = {}
         for f in a["families"].values():
-            pools.setdefault((round(f["fraction"], 3), f["reset_ms"]), []).append(f["label"])
+            pools.setdefault((round(f["fraction"], 3), f["reset_ms"], f.get("window", "5h")), []).append(f["label"])
         parts = []
-        for (frac, reset), names in pools.items():
+        for (frac, reset, win), names in pools.items():
+            prefix = "周限 " if win == "weekly" else ""
             if reset and reset <= now:
                 state = "已刷新"
+            elif reset and reset - now >= 24 * 3600 * 1000:
+                state = f"{prefix}{_fmt_dh((reset - now) / 1000)} 后刷新"
             elif reset:
                 m = int((reset - now) / 60000)
-                state = f"{m // 60}h{m % 60:02d}m 后刷新"
+                state = f"{prefix}{m // 60}h{m % 60:02d}m 后刷新"
             else:
                 state = "无刷新时间"
             parts.append(f"{_short(names, 2)} 剩余 {frac * 100:.0f}%（{state}）")
