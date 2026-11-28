@@ -16,7 +16,6 @@
     confirmDel: null,
     flipKey: "",
     lastDigest: "",
-    tickIdx: 0,
     themeMode: "auto",
     themeDirty: false,
     hostTheme: "dark",
@@ -27,7 +26,6 @@
     privacyMode: false,
     privacyDirty: false,
     settingsOpen: false,
-    logModalOpen: false,
     aliasModalEmail: "",
     aliasInput: ""
   };
@@ -302,7 +300,6 @@
           <div class="cc-group">
             <button type="button" class="btn" id="btn-test-toast">测试弹窗</button>
             <button type="button" class="btn" id="btn-export-md">导出简报</button>
-            <button type="button" class="btn" id="btn-open-logs">动态</button>
           </div>
         </div>
       </section>`;
@@ -631,25 +628,7 @@
       </article>`;
   }
 
-  function renderFooter(snap, pmap) {
-    const evs = snap.events || [];
-    const cur = evs.length ? evs[S.tickIdx % evs.length] : null;
-    const pollSec = snap.config?.poll_interval || 30;
-    const txt = cur ? maskText(cur.text, pmap) : "全自动实时监控中";
-    return `
-      <footer class="foot-bar" id="btn-footer-logs" data-tip="点击查看最近动态">
-        <div class="foot-left">
-          <span class="ev-dot ${cur ? esc(cur.type) : ""}"></span>
-          <span class="foot-msg" id="ticker-text">${esc(txt)}</span>
-        </div>
-        <div class="foot-right">
-          <span id="ticker-time">${cur ? fmtTime(cur.ts_ms) : ""}</span>
-          <span>· Hook · ${pollSec >= 60 ? `${pollSec / 60}m` : `${pollSec}s`}</span>
-        </div>
-      </footer>`;
-  }
-
-  function renderModals(pmap) {
+  function renderModals() {
     if (S.aliasModalEmail && !S.privacyMode) {
       modalRoot.innerHTML = `
         <div class="modal-backdrop" id="modal-backdrop">
@@ -663,33 +642,6 @@
             <div class="modal-actions">
               <button type="button" class="btn" id="btn-modal-close-2">取消</button>
               <button type="button" class="btn primary" id="btn-alias-save">保存</button>
-            </div>
-          </div>
-        </div>`;
-      return;
-    }
-
-    if (S.logModalOpen && S.snap) {
-      const evs = (S.snap.events || []).slice(0, 25);
-      modalRoot.innerHTML = `
-        <div class="modal-backdrop" id="modal-backdrop">
-          <div class="modal-dialog">
-            <div class="modal-head">
-              <span class="modal-title">最近动态</span>
-              <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
-            </div>
-            <div class="log-list">
-              ${evs.length ? evs.map((ev) => {
-                const line = maskText(ev.text, pmap);
-                return `
-                  <div class="log-row">
-                    <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1">
-                      <span class="ev-dot ${esc(ev.type)}"></span>
-                      <span class="log-txt" title="${esc(line)}">${esc(line)}</span>
-                    </div>
-                    <span style="color:var(--fg-muted);font-size:10.5px;flex-shrink:0">${fmtTime(ev.ts_ms)}</span>
-                  </div>`;
-              }).join("") : '<div style="text-align:center;color:var(--fg-muted);padding:16px">暂无动态</div>'}
             </div>
           </div>
         </div>`;
@@ -752,13 +704,12 @@
         ${snap.error && !snap.connected ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}">${ico("alert", 13)}<span>${esc(maskText(snap.error, pmap))}</span></div>` : ""}
         ${S.err ? `<div class="banner">${ico("alert", 13)}<span>${esc(maskText(S.err, pmap))}</span></div>` : ""}
         ${mainBody}
-        ${renderFooter(snap, pmap)}
       </div>
       <div id="ag-toast" class="ag-toast" role="status" aria-live="polite"></div>`;
 
     S.flipKey = computeFlipKey(snap, now);
     convertTitles(root);
-    renderModals(pmap);
+    renderModals();
   }
 
   // ── Smart Floating Tooltip ───────────────────────────────────────────────
@@ -922,25 +873,7 @@
     });
   }
 
-  function rotateTicker() {
-    const evs = S.snap?.events || [];
-    if (evs.length < 2) return;
-    const txt = document.getElementById("ticker-text");
-    const tm = document.getElementById("ticker-time");
-    if (!txt || !tm) return;
-    S.tickIdx = (S.tickIdx + 1) % evs.length;
-    const ev = evs[S.tickIdx];
-    const pmap = buildPrivacyMap(S.snap);
-    txt.textContent = maskText(ev.text, pmap);
-    tm.textContent = fmtTime(ev.ts_ms);
-  }
-
   root.addEventListener("click", async (e) => {
-    if (e.target.closest("#btn-footer-logs")) {
-      S.logModalOpen = true;
-      renderModals(buildPrivacyMap(S.snap));
-      return;
-    }
     const btn = e.target.closest("button");
     if (!btn) return;
 
@@ -991,11 +924,6 @@
       showToast("已发送测试弹窗");
       return;
     }
-    if (btn.id === "btn-open-logs") {
-      S.logModalOpen = true;
-      renderModals(buildPrivacyMap(S.snap));
-      return;
-    }
     if (btn.id === "btn-export-md" && S.snap) {
       const md = buildMarkdownReport(S.snap);
       try {
@@ -1034,7 +962,7 @@
       const target = (S.snap?.accounts || []).find((a) => a.email === btn.dataset.aliasEdit);
       S.aliasModalEmail = btn.dataset.aliasEdit;
       S.aliasInput = target?.alias || "";
-      renderModals(buildPrivacyMap(S.snap));
+      renderModals();
       setTimeout(() => {
         const inp = document.getElementById("alias-input");
         if (inp) { inp.focus(); inp.select(); }
@@ -1060,14 +988,14 @@
 
   modalRoot.addEventListener("click", async (e) => {
     if (e.target.id === "modal-backdrop" || e.target.id === "btn-modal-close" || e.target.id === "btn-modal-close-2") {
-      S.aliasModalEmail = ""; S.logModalOpen = false;
-      renderModals(buildPrivacyMap(S.snap));
+      S.aliasModalEmail = "";
+      renderModals();
       return;
     }
     if (e.target.id === "btn-alias-save" && S.aliasModalEmail) {
       const email = S.aliasModalEmail;
       const val = document.getElementById("alias-input")?.value || "";
-      S.aliasModalEmail = ""; renderModals(buildPrivacyMap(S.snap));
+      S.aliasModalEmail = ""; renderModals();
       await callTool("set_account_meta", { email, alias: val });
       showToast("备注已保存");
     }
@@ -1076,14 +1004,14 @@
   modalRoot.addEventListener("keydown", (e) => {
     if (e.target.id === "alias-input") {
       if (e.key === "Enter") { e.preventDefault(); document.getElementById("btn-alias-save")?.click(); }
-      else if (e.key === "Escape") { e.preventDefault(); S.aliasModalEmail = ""; renderModals(buildPrivacyMap(S.snap)); }
+      else if (e.key === "Escape") { e.preventDefault(); S.aliasModalEmail = ""; renderModals(); }
     }
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && (S.aliasModalEmail || S.logModalOpen)) {
-      S.aliasModalEmail = ""; S.logModalOpen = false;
-      renderModals(buildPrivacyMap(S.snap));
+    if (e.key === "Escape" && S.aliasModalEmail) {
+      S.aliasModalEmail = "";
+      renderModals();
     }
   });
 
@@ -1116,7 +1044,6 @@
     await pollSnapshot();
     setInterval(pollSnapshot, 3000);
     setInterval(tickClocks, 1000);
-    setInterval(rotateTicker, 5000);
   })().catch((e) => {
     S.err = String(e?.message || e);
     render();

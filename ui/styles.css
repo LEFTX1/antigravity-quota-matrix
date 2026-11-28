@@ -497,21 +497,6 @@ button.ico-act.danger {
   font-size: 10.5px; color: var(--fg-muted); padding: 0 2px;
 }
 
-/* ── Footer ─────────────────────────────────────────────────────────────── */
-.foot-bar {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-  padding: 6px 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 11px; color: var(--fg-muted); cursor: pointer; transition: border-color .14s;
-}
-.foot-bar:hover { border-color: var(--border-strong); }
-.foot-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
-.ev-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; background: var(--fg-muted); }
-.ev-dot.reset { background: var(--ok); }
-.ev-dot.switch { background: var(--accent); }
-.ev-dot.exhaust, .ev-dot.low_warn { background: var(--danger); }
-.foot-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--fg); }
-.foot-right { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; }
-
 /* ── Modals, Toast & Tooltip ────────────────────────────────────────────── */
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 999;
@@ -533,13 +518,6 @@ button.ico-act.danger {
 }
 .modal-input:focus { border-color: var(--accent); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.log-list { display: flex; flex-direction: column; gap: 5px; }
-.log-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 6px 9px; border-radius: 8px; background: var(--surface-sub); border: 1px solid var(--border);
-  font-size: 11px;
-}
-.log-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 500; }
 
 .ag-toast {
   position: fixed; bottom: 14px; left: 50%; transform: translate(-50%, 14px); z-index: 9998;
