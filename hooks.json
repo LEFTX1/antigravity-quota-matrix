@@ -1,16 +1,13 @@
 {
   "quota-matrix": {
     "SessionStart": [
-      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 5 }
+      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 3 }
     ],
     "PreInvocation": [
-      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 5 }
-    ],
-    "PostInvocation": [
-      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 5 }
+      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 2 }
     ],
     "Stop": [
-      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 5 }
+      { "type": "command", "command": "python scripts/quota_core.py --hook", "timeout": 3 }
     ]
   }
 }

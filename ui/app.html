@@ -21,7 +21,6 @@
   --display: "Bahnschrift", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --num: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Arial Rounded MT Bold", "Microsoft YaHei UI", sans-serif;
   --font: "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
 
   --accent: #ef8b67;
   --accent-hover: #f69c7b;
@@ -74,7 +73,7 @@ html, body {
 h1, p { margin: 0; }
 .ui-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; }
 
-/* ── Full-Width Shell with Atmospheric Highlight ────────────────────────── */
+/* ── Full-Width Shell ───────────────────────────────────────────────────── */
 .shell {
   position: relative; z-index: 1;
   width: 100%; min-height: 100vh;
@@ -83,7 +82,7 @@ h1, p { margin: 0; }
 }
 .shell::before {
   content: "";
-  position: fixed; inset: 0 0 auto 0; height: 280px; pointer-events: none; z-index: -1;
+  position: fixed; inset: 0 0 auto 0; height: 260px; pointer-events: none; z-index: -1;
   background:
     radial-gradient(50% 100% at 15% 0%, rgba(239, 139, 103, 0.08), transparent 70%),
     radial-gradient(45% 90% at 85% 0%, rgba(147, 196, 238, 0.06), transparent 70%);
@@ -94,7 +93,7 @@ h1, p { margin: 0; }
     radial-gradient(45% 90% at 85% 0%, rgba(47, 108, 163, 0.05), transparent 70%);
 }
 
-/* ── Topbar (Bold Artistic Display Title) ───────────────────────────────── */
+/* ── Topbar ─────────────────────────────────────────────────────────────── */
 .topbar {
   display: flex; justify-content: space-between; align-items: center;
   gap: 10px; flex-wrap: wrap;
@@ -187,14 +186,14 @@ h1, p { margin: 0; }
 
 /* ── Focus Mode ─────────────────────────────────────────────────────────── */
 .focus-wrap { display: flex; flex-direction: column; gap: 10px; }
-.focus-card { padding: 18px 18px; gap: 14px; }
+.focus-card { padding: 18px; gap: 14px; }
 .focus-card .meter-pct { font-size: 32px; }
 .focus-card .meter-pct.sub { font-size: 26px; }
 .focus-card .meter-cd { font-size: 17px; }
 .focus-card .meter-track { height: 7px; }
 .focus-hint {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 9px 13px; border-radius: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 13px; border-radius: 12px;
   background: var(--surface); border: 1px solid var(--border);
   font-size: 12.5px; font-weight: 600; color: var(--fg-muted);
 }
@@ -205,126 +204,131 @@ h1, p { margin: 0; }
 }
 .focus-hint-btn:hover { text-decoration: underline; }
 
-/* ── Separated 5h & 1w Refresh Timelines ────────────────────────────────── */
-.tl-pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
-  gap: 12px;
-}
-.tl-panel {
+/* ── Unified Single-Chart Readiness & Quota Matrix ──────────────────────── */
+.mx-card {
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 var(--hairline);
   border-radius: 15px;
   padding: 15px 18px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: flex; flex-direction: column; gap: 12px;
 }
-.tl-panel-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+.mx-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
-.tl-panel-title-wrap {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
+.mx-title-wrap { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.mx-tag {
+  font-family: var(--display); font-size: 11.5px; font-weight: 800; letter-spacing: 0.04em;
+  padding: 2px 8px; border-radius: 7px; background: var(--accent-bg); color: var(--accent);
 }
-.tl-badge {
-  font-family: var(--num); font-size: 12px; font-weight: 800;
-  padding: 2px 8px; border-radius: 7px; letter-spacing: 0.04em; text-transform: uppercase;
-}
-.tl-badge.is-5h { background: var(--accent-bg); color: var(--accent); }
-.tl-badge.is-1w { background: var(--week-bg); color: var(--week); }
-.tl-panel-title {
-  font-family: var(--display); font-size: 16px; font-weight: 800; letter-spacing: 0.03em;
-  background: linear-gradient(120deg, var(--fg) 35%, var(--accent) 100%);
+.mx-title {
+  font-family: var(--display); font-size: 16.5px; font-weight: 800; letter-spacing: 0.03em;
+  background: linear-gradient(120deg, var(--fg) 30%, var(--accent) 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
-.tl-panel-sub { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
-.tl-next-clock {
-  font-family: var(--num); font-size: 18px; font-weight: 800; letter-spacing: 0.01em;
+.mx-head-right {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.mx-legend {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-size: 11.5px; font-weight: 600; color: var(--fg-muted);
+}
+.mx-leg-item { display: inline-flex; align-items: center; gap: 5px; }
+.mx-leg-dot { width: 7px; height: 7px; border-radius: 50%; }
+.mx-leg-line { width: 2px; height: 10px; border-left: 1.5px dashed var(--danger); }
+.mx-unlock-top {
+  font-family: var(--num); font-size: 16px; font-weight: 800;
   color: var(--accent); white-space: nowrap;
-  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 32%, transparent);
 }
-.tl-next-clock.is-week {
-  color: var(--week);
-  text-shadow: 0 0 18px color-mix(in srgb, var(--week) 32%, transparent);
-}
-.tl-next-clock.is-done {
-  font-family: var(--display); font-size: 13px; color: var(--ok); text-shadow: none;
-}
+.mx-unlock-top.ok { font-family: var(--display); font-size: 13px; color: var(--ok); }
 
-.tl-board {
-  position: relative;
+/* Desktop / Medium Aligned Matrix Table-Chart */
+.mx-board {
   display: grid;
-  grid-template-columns: minmax(112px, max-content) 1fr auto;
+  grid-template-columns: minmax(112px, 160px) 58px minmax(0, 1fr) minmax(0, 1fr) minmax(76px, auto);
   align-items: center;
   column-gap: 12px;
-  row-gap: 10px;
+  row-gap: 11px;
 }
-.tl-row { display: contents; }
-.tl-ruler-sp { height: 16px; }
-.tl-ruler-track {
-  position: relative; height: 16px; border-bottom: 1px solid var(--border);
+.mx-col-hd {
+  font-family: var(--display); font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
+  color: var(--fg-dim); padding-bottom: 4px; border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
-.tl-tick {
-  position: absolute; bottom: 2px; transform: translateX(-50%);
-  font-family: var(--num); font-size: 11px; font-weight: 700;
-  color: var(--fg-muted); line-height: 1; white-space: nowrap;
-}
-.tl-tick.first { transform: translateX(0); }
-.tl-tick.last { transform: translateX(-100%); }
+.mx-col-hd.right { text-align: right; }
 
-.tl-who {
-  display: flex; align-items: center; justify-content: space-between; gap: 7px; min-width: 0;
-}
-.tl-who-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tl-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-.tl-name {
-  font-family: var(--display); font-size: 13px; font-weight: 700; letter-spacing: 0.01em;
+.mx-row { display: contents; }
+.mx-who { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mx-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.mx-name {
+  font-family: var(--display); font-size: 13.5px; font-weight: 700;
   color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  max-width: 140px;
 }
-.tl-name.is-cur { color: var(--accent); }
-.tl-pct-pill {
-  font-family: var(--num); font-size: 12px; font-weight: 800;
-  padding: 1px 7px; border-radius: 6px;
-  background: var(--surface-sub); color: var(--fg); flex-shrink: 0;
-}
-.tl-pct-pill.ok { color: var(--ok); background: var(--ok-bg); }
-.tl-pct-pill.warn { color: var(--warn); background: var(--warn-bg); }
-.tl-pct-pill.danger { color: var(--danger); background: var(--danger-bg); }
+.mx-name.is-cur { color: var(--accent); }
 
-.tl-lane { position: relative; width: 100%; height: 20px; display: flex; align-items: center; }
-.tl-guides { position: absolute; inset: 0; pointer-events: none; }
-.tl-guide {
-  position: absolute; top: 2px; bottom: 2px; width: 1px;
-  border-left: 1px dashed color-mix(in srgb, var(--border-strong) 55%, transparent);
+.mx-verdict {
+  justify-self: start;
+  font-family: var(--display); font-size: 11.5px; font-weight: 800;
+  padding: 2px 8px; border-radius: 6px; letter-spacing: 0.02em; white-space: nowrap;
 }
-.tl-track {
-  position: relative; width: 100%; height: 7px; border-radius: 999px; background: var(--surface-elevated);
+.mx-verdict.ok { background: var(--ok-bg); color: var(--ok); }
+.mx-verdict.cool { background: var(--warn-bg); color: var(--warn); }
+.mx-verdict.lock { background: var(--danger-bg); color: var(--danger); }
+
+.mx-cell {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
 }
-.tl-fill {
-  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; transition: width .35s ease;
+.mx-mob-lbl {
+  display: none;
+  font-family: var(--num); font-size: 10.5px; font-weight: 800; color: var(--fg-muted);
+  width: 24px; flex-shrink: 0;
 }
-.tl-pin {
+.mx-pct {
+  font-family: var(--num); font-size: 13.5px; font-weight: 800;
+  width: 40px; text-align: right; flex-shrink: 0;
+}
+.mx-pct.ok { color: var(--ok); }
+.mx-pct.warn { color: var(--warn); }
+.mx-pct.accent { color: var(--accent); }
+.mx-pct.danger { color: var(--danger); }
+.mx-pct.week { color: var(--week); }
+.mx-pct.dim { color: var(--fg-dim); }
+
+.mx-bar {
+  position: relative; flex: 1; min-width: 36px; height: 8px;
+  border-radius: 999px; background: var(--surface-elevated);
+}
+.mx-fill {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  border-radius: 999px; transition: width .35s ease;
+}
+/* 5% 周限红虚线（贯穿 1w 列） */
+.mx-thresh {
+  position: absolute; top: -2px; bottom: -2px; left: 5%; width: 0;
+  border-left: 1.5px dashed color-mix(in srgb, var(--danger) 85%, transparent);
+  pointer-events: none; z-index: 2;
+}
+/* 圆点完美限幅 inside track，永不越界突出 */
+.mx-pin {
   position: absolute; top: 50%; transform: translate(-50%, -50%);
-  width: 11px; height: 11px; border-radius: 50%;
+  width: 10px; height: 10px; border-radius: 50%;
   background: var(--surface); border: 2.5px solid var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 80%, transparent);
-  cursor: pointer; transition: transform .15s ease;
+  pointer-events: none; z-index: 3;
 }
-.tl-pin:hover { transform: translate(-50%, -50%) scale(1.25); }
-.tl-pin.is-ready { border-color: var(--ok); width: 9px; height: 9px; }
-.tl-pin.is-week { border-color: var(--week); }
-.tl-pin.is-danger { border-color: var(--danger); }
-
-.tl-right {
-  font-family: var(--num); font-size: 13px; font-weight: 700;
-  color: var(--fg); white-space: nowrap; text-align: right; min-width: 62px;
+.mx-subtime {
+  font-family: var(--num); font-size: 11px; font-weight: 700;
+  color: var(--fg-muted); width: 42px; text-align: right; flex-shrink: 0; white-space: nowrap;
 }
-.tl-right.ok { color: var(--ok); font-family: var(--display); }
-.tl-right.danger { color: var(--danger); font-family: var(--display); font-weight: 800; }
+.mx-unlock {
+  font-family: var(--num); font-size: 13px; font-weight: 800;
+  text-align: right; white-space: nowrap;
+}
+.mx-unlock.ok { font-family: var(--display); color: var(--ok); }
+.mx-unlock.cool { color: var(--warn); }
+.mx-unlock.lock { color: var(--danger); }
+.mx-unlock.dim { font-family: var(--display); color: var(--fg-dim); }
 
-/* ── Full-Width Auto-Fit Dual-Meter Account Grid ────────────────────────── */
+/* ── Full-Width Auto-Fit Account Grid ───────────────────────────────────── */
 .acct-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
@@ -338,7 +342,7 @@ h1, p { margin: 0; }
   border-radius: 15px;
   padding: 15px 16px;
   display: flex; flex-direction: column; gap: 12px;
-  transition: border-color .15s ease, transform .15s ease;
+  transition: border-color .15s ease;
 }
 .acct-card:hover { border-color: var(--border-strong); }
 .acct-card.is-current {
@@ -379,6 +383,7 @@ h1, p { margin: 0; }
 .chip-sm { font-size: 11.5px; font-weight: 600; color: var(--fg-muted); white-space: nowrap; flex-shrink: 0; }
 .chip-sm.live { color: var(--ok); font-weight: 700; }
 .chip-sm.bad { color: var(--danger); font-weight: 800; }
+.chip-sm.cool { color: var(--warn); font-weight: 700; }
 
 .card-tools { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
 button.ico-act {
@@ -398,7 +403,7 @@ button.ico-act.danger {
   background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 36%, transparent);
 }
 
-/* Bold Geometric Display Meter Boxes */
+/* Dual-Meter Boxes */
 .dual-meters { display: flex; flex-direction: column; gap: 9px; }
 .meter-box {
   background: color-mix(in srgb, var(--surface-sub) 58%, transparent);
@@ -421,18 +426,9 @@ button.ico-act.danger {
   line-height: 1; color: var(--fg);
 }
 .meter-pct.sub { font-size: 22px; }
-.meter-pct.ok {
-  color: var(--ok);
-  text-shadow: 0 0 18px color-mix(in srgb, var(--ok) 26%, transparent);
-}
-.meter-pct.warn {
-  color: var(--warn);
-  text-shadow: 0 0 18px color-mix(in srgb, var(--warn) 24%, transparent);
-}
-.meter-pct.danger {
-  color: var(--danger);
-  text-shadow: 0 0 18px color-mix(in srgb, var(--danger) 28%, transparent);
-}
+.meter-pct.ok { color: var(--ok); text-shadow: 0 0 18px color-mix(in srgb, var(--ok) 26%, transparent); }
+.meter-pct.warn { color: var(--warn); text-shadow: 0 0 18px color-mix(in srgb, var(--warn) 24%, transparent); }
+.meter-pct.danger { color: var(--danger); text-shadow: 0 0 18px color-mix(in srgb, var(--danger) 28%, transparent); }
 :root[data-theme="light"] .meter-pct.ok,
 :root[data-theme="light"] .meter-pct.warn,
 :root[data-theme="light"] .meter-pct.danger { text-shadow: none; }
@@ -445,7 +441,7 @@ button.ico-act.danger {
 .meter-cd.danger { color: var(--danger); }
 
 .meter-track {
-  height: 6px; border-radius: 999px; background: var(--surface-elevated); overflow: hidden;
+  position: relative; height: 6px; border-radius: 999px; background: var(--surface-elevated); overflow: hidden;
 }
 .meter-fill { height: 100%; border-radius: 999px; transition: width .35s ease; }
 
@@ -512,17 +508,37 @@ button.ico-act.danger {
   font-family: var(--display); font-size: 14px; font-weight: 700; color: var(--fg-muted);
 }
 
-@media (max-width: 760px) {
+/* ── Medium & Narrow Adaptive Breakpoints ───────────────────────────────── */
+@media (max-width: 780px) {
   .acct-grid { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+  .mx-board {
+    display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+  }
+  .mx-col-hd { display: none; }
+  .mx-mob-lbl { display: inline-block; }
+  .mx-row {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "who verdict unlock"
+      "c5 c5 c5"
+      "c1 c1 c1";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+    padding: 9px 11px;
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--surface-sub) 52%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  }
+  .mx-who { grid-area: who; }
+  .mx-verdict { grid-area: verdict; justify-self: end; }
+  .mx-unlock { grid-area: unlock; min-width: 58px; font-size: 12.5px; }
+  .mx-cell-5h { grid-area: c5; }
+  .mx-cell-1w { grid-area: c1; }
 }
 
-@media (max-width: 600px) {
-  .shell { padding: 14px 12px 20px; gap: 11px; }
-  .tl-board { grid-template-columns: minmax(90px, max-content) 1fr auto; column-gap: 8px; }
-  .tl-name { max-width: 96px; }
-}
-
-/* Narrow Side Pane (aux_pane <= 430px): full-width bar under name & countdown */
 @media (max-width: 430px) {
   .shell { padding: 12px 10px 18px; gap: 10px; }
   .topbar { gap: 7px; }
@@ -535,26 +551,12 @@ button.ico-act.danger {
   .btn { height: 27px; font-size: 11.5px; }
   .btn.icon-only { width: 27px; }
 
-  .tl-panel { padding: 12px 12px 13px; gap: 9px; }
-  .tl-panel-title { font-size: 14.5px; }
-  .tl-next-clock { font-size: 15.5px; }
-  .tl-ruler-sp, .tl-ruler-track, .tl-guides { display: none; }
-  .tl-board { display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 10px; }
-  .tl-row {
-    width: 100%;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "who right" "lane lane";
-    align-items: center;
-    column-gap: 8px;
-    row-gap: 5px;
-  }
-  .tl-who { grid-area: who; width: 100%; justify-content: flex-start; gap: 7px; }
-  .tl-right { grid-area: right; font-size: 12.5px; min-width: 0; }
-  .tl-lane { grid-area: lane; width: 100%; height: 9px; }
-  .tl-name { max-width: 155px; font-size: 12.5px; }
-  .tl-track { height: 5px; }
-  .tl-pin { width: 9px; height: 9px; border-width: 2px; }
+  .mx-card { padding: 12px 11px; gap: 9px; }
+  .mx-title { font-size: 14.5px; }
+  .mx-legend { display: none; }
+  .mx-unlock-top { font-size: 14px; }
+  .mx-row { padding: 8px 9px; row-gap: 5px; }
+  .mx-subtime { width: 38px; font-size: 10.5px; }
 
   .acct-card { padding: 12px 12px; gap: 10px; }
   .acct-name { font-size: 14px; }
@@ -564,6 +566,7 @@ button.ico-act.danger {
   .meter-cd { font-size: 13.5px; }
   .meter-clock-at { display: none; }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .spinning svg { animation: none !important; }
   .ag-tip { transition: none !important; }
@@ -692,6 +695,7 @@ container holding the app. Specify either width or maxWidth, and either height o
 
   const S = {
     snap: null,
+    acctList: [],
     err: "",
     errUntil: 0,
     busy: false,
@@ -807,13 +811,49 @@ container holding the app. Specify either width or maxWidth, and either height o
   const meterTone = (f) => (f < 0.2 ? "danger" : f < 0.5 ? "warn" : "ok");
   const meterVar = (f) => (f < 0.2 ? "var(--danger)" : f < 0.5 ? "var(--accent)" : "var(--ok)");
   const WEEKLY_LIMIT_THRESHOLD = 0.05;
-  function isAcctWeekLocked(acct, now) {
-    if (!acct) return false;
-    if (acct.status === "week_locked") return true;
+
+  function evalAccount(acct, now) {
+    const gem = acct.pools?.gemini;
     const wi = acct.weekly_info;
-    if (wi && wi.reset_ms > now && Number(wi.fraction ?? 1) <= WEEKLY_LIMIT_THRESHOLD) return true;
-    const gp = acct.pools?.gemini;
-    return Boolean(gp && gp.window === "weekly" && gp.reset_ms > now && Number(gp.fraction ?? 1) <= WEEKLY_LIMIT_THRESHOLD);
+
+    let frac1w = null;
+    let reset1w = 0;
+    if (wi && wi.reset_ms > now) {
+      frac1w = Number(wi.fraction ?? 0);
+      reset1w = wi.reset_ms;
+    } else if (gem && gem.window === "weekly" && gem.reset_ms > now) {
+      frac1w = Number(gem.fraction ?? 0);
+      reset1w = gem.reset_ms;
+    }
+
+    const isWkOnly = Boolean(gem && gem.window === "weekly" && gem.reset_ms > now);
+    const done5h = Boolean(gem && !isWkOnly && (gem.is_refreshed || !gem.reset_ms || gem.reset_ms <= now));
+    const frac5h = !gem ? null : isWkOnly ? frac1w : (done5h ? 1 : Number(gem.fraction || 0));
+    const reset5h = (!gem || isWkOnly || done5h) ? 0 : gem.reset_ms;
+
+    const weekLocked = acct.status === "week_locked" || (frac1w !== null && frac1w <= WEEKLY_LIMIT_THRESHOLD && reset1w > now);
+    const usableNow = !weekLocked && frac5h !== null && frac5h > 0.005;
+
+    // 统一可用性结论：0=可用，1=5h冷却(周限正常)，2=周限锁死
+    let tier = 2;
+    let verdict = "周限";
+    let verdictCls = "lock";
+    if (usableNow) {
+      tier = 0;
+      verdict = "可用";
+      verdictCls = "ok";
+    } else if (!weekLocked) {
+      tier = 1;
+      verdict = "冷却";
+      verdictCls = "cool";
+    }
+
+    return {
+      isWkOnly, done5h, frac5h, reset5h,
+      frac1w, reset1w, weekLocked, usableNow,
+      tier, verdict, verdictCls,
+      burn: gem?.burn || null
+    };
   }
 
   function showToast(msg) {
@@ -867,20 +907,17 @@ container holding the app. Specify either width or maxWidth, and either height o
   function ico(name, size = 14) {
     const map = {
       refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
-      bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
       check: '<polyline points="20 6 9 17 4 12"/>',
       sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
       moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>',
       sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
-      switchIco: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
-      sound: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>',
       alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
       star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
       edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
       eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
       eyeOff: '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>'
     };
-    return `<svg class="ui-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${map[name] || map.bell}</svg>`;
+    return `<svg class="ui-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${map[name] || map.check}</svg>`;
   }
 
   function brandMark(size = 24) {
@@ -924,10 +961,10 @@ container holding the app. Specify either width or maxWidth, and either height o
     const state = snap.status_state || (snap.connected ? "connected" : "offline");
     const pillCls = state === "connected" ? "" : state === "switching" ? "is-switching" : "is-offline";
     const pillTxt = state === "connected"
-      ? `${fleet.ready_accounts || 0}/${fleet.total_accounts || 0}`
+      ? `${fleet.ready_accounts || 0}/${fleet.total_accounts || 0} 可用`
       : state === "switching" ? "重连" : "离线";
     const recName = fleet.recommended ? pubName(fleet.recommended.email, fleet.recommended.display_name, pmap) : "";
-    const pillTip = `Gemini ${Number(fleet.gemini_capacity || 0).toFixed(2)}/${fleet.gemini_max || 0}`
+    const pillTip = `Gemini 算力 ${Number(fleet.gemini_capacity || 0).toFixed(2)}/${fleet.gemini_max || 0}`
       + (recName ? ` · 首选 ${recName}` : "");
     const curTheme = resolvedTheme();
     const synced = !S.busy && Date.now() < S.syncOkUntil;
@@ -942,9 +979,9 @@ container holding the app. Specify either width or maxWidth, and either height o
         <div class="actions">
           <div class="seg-pill" role="tablist" aria-label="视图模式">
             <button type="button" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">聚焦</button>
-            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="查看全部账号与双时间线">全景</button>
+            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="全景总览图">全景</button>
           </div>
-          <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" title="${S.privacyMode ? "关闭隐私脱敏（当前已遮挡账号与头像）" : "隐私脱敏：录屏时遮挡账号名称与头像"}">
+          <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" title="${S.privacyMode ? "关闭隐私脱敏" : "隐私脱敏：录屏时遮挡账号与头像"}">
             ${ico(S.privacyMode ? "eyeOff" : "eye", 13)}
           </button>
           <div class="seg-pill" role="group" aria-label="外观模式">
@@ -965,12 +1002,12 @@ container holding the app. Specify either width or maxWidth, and either height o
     return `
       <section class="settings-panel">
         <div class="settings-row">
-          <span style="font-size:11px;color:var(--fg-muted)">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
+          <span style="font-size:11.5px;color:var(--fg-muted)">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
           <div class="settings-controls">
-            <div class="seg" title="对话 Hook 实时触发 + 后台保底轮询">
+            <div class="seg" title="对话 Hook 实时同步 + 后台保底轮询">
               ${[10, 30, 60, 180].map((s) => `<button type="button" class="${Number(cfg.poll_interval || 30) === s ? "active" : ""}" data-poll-set="${s}">${s >= 60 ? `${s / 60}m` : `${s}s`}</button>`).join("")}
             </div>
-            <div class="seg" title="排序方式">
+            <div class="seg" title="卡片排序方式">
               ${[["smart", "智能"], ["quota", "余量"], ["reset", "刷新"]].map(([id, lbl]) => `<button type="button" class="${S.sortMode === id ? "active" : ""}" data-sort-mode="${id}">${lbl}</button>`).join("")}
             </div>
           </div>
@@ -978,240 +1015,152 @@ container holding the app. Specify either width or maxWidth, and either height o
       </section>`;
   }
 
-  // Build faint dashed vertical gridlines along ruler tick positions
-  function buildGuidesHtml(positions) {
-    return `<div class="tl-guides">${positions.map((p) => `<span class="tl-guide" style="left:${p}%"></span>`).join("")}</div>`;
-  }
-
-  function render5hTimeline(accounts, now, pmap) {
-    const SCALE_MS = 5 * 3600 * 1000;
-    const rows = accounts
-      .filter((a) => a.pools?.gemini)
-      .map((a) => {
-        const gp = a.pools.gemini;
-        const isWkOnly = gp.window === "weekly" && gp.reset_ms > now;
-        const isWkLocked = isAcctWeekLocked(a, now) || isWkOnly;
-        const done = !isWkLocked && (gp.is_refreshed || !gp.reset_ms || gp.reset_ms <= now);
-        const remMs = (!isWkLocked && gp.reset_ms > now) ? (gp.reset_ms - now) : 0;
-        const pctPos = done ? 0 : isWkLocked ? 100 : Math.max(2, Math.min(100, (remMs / SCALE_MS) * 100));
-        return { a, gp, done, isWkLocked, remMs, pctPos };
-      })
+  // Unified Single Chart: Explains Usable/Cool/Locked + 5h/1w Quotas + 5% Line + Real Unlock Time
+  function renderUnifiedMatrix(accounts, now, pmap) {
+    if (!accounts.length) return "";
+    const rows = accounts.map((a) => ({ a, ev: evalAccount(a, now) }))
       .sort((x, y) => {
-        if (x.done !== y.done) return x.done ? -1 : 1;
-        if (x.isWkLocked !== y.isWkLocked) return x.isWkLocked ? 1 : -1;
-        return x.remMs - y.remMs;
+        if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
+        if (x.ev.tier === 0) return (y.ev.frac5h || 0) - (x.ev.frac5h || 0);
+        if (x.ev.tier === 1) return (x.ev.reset5h || 9e15) - (y.ev.reset5h || 9e15);
+        return (x.ev.reset1w || 9e15) - (y.ev.reset1w || 9e15);
       });
 
-    if (!rows.length) return "";
+    const coolUnlock = rows.filter((r) => r.ev.tier === 1 && r.ev.reset5h > now);
+    const anyUsable = rows.some((r) => r.ev.tier === 0);
+    const topClock = coolUnlock.length
+      ? `<span class="mx-unlock-top" data-reset="${coolUnlock[0].ev.reset5h}">解冻 ${fmtClockPlain(coolUnlock[0].ev.reset5h - now)}</span>`
+      : anyUsable
+        ? `<span class="mx-unlock-top ok">✓ 当前有号可用</span>`
+        : (rows[0]?.ev.reset1w > now
+          ? `<span class="mx-unlock-top" data-week-reset-short="${rows[0].ev.reset1w}">周解锁 ${fmtWeekShort(rows[0].ev.reset1w - now)}</span>`
+          : "");
 
-    const activeResets = rows.filter((r) => !r.done && !r.isWkLocked && r.remMs > 0);
-    const earliest = activeResets.length ? activeResets[0] : null;
-    const headerRight = earliest
-      ? `<span class="tl-next-clock" data-reset="${earliest.gp.reset_ms}">${fmtClockPlain(earliest.remMs)}</span>`
-      : `<span class="tl-next-clock is-done">✓ 5h 全部就绪</span>`;
-
-    const tickPcts = [0, 20, 40, 60, 80, 100];
-    const rulerHtml = tickPcts.map((p, i) => {
-      const cls = i === 0 ? "first" : i === tickPcts.length - 1 ? "last" : "";
-      const lbl = i === 0 ? "现在" : `+${i}h`;
-      return `<span class="tl-tick ${cls}" style="left:${p}%">${lbl}</span>`;
-    }).join("");
-    const guides = buildGuidesHtml([20, 40, 60, 80]);
-
-    const lanesHtml = rows.map(({ a, gp, done, isWkLocked, pctPos }) => {
+    const rowsHtml = rows.map(({ a, ev }) => {
       const name = pubName(a.email, a.display_name, pmap);
-      const frac = done ? 1 : Number(gp.fraction || 0);
-      const tone = done ? "ok" : meterTone(frac);
-      const barCol = done ? "var(--ok)" : isWkLocked ? "var(--danger)" : meterVar(frac);
-      const pinCls = done ? "is-ready" : isWkLocked ? "is-danger" : "";
-      const pinLeft = done ? 0 : pctPos;
-      const tip = isWkLocked
-        ? `${name} · 已达周限制（周余量 ≤5%）`
-        : done
-          ? `${name} · 5h 已刷新就绪 (${fmtPct(frac)})`
-          : `${name} · 5h 余 ${fmtPct(frac)} · 将于 ${fmtTime(gp.reset_ms)} 刷新`;
-      const rightHtml = isWkLocked
-        ? `<div class="tl-right danger">周限制</div>`
-        : done
-          ? `<div class="tl-right ok">就绪</div>`
-          : `<div class="tl-right" data-reset="${gp.reset_ms}">${fmtClockPlain(gp.reset_ms - now)}</div>`;
+      const dotCol = ev.usableNow ? "var(--ok)" : ev.tier === 1 ? "var(--warn)" : "var(--danger)";
 
-      return `
-        <div class="tl-row">
-          <div class="tl-who">
-            <div class="tl-who-left">
-              <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
-              <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+      // 5h column
+      let cell5h = `<div class="mx-cell mx-cell-5h"><span class="mx-mob-lbl">5h</span><span class="mx-pct dim">—</span><div class="mx-bar"></div><span class="mx-subtime">—</span></div>`;
+      if (ev.isWkOnly) {
+        cell5h = `
+          <div class="mx-cell mx-cell-5h" data-tip="${esc(name + " · 无独立 5h 池，直接受 1w 限制")}">
+            <span class="mx-mob-lbl">5h</span>
+            <span class="mx-pct dim">—</span>
+            <div class="mx-bar"></div>
+            <span class="mx-subtime">同周限</span>
+          </div>`;
+      } else if (ev.frac5h !== null) {
+        const pct = Math.max(0, Math.min(100, Math.round(ev.frac5h * 100)));
+        const cls = ev.done5h ? "ok" : ev.frac5h < 0.2 ? "danger" : ev.frac5h < 0.5 ? "warn" : "ok";
+        const col = ev.done5h ? "var(--ok)" : meterVar(ev.frac5h);
+        const sub = ev.done5h ? (a.is_current ? "满血" : "推算满") : (ev.reset5h ? fmtTime(ev.reset5h) : "—");
+        const tip5 = ev.done5h
+          ? `${name} · 5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`
+          : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
+        cell5h = `
+          <div class="mx-cell mx-cell-5h" data-tip="${esc(tip5)}">
+            <span class="mx-mob-lbl">5h</span>
+            <span class="mx-pct ${cls}">${fmtPct(ev.frac5h)}</span>
+            <div class="mx-bar">
+              <div class="mx-fill" style="width:${pct}%;background:${col}"></div>
+              <span class="mx-pin" style="left:clamp(5px, ${pct}%, calc(100% - 5px));border-color:${col}"></span>
             </div>
-            <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
-          </div>
-          <div class="tl-lane">
-            ${guides}
-            <div class="tl-track">
-              <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
-              <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
-            </div>
-          </div>
-          ${rightHtml}
-        </div>`;
-    }).join("");
-
-    return `
-      <section class="tl-panel">
-        <div class="tl-panel-head">
-          <div class="tl-panel-title-wrap">
-            <span class="tl-badge is-5h">5h</span>
-            <span class="tl-panel-title">短期窗口恢复</span>
-          </div>
-          ${headerRight}
-        </div>
-        <div class="tl-board">
-          <div class="tl-ruler-sp"></div>
-          <div class="tl-ruler-track">${rulerHtml}</div>
-          <div class="tl-ruler-sp"></div>
-          ${lanesHtml}
-        </div>
-      </section>`;
-  }
-
-  function render1wTimeline(accounts, now, pmap) {
-    const SCALE_MS = 7 * 86400 * 1000;
-    const rows = accounts.map((a) => {
-      const wi = a.weekly_info;
-      const gp = a.pools?.gemini;
-      let wkReset = 0;
-      let wkFrac = null;
-      if (wi && wi.reset_ms > now) {
-        wkReset = wi.reset_ms;
-        wkFrac = Number(wi.fraction ?? 0);
-      } else if (gp && gp.window === "weekly" && gp.reset_ms > now) {
-        wkReset = gp.reset_ms;
-        wkFrac = Number(gp.fraction ?? 0);
-      }
-      const remMs = wkReset > now ? (wkReset - now) : 0;
-      const pctPos = remMs > 0 ? Math.max(3, Math.min(100, (remMs / SCALE_MS) * 100)) : 0;
-      return { a, wkReset, wkFrac, remMs, pctPos };
-    }).sort((x, y) => {
-      const hx = x.remMs > 0 ? 0 : 1;
-      const hy = y.remMs > 0 ? 0 : 1;
-      if (hx !== hy) return hx - hy;
-      return x.remMs - y.remMs;
-    });
-
-    if (!rows.length) return "";
-
-    const active = rows.filter((r) => r.remMs > 0);
-    const earliest = active.length ? active[0] : null;
-    const headerRight = earliest
-      ? `<span class="tl-next-clock is-week" data-week-reset-short="${earliest.wkReset}">${fmtWeekShort(earliest.remMs)}</span>`
-      : `<span class="tl-panel-sub">切号后自动采集周限</span>`;
-
-    const tickDays = [0, 2, 4, 6, 7];
-    const rulerHtml = tickDays.map((d, i) => {
-      const left = (d / 7) * 100;
-      const cls = i === 0 ? "first" : i === tickDays.length - 1 ? "last" : "";
-      const lbl = d === 0 ? "今天" : `+${d}d`;
-      return `<span class="tl-tick ${cls}" style="left:${left.toFixed(1)}%">${lbl}</span>`;
-    }).join("");
-    const guides = buildGuidesHtml([28.57, 57.14, 85.71]);
-
-    const lanesHtml = rows.map(({ a, wkReset, wkFrac, remMs, pctPos }) => {
-      const name = pubName(a.email, a.display_name, pmap);
-      if (!remMs) {
-        return `
-          <div class="tl-row">
-            <div class="tl-who">
-              <div class="tl-who-left">
-                <span class="tl-dot" style="background:var(--fg-dim)"></span>
-                <span class="tl-name">${esc(name)}</span>
-              </div>
-              <span class="tl-pct-pill">—</span>
-            </div>
-            <div class="tl-lane">
-              ${guides}
-              <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
-            </div>
-            <div class="tl-right">待同步</div>
+            <span class="mx-subtime">${sub}</span>
           </div>`;
       }
-      const tone = wkFrac <= WEEKLY_LIMIT_THRESHOLD ? "danger" : meterTone(wkFrac);
-      const isWkOut = wkFrac <= WEEKLY_LIMIT_THRESHOLD;
-      const barCol = isWkOut ? "var(--danger)" : wkFrac < 0.2 ? "var(--warn)" : "var(--week)";
-      const tip = `${name} · 1w 余 ${fmtPct(wkFrac)}${isWkOut ? "（已达周限制）" : ""} · 将于 ${fmtTime(wkReset)} 重置`;
+
+      // 1w column (with 5% red threshold dashed line)
+      let cell1w = `<div class="mx-cell mx-cell-1w"><span class="mx-mob-lbl">1w</span><span class="mx-pct dim">—</span><div class="mx-bar"><span class="mx-thresh"></span></div><span class="mx-subtime">待同步</span></div>`;
+      if (ev.frac1w !== null && ev.reset1w > now) {
+        const wpct = Math.max(0, Math.min(100, Math.round(ev.frac1w * 100)));
+        const wcls = ev.weekLocked ? "danger" : ev.frac1w < 0.2 ? "warn" : "week";
+        const wcol = ev.weekLocked ? "var(--danger)" : ev.frac1w < 0.2 ? "var(--warn)" : "var(--week)";
+        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : ""} · ${fmtDateShort(ev.reset1w)} 重置`;
+        cell1w = `
+          <div class="mx-cell mx-cell-1w" data-tip="${esc(tip1)}">
+            <span class="mx-mob-lbl">1w</span>
+            <span class="mx-pct ${wcls}">${fmtPct(ev.frac1w)}</span>
+            <div class="mx-bar">
+              <span class="mx-thresh"></span>
+              <div class="mx-fill" style="width:${wpct}%;background:${wcol}"></div>
+              <span class="mx-pin" style="left:clamp(5px, ${wpct}%, calc(100% - 5px));border-color:${wcol}"></span>
+            </div>
+            <span class="mx-subtime">${fmtDateShort(ev.reset1w)}</span>
+          </div>`;
+      }
+
+      // Rightmost real unlock countdown
+      let unlockHtml = `<div class="mx-unlock dim">—</div>`;
+      if (ev.usableNow) {
+        unlockHtml = `<div class="mx-unlock ok">${a.is_current ? "当前可用" : "立即可用"}</div>`;
+      } else if (ev.tier === 1 && ev.reset5h > now) {
+        unlockHtml = `<div class="mx-unlock cool" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</div>`;
+      } else if (ev.weekLocked && ev.reset1w > now) {
+        unlockHtml = `<div class="mx-unlock lock" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</div>`;
+      }
 
       return `
-        <div class="tl-row">
-          <div class="tl-who">
-            <div class="tl-who-left">
-              <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
-              <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
-            </div>
-            <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
+        <div class="mx-row">
+          <div class="mx-who">
+            <span class="mx-dot" style="background:${a.is_current ? "var(--ok)" : dotCol}"></span>
+            <span class="mx-name ${a.is_current ? "is-cur" : ""}" data-tip="${esc(S.privacyMode ? name : a.email)}">${esc(name)}</span>
           </div>
-          <div class="tl-lane">
-            ${guides}
-            <div class="tl-track">
-              <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
-              <div class="tl-pin is-week ${isWkOut ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
-            </div>
-          </div>
-          <div class="tl-right ${isWkOut ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>
+          <span class="mx-verdict ${ev.verdictCls}">${ev.verdict}</span>
+          ${cell5h}
+          ${cell1w}
+          ${unlockHtml}
         </div>`;
     }).join("");
 
     return `
-      <section class="tl-panel">
-        <div class="tl-panel-head">
-          <div class="tl-panel-title-wrap">
-            <span class="tl-badge is-1w">1w</span>
-            <span class="tl-panel-title">每周总额度重置</span>
+      <section class="mx-card">
+        <div class="mx-head">
+          <div class="mx-title-wrap">
+            <span class="mx-tag">总览</span>
+            <span class="mx-title">可用性 · 双额与解锁矩阵</span>
           </div>
-          ${headerRight}
+          <div class="mx-head-right">
+            <div class="mx-legend">
+              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>5h</span>
+              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--week)"></span>1w</span>
+              <span class="mx-leg-item"><span class="mx-leg-line"></span>5% 周限线</span>
+            </div>
+            ${topClock}
+          </div>
         </div>
-        <div class="tl-board">
-          <div class="tl-ruler-sp"></div>
-          <div class="tl-ruler-track">${rulerHtml}</div>
-          <div class="tl-ruler-sp"></div>
-          ${lanesHtml}
+        <div class="mx-board">
+          <div class="mx-col-hd">账号</div>
+          <div class="mx-col-hd">状态</div>
+          <div class="mx-col-hd">5h 额度 & 刷新</div>
+          <div class="mx-col-hd">1w 周限 (5%红线)</div>
+          <div class="mx-col-hd right">实际解锁</div>
+          ${rowsHtml}
         </div>
       </section>`;
   }
 
-  function renderTimelines(accounts, now, pmap) {
-    const h5 = render5hTimeline(accounts, now, pmap);
-    const w1 = render1wTimeline(accounts, now, pmap);
-    if (!h5 && !w1) return "";
-    return `<div class="tl-pair">${h5}${w1}</div>`;
-  }
-
-  function renderDualMeters(acct, now) {
-    const gem = acct.pools?.gemini;
-    const wi = acct.weekly_info;
-
-    // Box 1: 5h Window
+  function renderDualMeters(acct, now, ev) {
     let box5h = "";
-    if (gem) {
-      const isWkOnly = gem.window === "weekly" && gem.reset_ms > now;
-      const done = !isWkOnly && (gem.is_refreshed || !gem.reset_ms || gem.reset_ms <= now);
-      const f = done ? 1 : Number(gem.fraction || 0);
-      const pctNum = Math.round(f * 100);
-      const tone = done ? "ok" : meterTone(f);
-      const col = done ? "var(--ok)" : meterVar(f);
-      const clockAt = (!done && gem.reset_ms > now) ? `<span class="meter-clock-at">${fmtTime(gem.reset_ms)}</span>` : "";
-      const cd = done
-        ? `<span class="meter-cd ok">已刷新</span>`
-        : gem.reset_ms > now
-          ? (isWkOnly
-            ? `<span class="meter-cd ${tone}" data-week-reset-short="${gem.reset_ms}">${fmtWeekShort(gem.reset_ms - now)}</span>`
-            : `<span class="meter-cd ${tone}" data-reset="${gem.reset_ms}">${fmtClockPlain(gem.reset_ms - now)}</span>`)
+    if (ev.isWkOnly) {
+      box5h = "";
+    } else if (ev.frac5h !== null) {
+      const pctNum = Math.round(ev.frac5h * 100);
+      const tone = ev.done5h ? "ok" : meterTone(ev.frac5h);
+      const col = ev.done5h ? "var(--ok)" : meterVar(ev.frac5h);
+      const clockAt = (!ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtTime(ev.reset5h)}</span>` : "";
+      const cd = ev.done5h
+        ? `<span class="meter-cd ok">${acct.is_current ? "已刷新" : "推算已满"}</span>`
+        : ev.reset5h > now
+          ? `<span class="meter-cd ${tone}" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>`
           : `<span class="meter-cd">—</span>`;
 
       box5h = `
         <div class="meter-box">
           <div class="meter-head">
             <div class="meter-title">
-              <span class="meter-tag">${isWkOnly ? "1w" : "5h"}</span>
-              <span class="meter-pct ${tone}">${fmtPct(f)}</span>
+              <span class="meter-tag">5h</span>
+              <span class="meter-pct ${tone}">${fmtPct(ev.frac5h)}</span>
             </div>
             <div class="meter-right">${clockAt}${cd}</div>
           </div>
@@ -1221,53 +1170,50 @@ container holding the app. Specify either width or maxWidth, and either height o
       box5h = `<div class="meter-box"><span class="chip-sm">暂无 5h 数据</span></div>`;
     }
 
-    // Box 2: 1w Window (always separate visual box unless 5h was already weekly-only)
     let box1w = "";
-    const isWkOnly = Boolean(gem && gem.window === "weekly" && gem.reset_ms > now);
-    if (!isWkOnly) {
-      if (wi && wi.reset_ms > now) {
-        const wf = Number(wi.fraction ?? 0);
-        const isWkOut = wf <= WEEKLY_LIMIT_THRESHOLD;
-        const wpct = Math.round(wf * 100);
-        const wtone = isWkOut ? "danger" : meterTone(wf);
-        const wcol = isWkOut ? "var(--danger)" : wf < 0.2 ? "var(--warn)" : "var(--week)";
-        box1w = `
-          <div class="meter-box">
-            <div class="meter-head">
-              <div class="meter-title">
-                <span class="meter-tag is-1w">1w</span>
-                <span class="meter-pct sub ${wtone}">${fmtPct(wf)}</span>
-              </div>
-              <div class="meter-right">
-                <span class="meter-clock-at">${fmtDateShort(wi.reset_ms)}</span>
-                <span class="meter-cd ${isWkOut ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
-              </div>
+    if (ev.frac1w !== null && ev.reset1w > now) {
+      const wpct = Math.round(ev.frac1w * 100);
+      const wtone = ev.weekLocked ? "danger" : meterTone(ev.frac1w);
+      const wcol = ev.weekLocked ? "var(--danger)" : ev.frac1w < 0.2 ? "var(--warn)" : "var(--week)";
+      box1w = `
+        <div class="meter-box">
+          <div class="meter-head">
+            <div class="meter-title">
+              <span class="meter-tag is-1w">1w</span>
+              <span class="meter-pct sub ${wtone}">${fmtPct(ev.frac1w)}</span>
             </div>
-            <div class="meter-track"><div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div></div>
-          </div>`;
-      } else {
-        box1w = `
-          <div class="meter-box">
-            <div class="meter-head">
-              <div class="meter-title"><span class="meter-tag is-1w">1w</span><span class="chip-sm">切号后同步</span></div>
-              <span class="meter-cd">—</span>
+            <div class="meter-right">
+              <span class="meter-clock-at">${fmtDateShort(ev.reset1w)}</span>
+              <span class="meter-cd ${ev.weekLocked ? "danger" : ""}" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>
             </div>
-          </div>`;
-      }
+          </div>
+          <div class="meter-track">
+            <span class="mx-thresh"></span>
+            <div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div>
+          </div>
+        </div>`;
+    } else {
+      box1w = `
+        <div class="meter-box">
+          <div class="meter-head">
+            <div class="meter-title"><span class="meter-tag is-1w">1w</span><span class="chip-sm">切号后同步</span></div>
+            <span class="meter-cd">—</span>
+          </div>
+        </div>`;
     }
 
     let whisper = "";
-    if (gem?.burn && gem.burn.rate_per_hour > 0.005 && !gem.is_refreshed && gem.fraction > 0.001) {
-      const rate = `${(gem.burn.rate_per_hour * 100).toFixed(0)}%/h`;
-      const eta = gem.burn.eta_deplete_ms ? `预计 ${fmtTime(gem.burn.eta_deplete_ms)} 用尽` : "";
-      whisper = `<div class="card-whisper"><span>燃速 ${rate}</span><span>${eta}</span></div>`;
+    if (ev.burn && ev.burn.rate_per_hour > 0.005 && !ev.done5h && (ev.frac5h || 0) > 0.01) {
+      const rate = `${(ev.burn.rate_per_hour * 100).toFixed(0)}%/h`;
+      const eta = ev.burn.eta_deplete_ms ? `预计 ${fmtTime(ev.burn.eta_deplete_ms)} 用尽` : "";
+      whisper = `<div class="card-whisper"><span>平滑燃速 ${rate}</span><span>${eta}</span></div>`;
     }
 
     return `<div class="dual-meters">${box5h}${box1w}</div>${whisper}`;
   }
 
-  function renderAccountCard(acct, now, pmap) {
-    const isWeekOut = isAcctWeekLocked(acct, now);
+  function renderAccountCard(acct, idx, now, pmap) {
+    const ev = evalAccount(acct, now);
     const displayName = pubName(acct.email, acct.display_name, pmap);
 
     let avInner = "";
@@ -1281,15 +1227,19 @@ container holding the app. Specify either width or maxWidth, and either height o
     const metaChip = acct.is_current
       ? `<span class="chip-sm live">在线</span>`
       : `<span class="chip-sm">${fmtAgo(acct.last_seen_ms)}</span>`;
-    const stateChip = isWeekOut ? `<span class="chip-sm bad">· 周限制</span>` : "";
+    const stateChip = ev.weekLocked
+      ? `<span class="chip-sm bad">· 周限制</span>`
+      : !ev.usableNow
+        ? `<span class="chip-sm cool">· 5h 冷却</span>`
+        : "";
 
-    const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === acct.email ? "danger" : ""}" data-del="${esc(acct.email)}" title="移除记录">${S.confirmDel === acct.email ? "确认" : "✕"}</button>`;
+    const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === idx ? "danger" : ""}" data-del-idx="${idx}" title="移除记录">${S.confirmDel === idx ? "确认" : "✕"}</button>`;
     const nameTip = S.privacyMode
       ? `${displayName}${acct.plan ? " · " + acct.plan : ""}`
       : `${acct.email}${acct.plan ? " · " + acct.plan : ""}`;
 
     return `
-      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${isWeekOut ? "is-week-out" : ""}">
+      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.weekLocked ? "is-week-out" : ""}">
         <div class="card-head">
           <div class="av-wrap">
             <div class="avatar ${S.privacyMode ? "is-masked" : ""}">${avInner}</div>
@@ -1300,12 +1250,12 @@ container holding the app. Specify either width or maxWidth, and either height o
             ${metaChip}${stateChip}
           </div>
           <div class="card-tools">
-            <button type="button" class="ico-act ${acct.pinned ? "is-pinned" : ""}" data-pin="${esc(acct.email)}" title="${acct.pinned ? "取消置顶" : "置顶"}">${ico("star", 11)}</button>
-            ${S.privacyMode ? "" : `<button type="button" class="ico-act" data-alias-edit="${esc(acct.email)}" title="备注">${ico("edit", 11)}</button>`}
+            <button type="button" class="ico-act ${acct.pinned ? "is-pinned" : ""}" data-pin-idx="${idx}" title="${acct.pinned ? "取消置顶" : "置顶"}">${ico("star", 11)}</button>
+            ${S.privacyMode ? "" : `<button type="button" class="ico-act" data-alias-idx="${idx}" title="备注">${ico("edit", 11)}</button>`}
             ${delBtn}
           </div>
         </div>
-        ${renderDualMeters(acct, now)}
+        ${renderDualMeters(acct, now, ev)}
       </article>`;
   }
 
@@ -1328,7 +1278,6 @@ container holding the app. Specify either width or maxWidth, and either height o
         </div>`;
       return;
     }
-
     modalRoot.innerHTML = "";
   }
 
@@ -1340,25 +1289,32 @@ container holding the app. Specify either width or maxWidth, and either height o
   }
 
   function renderFocusBody(snap, sorted, now, pmap) {
-    const cur = sorted.find((a) => a.is_current) || sorted[0];
+    const curIdx = sorted.findIndex((a) => a.is_current);
+    const idx = curIdx >= 0 ? curIdx : 0;
+    const cur = sorted[idx];
     if (!cur) {
       return `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`;
     }
-    const cardHtml = renderAccountCard(cur, now, pmap).replace('class="acct-card ', 'class="acct-card focus-card ');
+    const cardHtml = renderAccountCard(cur, idx, now, pmap).replace('class="acct-card ', 'class="acct-card focus-card ');
     const bak = snap.fleet?.recommended_backup;
-    const gem = cur.pools?.gemini;
-    const needSwitch = cur.status === "week_locked" || cur.status === "exhausted" || cur.status === "low" || (gem && gem.fraction < 0.2);
     const bakName = bak ? pubName(bak.email, bak.display_name, pmap) : "";
-    const curName = pubName(cur.email, cur.display_name, pmap);
+    const nr = snap.fleet?.next_reset;
+    const nrName = nr ? pubName(nr.email, nr.display_name, pmap) : "";
 
-    const hintHtml = bak
+    let hintText = `当前聚焦 <strong>${esc(pubName(cur.email, cur.display_name, pmap))}</strong>`;
+    if (bak) {
+      hintText = `备用可用：<strong>${esc(bakName)}</strong>（${fmtPct(bak.fraction)}）`;
+    } else if (nr && nr.reset_ms > now) {
+      const cdStr = nr.is_weekly ? fmtWeekShort(nr.reset_ms - now) : fmtClockPlain(nr.reset_ms - now);
+      hintText = `最近解冻：<strong>${esc(nrName)}</strong> · ${cdStr}`;
+    }
+
+    const hintHtml = sorted.length > 1
       ? `<div class="focus-hint">
-           <span>${needSwitch ? "建议切换：" : "备用就绪："}<strong>${esc(bakName)}</strong>（${fmtPct(bak.fraction)}）</span>
+           <span>${hintText}</span>
            <button type="button" class="focus-hint-btn" data-view-set="all">全部 ${sorted.length} 个 →</button>
          </div>`
-      : (sorted.length > 1
-        ? `<div class="focus-hint"><span>聚焦 <strong>${esc(curName)}</strong></span><button type="button" class="focus-hint-btn" data-view-set="all">全部 (${sorted.length}) →</button></div>`
-        : "");
+      : "";
     return `<div class="focus-wrap">${cardHtml}${hintHtml}</div>`;
   }
 
@@ -1372,11 +1328,12 @@ container holding the app. Specify either width or maxWidth, and either height o
     const now = Date.now();
     const pmap = buildPrivacyMap(snap);
     const sorted = sortAccounts(snap.accounts || []);
+    S.acctList = sorted;
     const isFocus = S.viewMode === "focus";
     const mainBody = isFocus
       ? renderFocusBody(snap, sorted, now, pmap)
-      : `${renderTimelines(sorted, now, pmap)}
-         ${sorted.length ? `<div class="acct-grid">${sorted.map((acct) => renderAccountCard(acct, now, pmap)).join("")}</div>` : `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`}`;
+      : `${renderUnifiedMatrix(sorted, now, pmap)}
+         ${sorted.length ? `<div class="acct-grid">${sorted.map((acct, i) => renderAccountCard(acct, i, now, pmap)).join("")}</div>` : `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`}`;
 
     root.innerHTML = `
       <div class="shell">
@@ -1489,8 +1446,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   function snapshotDigest(sc) {
     if (!sc) return "";
     return JSON.stringify([
-      sc.connected, sc.status_state, sc.current,
-      (sc.events || [])[0]?.ts_ms, sc.config,
+      sc.connected, sc.status_state, sc.current, sc.config,
       (sc.accounts || []).map((a) => [
         a.email, a.alias, a.pinned, a.status,
         a.weekly_info?.fraction, a.weekly_info?.reset_ms,
@@ -1593,30 +1549,34 @@ container holding the app. Specify either width or maxWidth, and either height o
       app.callServerTool({ name: "save_ui_prefs", arguments: { sort_mode: S.sortMode } }).catch(() => {});
       return;
     }
-    if (btn.dataset.pin) {
-      const target = (S.snap?.accounts || []).find((a) => a.email === btn.dataset.pin);
+    if (btn.dataset.pinIdx !== undefined) {
+      const target = S.acctList[Number(btn.dataset.pinIdx)];
       if (target) await callTool("set_account_meta", { email: target.email, pinned: !target.pinned });
       return;
     }
-    if (btn.dataset.aliasEdit && !S.privacyMode) {
-      const target = (S.snap?.accounts || []).find((a) => a.email === btn.dataset.aliasEdit);
-      S.aliasModalEmail = btn.dataset.aliasEdit;
-      S.aliasInput = target?.alias || "";
-      renderModals();
-      setTimeout(() => {
-        const inp = document.getElementById("alias-input");
-        if (inp) { inp.focus(); inp.select(); }
-      }, 20);
+    if (btn.dataset.aliasIdx !== undefined && !S.privacyMode) {
+      const target = S.acctList[Number(btn.dataset.aliasIdx)];
+      if (target) {
+        S.aliasModalEmail = target.email;
+        S.aliasInput = target.alias || "";
+        renderModals();
+        setTimeout(() => {
+          const inp = document.getElementById("alias-input");
+          if (inp) { inp.focus(); inp.select(); }
+        }, 20);
+      }
       return;
     }
-    if (btn.dataset.del) {
-      if (S.confirmDel === btn.dataset.del) {
+    if (btn.dataset.delIdx !== undefined) {
+      const idx = Number(btn.dataset.delIdx);
+      const target = S.acctList[idx];
+      if (!target) return;
+      if (S.confirmDel === idx) {
         S.confirmDel = null;
-        await callTool("remove_quota_account", { email: btn.dataset.del });
+        await callTool("remove_quota_account", { email: target.email });
       } else {
-        const email = btn.dataset.del;
-        S.confirmDel = email; render();
-        setTimeout(() => { if (S.confirmDel === email) { S.confirmDel = null; render(); } }, 3000);
+        S.confirmDel = idx; render();
+        setTimeout(() => { if (S.confirmDel === idx) { S.confirmDel = null; render(); } }, 3000);
       }
     }
   });

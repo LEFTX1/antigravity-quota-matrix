@@ -43,7 +43,7 @@ def _result(st=None) -> types.CallToolResult:
 @mcp.resource(
     APP_URI,
     name="额度监控看板",
-    description="多账号 Antigravity Gemini 额度监控、燃速与刷新倒计时极简看板。",
+    description="多账号 Antigravity Gemini 5h/1w 额度、可用性与解锁进度极简看板。",
     mime_type="text/html;profile=mcp-app",
     meta={"ui": {"prefersBorder": False}},
 )
@@ -55,7 +55,7 @@ def app_html() -> str:
 @mcp.tool(
     name="open_quota_matrix",
     title="打开额度监控",
-    description="打开多账号 Antigravity Gemini 额度监控极简看板（实时余量、智能调度与刷新倒计时）。",
+    description="打开多账号 Antigravity Gemini 额度监控极简看板（实时双额、可用性与解锁倒计时）。",
     meta=PANE_META,
 )
 def open_quota_matrix() -> types.CallToolResult:
@@ -64,7 +64,7 @@ def open_quota_matrix() -> types.CallToolResult:
         _WAKE.set()
         return _result(st)
     try:
-        st = qc.tick(do_notify=False)
+        st = qc.tick(force_refresh=True)
     except TimeoutError:
         st = qc.load_state()
     _WAKE.set()
@@ -74,15 +74,16 @@ def open_quota_matrix() -> types.CallToolResult:
 @mcp.tool(
     name="get_quota_snapshot",
     title="获取额度快照",
-    description="供界面轮询：返回已记录的全部账号 Gemini 额度、调度聚合与时间线数据。",
+    description="供界面轮询：返回全部账号 Gemini 5h/1w 实时额度、可用性与平滑燃速。",
     meta=APP_ONLY_META,
 )
 def get_quota_snapshot() -> types.CallToolResult:
     st = qc.load_state()
     age = time.time() - float(st.get("last_poll") or 0)
-    if age >= 2.8:
+    if age >= 3.0:
         try:
-            st = qc.tick(do_notify=False, force_refresh=(age >= 5.0))
+            # 常规轮询 15s 才强刷一次云端，兼顾实时性与云端节流；日常靠 Hook 与 30s 兜底
+            st = qc.tick(force_refresh=(age >= 15.0))
         except TimeoutError:
             pass
     return _result(st)
@@ -91,11 +92,11 @@ def get_quota_snapshot() -> types.CallToolResult:
 @mcp.tool(
     name="refresh_quota_now",
     title="立即记录当前账号额度",
-    description="立即读取当前登录账号的额度并写入监控面板。",
+    description="立即从云端强刷当前登录账号的最新 Gemini 5h 与周限额度。",
     meta=BOTH_META,
 )
 def refresh_quota_now() -> types.CallToolResult:
-    st = qc.tick(do_notify=False, force_refresh=True)
+    st = qc.tick(force_refresh=True)
     _WAKE.set()
     return _result(st)
 
@@ -127,7 +128,7 @@ def set_quota_config(
 @mcp.tool(
     name="save_ui_prefs",
     title="保存界面视觉与排序偏好",
-    description="持久化前端主题模式、视图模式、隐私脱敏与账号排序偏好，跨会话记忆。",
+    description="持久化前端主题模式、视图模式、隐私脱敏与账号排序偏好。",
     meta=APP_ONLY_META,
 )
 def save_ui_prefs(
@@ -160,7 +161,7 @@ def set_account_meta(email: str, alias: str | None = None, pinned: bool | None =
 @mcp.tool(
     name="remove_quota_account",
     title="删除账号记录",
-    description="从矩阵中删除某个账号的历史记录（不影响账号本身）。",
+    description="从监控面板删除某个账号的历史记录（不影响账号本身）。",
     meta=APP_ONLY_META,
 )
 def remove_quota_account(email: str) -> types.CallToolResult:
@@ -168,77 +169,15 @@ def remove_quota_account(email: str) -> types.CallToolResult:
     return _result()
 
 
-@mcp.tool(
-    name="mark_quota_exhausted",
-    title="标记5h额度已用完",
-    description="手动将指定账号（省略则为当前账号）的 Gemini 5h 额度标记为已用完（0%），并保留或启动 5h 刷新倒计时。",
-    meta=BOTH_META,
-)
-def mark_quota_exhausted(email: str | None = None, pool: str = "gemini") -> types.CallToolResult:
-    try:
-        st = qc.mark_exhausted(email, pool="gemini")
-    except Exception as e:  # noqa: BLE001
-        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(e))])
-    _WAKE.set()
-    return _result(st)
-
-
-@mcp.tool(
-    name="clear_quota_exhausted",
-    title="取消手动用完标记",
-    description="取消指定账号（省略则为当前账号）的 Gemini 手动已用完标记，恢复显示实际额度。",
-    meta=BOTH_META,
-)
-def clear_quota_exhausted(email: str | None = None, pool: str = "gemini") -> types.CallToolResult:
-    try:
-        st, changed = qc.clear_manual_exhausted(email, pool="gemini")
-    except Exception as e:  # noqa: BLE001
-        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(e))])
-    if changed and (email is None or email == st.get("current")):
-        try:
-            st = qc.tick(do_notify=False)
-        except TimeoutError:
-            pass
-    _WAKE.set()
-    return _result(st)
-
-
-@mcp.tool(
-    name="mark_weekly_exhausted",
-    title="标注周额度已用完",
-    description="手动将指定账号（省略则为当前账号）的一周额度标注为已用完，并设置距离下一次刷新的天数（days）和小时数（hours）。",
-    meta=BOTH_META,
-)
-def mark_weekly_exhausted(email: str | None = None, days: int = 0, hours: float = 0) -> types.CallToolResult:
-    try:
-        st = qc.mark_weekly_exhausted(email, days=days, hours=hours)
-    except Exception as e:  # noqa: BLE001
-        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(e))])
-    _WAKE.set()
-    return _result(st)
-
-
-@mcp.tool(
-    name="clear_weekly_exhausted",
-    title="取消周额度用完标注",
-    description="取消指定账号（省略则为当前账号）的一周额度已用完标注。",
-    meta=BOTH_META,
-)
-def clear_weekly_exhausted(email: str | None = None) -> types.CallToolResult:
-    st, _ = qc.clear_weekly_exhausted(email)
-    _WAKE.set()
-    return _result(st)
-
-
 def _poller():
     while True:
         wait = 30.0
         try:
-            st = qc.tick(do_notify=False, force_refresh=True)
+            st = qc.tick(force_refresh=True)
             wait = float(st["config"].get("poll_interval", 30))
         except TimeoutError as e:
             qc.log_msg(f"poller lock timeout: {e}")
-            wait = 2.0
+            wait = 3.0
         except Exception as e:  # noqa: BLE001
             qc.log_msg(f"poller error: {e}")
         _WAKE.wait(wait)
