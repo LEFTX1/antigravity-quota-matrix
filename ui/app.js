@@ -354,21 +354,23 @@
           : `<div class="tl-right" data-reset="${gp.reset_ms}">${fmtClockPlain(gp.reset_ms - now)}</div>`;
 
       return `
-        <div class="tl-who">
-          <div class="tl-who-left">
-            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
-            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+        <div class="tl-row">
+          <div class="tl-who">
+            <div class="tl-who-left">
+              <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+              <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+            </div>
+            <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
           </div>
-          <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
-        </div>
-        <div class="tl-lane">
-          ${guides}
-          <div class="tl-track">
-            <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
-            <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          <div class="tl-lane">
+            ${guides}
+            <div class="tl-track">
+              <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
+              <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+            </div>
           </div>
-        </div>
-        ${rightHtml}`;
+          ${rightHtml}
+        </div>`;
     }).join("");
 
     return `
@@ -434,18 +436,20 @@
       const name = pubName(a.email, a.display_name, pmap);
       if (!remMs) {
         return `
-          <div class="tl-who">
-            <div class="tl-who-left">
-              <span class="tl-dot" style="background:var(--fg-dim)"></span>
-              <span class="tl-name">${esc(name)}</span>
+          <div class="tl-row">
+            <div class="tl-who">
+              <div class="tl-who-left">
+                <span class="tl-dot" style="background:var(--fg-dim)"></span>
+                <span class="tl-name">${esc(name)}</span>
+              </div>
+              <span class="tl-pct-pill">—</span>
             </div>
-            <span class="tl-pct-pill">—</span>
-          </div>
-          <div class="tl-lane">
-            ${guides}
-            <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
-          </div>
-          <div class="tl-right">待同步</div>`;
+            <div class="tl-lane">
+              ${guides}
+              <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
+            </div>
+            <div class="tl-right">待同步</div>
+          </div>`;
       }
       const tone = wkFrac <= WEEKLY_LIMIT_THRESHOLD ? "danger" : meterTone(wkFrac);
       const isWkOut = wkFrac <= WEEKLY_LIMIT_THRESHOLD;
@@ -453,21 +457,23 @@
       const tip = `${name} · 1w 余 ${fmtPct(wkFrac)}${isWkOut ? "（已达周限制）" : ""} · 将于 ${fmtTime(wkReset)} 重置`;
 
       return `
-        <div class="tl-who">
-          <div class="tl-who-left">
-            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
-            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+        <div class="tl-row">
+          <div class="tl-who">
+            <div class="tl-who-left">
+              <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+              <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+            </div>
+            <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
           </div>
-          <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
-        </div>
-        <div class="tl-lane">
-          ${guides}
-          <div class="tl-track">
-            <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
-            <div class="tl-pin is-week ${isWkOut ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          <div class="tl-lane">
+            ${guides}
+            <div class="tl-track">
+              <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
+              <div class="tl-pin is-week ${isWkOut ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+            </div>
           </div>
-        </div>
-        <div class="tl-right ${isWkOut ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>`;
+          <div class="tl-right ${isWkOut ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>
+        </div>`;
     }).join("");
 
     return `

@@ -260,6 +260,7 @@ h1, p { margin: 0; }
   column-gap: 12px;
   row-gap: 10px;
 }
+.tl-row { display: contents; }
 .tl-ruler-sp { height: 16px; }
 .tl-ruler-track {
   position: relative; height: 16px; border-bottom: 1px solid var(--border);
@@ -511,10 +512,56 @@ button.ico-act.danger {
   font-family: var(--display); font-size: 14px; font-weight: 700; color: var(--fg-muted);
 }
 
+@media (max-width: 760px) {
+  .acct-grid { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+}
+
 @media (max-width: 600px) {
   .shell { padding: 14px 12px 20px; gap: 11px; }
   .tl-board { grid-template-columns: minmax(90px, max-content) 1fr auto; column-gap: 8px; }
-  .tl-name { max-width: 92px; }
+  .tl-name { max-width: 96px; }
+}
+
+/* Narrow Side Pane (aux_pane <= 430px): full-width bar under name & countdown */
+@media (max-width: 430px) {
+  .shell { padding: 12px 10px 18px; gap: 10px; }
+  .topbar { gap: 7px; }
+  .brand-lockup { gap: 7px; }
+  .topbar h1 { font-size: 17px; letter-spacing: 0.02em; }
+  .status-dot-chip { padding: 2px 7px; font-size: 11px; }
+  .actions { gap: 4px; width: 100%; justify-content: space-between; }
+  .seg-btn { height: 23px; padding: 0 7px; font-size: 11px; }
+  .seg-btn.ico { width: 24px; }
+  .btn { height: 27px; font-size: 11.5px; }
+  .btn.icon-only { width: 27px; }
+
+  .tl-panel { padding: 12px 12px 13px; gap: 9px; }
+  .tl-panel-title { font-size: 14.5px; }
+  .tl-next-clock { font-size: 15.5px; }
+  .tl-ruler-sp, .tl-ruler-track, .tl-guides { display: none; }
+  .tl-board { display: flex; flex-direction: column; gap: 9px; }
+  .tl-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "who right" "lane lane";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 4px;
+  }
+  .tl-who { grid-area: who; }
+  .tl-right { grid-area: right; font-size: 12.5px; min-width: 0; }
+  .tl-lane { grid-area: lane; height: 9px; }
+  .tl-name { max-width: 155px; font-size: 12.5px; }
+  .tl-track { height: 5px; }
+  .tl-pin { width: 9px; height: 9px; border-width: 2px; }
+
+  .acct-card { padding: 12px 12px; gap: 10px; }
+  .acct-name { font-size: 14px; }
+  .meter-box { padding: 8px 10px; gap: 5px; }
+  .meter-pct { font-size: 22px; }
+  .meter-pct.sub { font-size: 19px; }
+  .meter-cd { font-size: 13.5px; }
+  .meter-clock-at { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinning svg { animation: none !important; }
@@ -989,21 +1036,23 @@ container holding the app. Specify either width or maxWidth, and either height o
           : `<div class="tl-right" data-reset="${gp.reset_ms}">${fmtClockPlain(gp.reset_ms - now)}</div>`;
 
       return `
-        <div class="tl-who">
-          <div class="tl-who-left">
-            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
-            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+        <div class="tl-row">
+          <div class="tl-who">
+            <div class="tl-who-left">
+              <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+              <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+            </div>
+            <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
           </div>
-          <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
-        </div>
-        <div class="tl-lane">
-          ${guides}
-          <div class="tl-track">
-            <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
-            <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          <div class="tl-lane">
+            ${guides}
+            <div class="tl-track">
+              <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
+              <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+            </div>
           </div>
-        </div>
-        ${rightHtml}`;
+          ${rightHtml}
+        </div>`;
     }).join("");
 
     return `
@@ -1069,18 +1118,20 @@ container holding the app. Specify either width or maxWidth, and either height o
       const name = pubName(a.email, a.display_name, pmap);
       if (!remMs) {
         return `
-          <div class="tl-who">
-            <div class="tl-who-left">
-              <span class="tl-dot" style="background:var(--fg-dim)"></span>
-              <span class="tl-name">${esc(name)}</span>
+          <div class="tl-row">
+            <div class="tl-who">
+              <div class="tl-who-left">
+                <span class="tl-dot" style="background:var(--fg-dim)"></span>
+                <span class="tl-name">${esc(name)}</span>
+              </div>
+              <span class="tl-pct-pill">—</span>
             </div>
-            <span class="tl-pct-pill">—</span>
-          </div>
-          <div class="tl-lane">
-            ${guides}
-            <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
-          </div>
-          <div class="tl-right">待同步</div>`;
+            <div class="tl-lane">
+              ${guides}
+              <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
+            </div>
+            <div class="tl-right">待同步</div>
+          </div>`;
       }
       const tone = wkFrac <= WEEKLY_LIMIT_THRESHOLD ? "danger" : meterTone(wkFrac);
       const isWkOut = wkFrac <= WEEKLY_LIMIT_THRESHOLD;
@@ -1088,21 +1139,23 @@ container holding the app. Specify either width or maxWidth, and either height o
       const tip = `${name} · 1w 余 ${fmtPct(wkFrac)}${isWkOut ? "（已达周限制）" : ""} · 将于 ${fmtTime(wkReset)} 重置`;
 
       return `
-        <div class="tl-who">
-          <div class="tl-who-left">
-            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
-            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+        <div class="tl-row">
+          <div class="tl-who">
+            <div class="tl-who-left">
+              <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+              <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+            </div>
+            <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
           </div>
-          <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
-        </div>
-        <div class="tl-lane">
-          ${guides}
-          <div class="tl-track">
-            <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
-            <div class="tl-pin is-week ${isWkOut ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          <div class="tl-lane">
+            ${guides}
+            <div class="tl-track">
+              <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
+              <div class="tl-pin is-week ${isWkOut ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+            </div>
           </div>
-        </div>
-        <div class="tl-right ${isWkOut ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>`;
+          <div class="tl-right ${isWkOut ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>
+        </div>`;
     }).join("");
 
     return `
