@@ -123,6 +123,15 @@
 
   const meterTone = (f) => (f < 0.2 ? "danger" : f < 0.5 ? "warn" : "ok");
   const meterVar = (f) => (f < 0.2 ? "var(--danger)" : f < 0.5 ? "var(--accent)" : "var(--ok)");
+  const WEEKLY_LIMIT_THRESHOLD = 0.05;
+  function isAcctWeekLocked(acct, now) {
+    if (!acct) return false;
+    if (acct.status === "week_locked") return true;
+    const wi = acct.weekly_info;
+    if (wi && wi.reset_ms > now && Number(wi.fraction ?? 1) <= WEEKLY_LIMIT_THRESHOLD) return true;
+    const gp = acct.pools?.gemini;
+    return Boolean(gp && gp.window === "weekly" && gp.reset_ms > now && Number(gp.fraction ?? 1) <= WEEKLY_LIMIT_THRESHOLD);
+  }
 
   function showToast(msg) {
     const el = document.getElementById("ag-toast");
@@ -298,20 +307,21 @@
       .map((a) => {
         const gp = a.pools.gemini;
         const isWkOnly = gp.window === "weekly" && gp.reset_ms > now;
-        const done = !isWkOnly && (gp.is_refreshed || !gp.reset_ms || gp.reset_ms <= now);
-        const remMs = (!isWkOnly && gp.reset_ms > now) ? (gp.reset_ms - now) : 0;
-        const pctPos = done ? 0 : isWkOnly ? 100 : Math.max(2, Math.min(100, (remMs / SCALE_MS) * 100));
-        return { a, gp, done, isWkOnly, remMs, pctPos };
+        const isWkLocked = isAcctWeekLocked(a, now) || isWkOnly;
+        const done = !isWkLocked && (gp.is_refreshed || !gp.reset_ms || gp.reset_ms <= now);
+        const remMs = (!isWkLocked && gp.reset_ms > now) ? (gp.reset_ms - now) : 0;
+        const pctPos = done ? 0 : isWkLocked ? 100 : Math.max(2, Math.min(100, (remMs / SCALE_MS) * 100));
+        return { a, gp, done, isWkLocked, remMs, pctPos };
       })
       .sort((x, y) => {
         if (x.done !== y.done) return x.done ? -1 : 1;
-        if (x.isWkOnly !== y.isWkOnly) return x.isWkOnly ? 1 : -1;
+        if (x.isWkLocked !== y.isWkLocked) return x.isWkLocked ? 1 : -1;
         return x.remMs - y.remMs;
       });
 
     if (!rows.length) return "";
 
-    const activeResets = rows.filter((r) => !r.done && !r.isWkOnly && r.remMs > 0);
+    const activeResets = rows.filter((r) => !r.done && !r.isWkLocked && r.remMs > 0);
     const earliest = activeResets.length ? activeResets[0] : null;
     const headerRight = earliest
       ? `<span class="tl-next-clock" data-reset="${earliest.gp.reset_ms}">${fmtClockPlain(earliest.remMs)}</span>`
@@ -325,20 +335,20 @@
     }).join("");
     const guides = buildGuidesHtml([20, 40, 60, 80]);
 
-    const lanesHtml = rows.map(({ a, gp, done, isWkOnly, pctPos }) => {
+    const lanesHtml = rows.map(({ a, gp, done, isWkLocked, pctPos }) => {
       const name = pubName(a.email, a.display_name, pmap);
       const frac = done ? 1 : Number(gp.fraction || 0);
       const tone = done ? "ok" : meterTone(frac);
-      const barCol = done ? "var(--ok)" : isWkOnly ? "var(--danger)" : meterVar(frac);
-      const pinCls = done ? "is-ready" : isWkOnly ? "is-danger" : "";
+      const barCol = done ? "var(--ok)" : isWkLocked ? "var(--danger)" : meterVar(frac);
+      const pinCls = done ? "is-ready" : isWkLocked ? "is-danger" : "";
       const pinLeft = done ? 0 : pctPos;
-      const tip = isWkOnly
-        ? `${name} · 5h 受周限约束`
+      const tip = isWkLocked
+        ? `${name} · 已达周限制（周余量 ≤5%）`
         : done
           ? `${name} · 5h 已刷新就绪 (${fmtPct(frac)})`
           : `${name} · 5h 余 ${fmtPct(frac)} · 将于 ${fmtTime(gp.reset_ms)} 刷新`;
-      const rightHtml = isWkOnly
-        ? `<div class="tl-right danger">周限中</div>`
+      const rightHtml = isWkLocked
+        ? `<div class="tl-right danger">周限制</div>`
         : done
           ? `<div class="tl-right ok">就绪</div>`
           : `<div class="tl-right" data-reset="${gp.reset_ms}">${fmtClockPlain(gp.reset_ms - now)}</div>`;
@@ -437,9 +447,10 @@
           </div>
           <div class="tl-right">待同步</div>`;
       }
-      const tone = meterTone(wkFrac);
-      const barCol = wkFrac <= 0.001 ? "var(--danger)" : wkFrac < 0.2 ? "var(--warn)" : "var(--week)";
-      const tip = `${name} · 1w 余 ${fmtPct(wkFrac)} · 将于 ${fmtTime(wkReset)} 重置`;
+      const tone = wkFrac <= WEEKLY_LIMIT_THRESHOLD ? "danger" : meterTone(wkFrac);
+      const isWkOut = wkFrac <= WEEKLY_LIMIT_THRESHOLD;
+      const barCol = isWkOut ? "var(--danger)" : wkFrac < 0.2 ? "var(--warn)" : "var(--week)";
+      const tip = `${name} · 1w 余 ${fmtPct(wkFrac)}${isWkOut ? "（已达周限制）" : ""} · 将于 ${fmtTime(wkReset)} 重置`;
 
       return `
         <div class="tl-who">
@@ -453,10 +464,10 @@
           ${guides}
           <div class="tl-track">
             <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
-            <div class="tl-pin is-week ${wkFrac <= 0.001 ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+            <div class="tl-pin is-week ${isWkOut ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
           </div>
         </div>
-        <div class="tl-right ${wkFrac <= 0.001 ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>`;
+        <div class="tl-right ${isWkOut ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>`;
     }).join("");
 
     return `
@@ -527,9 +538,10 @@
     if (!isWkOnly) {
       if (wi && wi.reset_ms > now) {
         const wf = Number(wi.fraction ?? 0);
+        const isWkOut = wf <= WEEKLY_LIMIT_THRESHOLD;
         const wpct = Math.round(wf * 100);
-        const wtone = meterTone(wf);
-        const wcol = wf <= 0.001 ? "var(--danger)" : wf < 0.2 ? "var(--warn)" : "var(--week)";
+        const wtone = isWkOut ? "danger" : meterTone(wf);
+        const wcol = isWkOut ? "var(--danger)" : wf < 0.2 ? "var(--warn)" : "var(--week)";
         box1w = `
           <div class="meter-box">
             <div class="meter-head">
@@ -539,7 +551,7 @@
               </div>
               <div class="meter-right">
                 <span class="meter-clock-at">${fmtDateShort(wi.reset_ms)}</span>
-                <span class="meter-cd ${wf <= 0.001 ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
+                <span class="meter-cd ${isWkOut ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
               </div>
             </div>
             <div class="meter-track"><div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div></div>
@@ -566,8 +578,7 @@
   }
 
   function renderAccountCard(acct, now, pmap) {
-    const wi = acct.weekly_info;
-    const isWeekOut = acct.status === "week_locked" || (wi && wi.reset_ms > now && Number(wi.fraction) <= 0.001);
+    const isWeekOut = isAcctWeekLocked(acct, now);
     const displayName = pubName(acct.email, acct.display_name, pmap);
 
     let avInner = "";
@@ -581,7 +592,7 @@
     const metaChip = acct.is_current
       ? `<span class="chip-sm live">在线</span>`
       : `<span class="chip-sm">${fmtAgo(acct.last_seen_ms)}</span>`;
-    const stateChip = isWeekOut ? `<span class="chip-sm bad">· 周耗尽</span>` : "";
+    const stateChip = isWeekOut ? `<span class="chip-sm bad">· 周限制</span>` : "";
 
     const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === acct.email ? "danger" : ""}" data-del="${esc(acct.email)}" title="移除记录">${S.confirmDel === acct.email ? "确认" : "✕"}</button>`;
     const nameTip = S.privacyMode

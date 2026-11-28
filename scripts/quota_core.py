@@ -26,6 +26,7 @@ FULL_THRESHOLD = 0.999  # 剩余 >=99.9% 视为未消耗，刷新时不弹窗
 MAX_EVENTS = 200
 SHORT_WINDOW_SEC = 5 * 3600  # 18000s
 WEEKLY_DETECT_THRESHOLD_SEC = int(6.5 * 3600)  # 23400s：5h 窗口上限为 5h，超过 6.5h 即为周限
+WEEKLY_LIMIT_THRESHOLD = 0.05  # 周额度剩余 <= 5% 视为已达周限制
 MAX_HISTORY_POINTS = 120
 HISTORY_RETENTION_SEC = 7 * 86400
 MAX_AVATAR_LEN = 12000
@@ -730,7 +731,9 @@ def parse_status(d, prev_acct=None):
             elif bid == "gemini-weekly" or win_b == "weekly":
                 summary_wk = {"fraction": frac_b, "reset": rst_b}
 
-    if summary_wk and summary_wk["fraction"] <= 0.001 and summary_wk["reset"] > now:
+    if summary_wk and summary_wk["reset"] > now and (
+        summary_wk["fraction"] <= 0.001 or (summary_wk["fraction"] <= WEEKLY_LIMIT_THRESHOLD and not summary_5h)
+    ):
         for f in fams.values():
             f["fraction"] = 0.0
             f["reset"] = summary_wk["reset"]
@@ -1252,7 +1255,9 @@ def _effective_pool(acct, pool_name, now):
     frac = 0.0 if frac is None else frac
     is_refreshed = bool(reset and reset <= now and frac < FULL_THRESHOLD)
     eff_frac = 1.0 if is_refreshed else frac
-    is_weekly_out = bool(is_weekly and reset > now and eff_frac <= 0.001)
+    wi_obj = (acct.get("weekly_info_by_pool") or {}).get(pool_name) or (acct.get("weekly_info") if pool_name == "gemini" else None)
+    wi_locked = bool(wi_obj and float(wi_obj.get("reset") or 0) > now and float(wi_obj.get("fraction", 1.0)) <= WEEKLY_LIMIT_THRESHOLD)
+    is_weekly_out = bool((is_weekly and reset > now and eff_frac <= WEEKLY_LIMIT_THRESHOLD) or wi_locked)
     manual_ex = bool((acct.get("manual_exhausted_pools") or {}).get(pool_name))
     if pool_name == "gemini" and acct.get("manual_exhausted"):
         manual_ex = True
@@ -1584,8 +1589,9 @@ def summary_text(snap):
             gem_p = (a.get("pools") or {}).get("gemini")
             has_gem_wk = bool(gem_p and gem_p["window"] == "weekly" and gem_p["reset_ms"] > now)
             if wi and wi.get("reset_ms", 0) > now and not has_gem_wk:
+                wk_note = "·已达周限制" if float(wi.get("fraction", 1.0)) <= WEEKLY_LIMIT_THRESHOLD else ""
                 parts.append(
-                    f"已记住周刷新（上次余 {wi['fraction'] * 100:.0f}%，{_fmt_dh((wi['reset_ms'] - now) / 1000)} 后刷新）"
+                    f"周限余 {wi['fraction'] * 100:.0f}%{wk_note}（{_fmt_dh((wi['reset_ms'] - now) / 1000)} 后刷新）"
                 )
         tag = f" [{a['alias']}]" if a.get("alias") else ""
         lines.append(("▶ " if a["is_current"] else "  ") + a["email"] + tag + "：" + "；".join(parts))
