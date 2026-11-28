@@ -568,7 +568,7 @@ def _save_hint(addr, csrf):
         pass
 
 
-def fetch_user_status(timeout=2.0):
+def fetch_user_status(timeout=2.0, force_refresh=True):
     global _ACTIVE_EP
     eps = _endpoints()
     if not eps:
@@ -589,16 +589,20 @@ def fetch_user_status(timeout=2.0):
                 _ACTIVE_EP = (addr, csrf)
                 if persist:
                     _save_hint(addr, csrf)
-                try:
-                    sreq = urllib.request.Request(
-                        f"http://{addr}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
-                        data=b"{}",
-                        headers={"Content-Type": "application/json", "x-codeium-csrf-token": csrf},
-                    )
-                    with urllib.request.urlopen(sreq, timeout=timeout) as sr:
-                        data["_quotaSummary"] = json.load(sr)
-                except Exception:
-                    pass
+                summary_bodies = [b'{"forceRefresh": true}', b"{}"] if force_refresh else [b"{}"]
+                summary_timeout = max(float(timeout), 3.5) if force_refresh else float(timeout)
+                for sbody in summary_bodies:
+                    try:
+                        sreq = urllib.request.Request(
+                            f"http://{addr}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+                            data=sbody,
+                            headers={"Content-Type": "application/json", "x-codeium-csrf-token": csrf},
+                        )
+                        with urllib.request.urlopen(sreq, timeout=summary_timeout) as sr:
+                            data["_quotaSummary"] = json.load(sr)
+                        break
+                    except Exception:
+                        continue
                 return data
             # 该端点已断登或属于闲置实例：清除缓存并继续探测其余候选端点
             saw_logged_out = True
@@ -1071,7 +1075,7 @@ def _apply_record(st, parsed, now, toasts):
                 toasts.append(("低额度预警", text, "warn", "low"))
 
 
-def tick(do_notify=True):
+def tick(do_notify=True, force_refresh=True):
     """读一次当前账号额度 + 检查所有账号到点刷新（网络请求不占用状态锁）。返回最新 state。"""
     toasts = []
     parsed = None
@@ -1081,7 +1085,7 @@ def tick(do_notify=True):
     prev_st = load_state()
     prev_current = prev_st.get("accounts", {}).get(prev_st.get("current") or "")
     try:
-        raw = fetch_user_status()
+        raw = fetch_user_status(force_refresh=force_refresh)
         raw_email = ((raw or {}).get("userStatus") or {}).get("email") or ""
         prev_for_email = prev_st.get("accounts", {}).get(raw_email) or prev_current
         parsed = parse_status(raw, prev_acct=prev_for_email)
@@ -1601,7 +1605,8 @@ def run_hook():
         # 发新消息瞬间 (PreInvocation #1)、开新会话、回合结束 (Stop) 放宽到 1.2s 去抖；中间步骤 2.5s 去抖
         min_gap = 1.2 if (ev in ("SessionStart", "Stop") or (ev == "PreInvocation" and inv_num <= 1)) else 2.5
         if elapsed >= min_gap:
-            tick(do_notify=True)
+            # PreInvocation 仅做本地缓存级切号检查，PostInvocation/Stop/SessionStart 触发 upstream forceRefresh 实时拉取
+            tick(do_notify=True, force_refresh=(ev != "PreInvocation"))
     except Exception as e:  # noqa: BLE001
         log_msg(f"hook error ({ev or 'unknown'}): {e}")
 

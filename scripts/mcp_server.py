@@ -80,9 +80,10 @@ def open_quota_matrix() -> types.CallToolResult:
 )
 def get_quota_snapshot() -> types.CallToolResult:
     st = qc.load_state()
-    if (time.time() - float(st.get("last_poll") or 0)) >= 2.8:
+    age = time.time() - float(st.get("last_poll") or 0)
+    if age >= 2.8:
         try:
-            st = qc.tick(do_notify=True)
+            st = qc.tick(do_notify=True, force_refresh=(age >= 5.0))
         except TimeoutError:
             pass
     return _result(st)
@@ -95,7 +96,7 @@ def get_quota_snapshot() -> types.CallToolResult:
     meta=BOTH_META,
 )
 def refresh_quota_now() -> types.CallToolResult:
-    st = qc.tick(do_notify=True)
+    st = qc.tick(do_notify=True, force_refresh=True)
     _WAKE.set()
     return _result(st)
 
@@ -255,7 +256,7 @@ def _poller():
     while True:
         wait = 30.0
         try:
-            st = qc.tick(do_notify=True)
+            st = qc.tick(do_notify=True, force_refresh=True)
             wait = float(st["config"].get("poll_interval", 30))
             nd = qc.next_due(st)
             if nd:
