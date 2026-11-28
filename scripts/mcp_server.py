@@ -117,6 +117,7 @@ def set_quota_config(
     theme_mode: str | None = None,
     sort_mode: str | None = None,
     view_mode: str | None = None,
+    privacy_mode: bool | None = None,
 ) -> types.CallToolResult:
     qc.update_config(
         notify_on_reset=notify_on_reset,
@@ -128,6 +129,7 @@ def set_quota_config(
         theme_mode=theme_mode,
         sort_mode=sort_mode,
         view_mode=view_mode,
+        privacy_mode=privacy_mode,
     )
     _WAKE.set()
     return _result()
@@ -136,17 +138,18 @@ def set_quota_config(
 @mcp.tool(
     name="save_ui_prefs",
     title="保存界面视觉与排序偏好",
-    description="持久化前端主题模式、视图模式与账号排序偏好，跨会话记忆。",
+    description="持久化前端主题模式、视图模式、隐私脱敏与账号排序偏好，跨会话记忆。",
     meta=APP_ONLY_META,
 )
 def save_ui_prefs(
     theme_mode: str | None = None,
     sort_mode: str | None = None,
     view_mode: str | None = None,
+    privacy_mode: bool | None = None,
 ) -> types.CallToolResult:
-    cfg = qc.update_config(theme_mode=theme_mode, sort_mode=sort_mode, view_mode=view_mode)
+    cfg = qc.update_config(theme_mode=theme_mode, sort_mode=sort_mode, view_mode=view_mode, privacy_mode=privacy_mode)
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=f"已保存偏好：theme={cfg.get('theme_mode')} view={cfg.get('view_mode')} sort={cfg.get('sort_mode')}")],
+        content=[types.TextContent(type="text", text=f"已保存偏好：theme={cfg.get('theme_mode')} view={cfg.get('view_mode')} sort={cfg.get('sort_mode')} privacy={cfg.get('privacy_mode')}")],
         structuredContent=cfg,
     )
 

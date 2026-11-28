@@ -42,6 +42,7 @@ DEFAULT_CONFIG = {
     "theme_mode": "auto",   # "auto" | "dark" | "light"
     "sort_mode": "smart",   # "smart" | "quota" | "reset"
     "view_mode": "all",     # "focus" (仅当前账号) | "all" (全景)
+    "privacy_mode": False,  # 隐私脱敏模式：遮挡用户名、邮箱与头像
 }
 
 VALID_POOLS = ("gemini",)
@@ -942,6 +943,10 @@ def _apply_record(st, parsed, now, toasts):
         _add_event(st, now, "start", email, f"开始记录账号 {email}")
 
     pools_map = acct.setdefault("manual_exhausted_pools", {})
+    if parsed.get("gemini_weekly"):
+        pools_map.clear()
+        acct.pop("manual_exhausted", None)
+        acct.pop("weekly_exhausted", None)
     recovered_pools = set()
     for pool_name in VALID_POOLS:
         me = pools_map.get(pool_name)
