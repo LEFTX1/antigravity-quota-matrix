@@ -131,21 +131,7 @@ h1, p { margin: 0; }
   padding: 11px 13px; display: flex; flex-direction: column; gap: 9px;
 }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.cc-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.cc-pill {
-  position: relative; display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 9px 3px 5px; border-radius: 999px;
-  background: var(--surface-sub); border: 1px solid var(--border);
-  cursor: pointer; user-select: none; font-size: 11px; font-weight: 600; color: var(--fg-muted);
-}
-.cc-pill:hover { color: var(--fg); border-color: var(--border-strong); }
-.cc-pill input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
-.cc-orb {
-  width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--surface-elevated); color: var(--fg-muted);
-}
-.cc-pill.on { color: var(--fg); border-color: color-mix(in srgb, var(--accent) 42%, transparent); background: var(--accent-bg); }
-.cc-pill.on .cc-orb { background: var(--accent); color: #ffffff; }
+.settings-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .seg {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;
   border-radius: 8px; background: var(--surface-sub); border: 1px solid var(--border);

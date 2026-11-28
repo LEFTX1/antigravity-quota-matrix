@@ -11,7 +11,6 @@ PLUGIN_ROOT = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import notify  # noqa: E402
 import quota_core as qc  # noqa: E402
 
 UI_HTML_PATH = os.environ.get("QUOTA_MATRIX_HTML") or os.path.join(PLUGIN_ROOT, "ui", "app.html")
@@ -65,7 +64,7 @@ def open_quota_matrix() -> types.CallToolResult:
         _WAKE.set()
         return _result(st)
     try:
-        st = qc.tick(do_notify=True)
+        st = qc.tick(do_notify=False)
     except TimeoutError:
         st = qc.load_state()
     _WAKE.set()
@@ -75,7 +74,7 @@ def open_quota_matrix() -> types.CallToolResult:
 @mcp.tool(
     name="get_quota_snapshot",
     title="获取额度快照",
-    description="供界面轮询：返回已记录的全部账号 Gemini 额度、调度聚合与事件记录。",
+    description="供界面轮询：返回已记录的全部账号 Gemini 额度、调度聚合与时间线数据。",
     meta=APP_ONLY_META,
 )
 def get_quota_snapshot() -> types.CallToolResult:
@@ -83,7 +82,7 @@ def get_quota_snapshot() -> types.CallToolResult:
     age = time.time() - float(st.get("last_poll") or 0)
     if age >= 2.8:
         try:
-            st = qc.tick(do_notify=True, force_refresh=(age >= 5.0))
+            st = qc.tick(do_notify=False, force_refresh=(age >= 5.0))
         except TimeoutError:
             pass
     return _result(st)
@@ -92,27 +91,22 @@ def get_quota_snapshot() -> types.CallToolResult:
 @mcp.tool(
     name="refresh_quota_now",
     title="立即记录当前账号额度",
-    description="立即读取当前登录账号的额度并写入矩阵（切换账号后可手动触发，通常 10 秒内会自动识别）。",
+    description="立即读取当前登录账号的额度并写入监控面板。",
     meta=BOTH_META,
 )
 def refresh_quota_now() -> types.CallToolResult:
-    st = qc.tick(do_notify=True, force_refresh=True)
+    st = qc.tick(do_notify=False, force_refresh=True)
     _WAKE.set()
     return _result(st)
 
 
 @mcp.tool(
     name="set_quota_config",
-    title="配置额度提醒与偏好",
-    description="开关刷新/切号/低额度弹窗与提示音，调整轮询间隔（10-600秒）、低额阈值或界面主题/排序。",
+    title="配置轮询与界面偏好",
+    description="调整后台保底轮询间隔（5–600秒）、主题、排序、聚焦/全景视图或隐私脱敏。",
     meta=BOTH_META,
 )
 def set_quota_config(
-    notify_on_reset: bool | None = None,
-    notify_on_switch: bool | None = None,
-    notify_on_low: bool | None = None,
-    low_threshold: float | None = None,
-    notify_sound: bool | None = None,
     poll_interval: int | None = None,
     theme_mode: str | None = None,
     sort_mode: str | None = None,
@@ -120,11 +114,6 @@ def set_quota_config(
     privacy_mode: bool | None = None,
 ) -> types.CallToolResult:
     qc.update_config(
-        notify_on_reset=notify_on_reset,
-        notify_on_switch=notify_on_switch,
-        notify_on_low=notify_on_low,
-        low_threshold=low_threshold,
-        notify_sound=notify_sound,
         poll_interval=poll_interval,
         theme_mode=theme_mode,
         sort_mode=sort_mode,
@@ -241,30 +230,12 @@ def clear_weekly_exhausted(email: str | None = None) -> types.CallToolResult:
     return _result(st)
 
 
-@mcp.tool(
-    name="send_quota_test_notification",
-    title="发送测试弹窗",
-    description="发送一条 Windows 弹窗，验证刷新提醒通道。",
-    meta=BOTH_META,
-)
-def send_quota_test_notification() -> types.CallToolResult:
-    cfg = qc.load_state()["config"]
-    ok = notify.send_toast_async("额度已刷新（测试）", "这是一条额度监控测试提醒", sound=cfg.get("notify_sound", True))
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text="已发送测试弹窗" if ok else "弹窗发送失败")]
-    )
-
-
 def _poller():
     while True:
         wait = 30.0
         try:
-            st = qc.tick(do_notify=True, force_refresh=True)
+            st = qc.tick(do_notify=False, force_refresh=True)
             wait = float(st["config"].get("poll_interval", 30))
-            nd = qc.next_due(st)
-            if nd:
-                # 在刷新时刻到来时精确唤醒，保证弹窗不延迟
-                wait = min(wait, max(1.0, nd - time.time() + 1.5))
         except TimeoutError as e:
             qc.log_msg(f"poller lock timeout: {e}")
             wait = 2.0

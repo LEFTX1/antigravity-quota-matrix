@@ -1080,7 +1080,7 @@ def _apply_record(st, parsed, now, toasts):
                 toasts.append(("低额度预警", text, "warn", "low"))
 
 
-def tick(do_notify=True, force_refresh=True):
+def tick(do_notify=False, force_refresh=True):
     """读一次当前账号额度 + 检查所有账号到点刷新（网络请求不占用状态锁）。返回最新 state。"""
     toasts = []
     parsed = None
@@ -1611,7 +1611,7 @@ def run_hook():
         min_gap = 1.2 if (ev in ("SessionStart", "Stop") or (ev == "PreInvocation" and inv_num <= 1)) else 2.5
         if elapsed >= min_gap:
             # PreInvocation 仅做本地缓存级切号检查，PostInvocation/Stop/SessionStart 触发 upstream forceRefresh 实时拉取
-            tick(do_notify=True, force_refresh=(ev != "PreInvocation"))
+            tick(do_notify=False, force_refresh=(ev != "PreInvocation"))
     except Exception as e:  # noqa: BLE001
         log_msg(f"hook error ({ev or 'unknown'}): {e}")
 

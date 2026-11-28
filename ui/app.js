@@ -270,36 +270,17 @@
   function renderSettingsPopover(snap) {
     if (!S.settingsOpen) return "";
     const cfg = snap.config || {};
-    const sw = (k, iconName, lbl, tip) => `
-      <label class="cc-pill ${cfg[k] ? "on" : ""}" title="${tip}">
-        <input type="checkbox" data-cfg="${k}" ${cfg[k] ? "checked" : ""}/>
-        <span class="cc-orb">${ico(iconName, 10)}</span>
-        <span>${lbl}</span>
-      </label>`;
-
     return `
       <section class="settings-panel">
         <div class="settings-row">
-          <div class="cc-group">
-            ${sw("notify_on_reset", "bell", "刷新", "额度到点刷新弹窗")}
-            ${sw("notify_on_switch", "switchIco", "切号", "切换账号弹窗")}
-            ${sw("notify_on_low", "alert", "低额", "Gemini 低于 15% 预警")}
-            ${sw("notify_sound", "sound", "声音", "弹窗提示音")}
-          </div>
-          <div class="cc-group">
+          <span style="font-size:11px;color:var(--fg-muted)">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
+          <div class="settings-controls">
             <div class="seg" title="对话 Hook 实时触发 + 后台保底轮询">
               ${[10, 30, 60, 180].map((s) => `<button type="button" class="${Number(cfg.poll_interval || 30) === s ? "active" : ""}" data-poll-set="${s}">${s >= 60 ? `${s / 60}m` : `${s}s`}</button>`).join("")}
             </div>
             <div class="seg" title="排序方式">
               ${[["smart", "智能"], ["quota", "余量"], ["reset", "刷新"]].map(([id, lbl]) => `<button type="button" class="${S.sortMode === id ? "active" : ""}" data-sort-mode="${id}">${lbl}</button>`).join("")}
             </div>
-          </div>
-        </div>
-        <div class="settings-row">
-          <span style="font-size:11px;color:var(--fg-muted)">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
-          <div class="cc-group">
-            <button type="button" class="btn" id="btn-test-toast">测试弹窗</button>
-            <button type="button" class="btn" id="btn-export-md">导出简报</button>
           </div>
         </div>
       </section>`;
@@ -778,25 +759,6 @@
     window.addEventListener("scroll", () => hideTip(true), true);
   }
 
-  function buildMarkdownReport(snap) {
-    const pmap = buildPrivacyMap(snap);
-    const fleet = snap.fleet || {};
-    const lines = [
-      `# Antigravity Gemini 额度监控 (${fmtTime(snap.now_ms)})`,
-      `- Gemini 算力：${Number(fleet.gemini_capacity || 0).toFixed(2)}/${fleet.gemini_max || 0} (${Math.round(fleet.gemini_pct || 0)}%)`,
-      ""
-    ];
-    (snap.accounts || []).forEach((a) => {
-      const gp = a.pools?.gemini;
-      const wi = a.weekly_info;
-      const label = pubName(a.email, a.display_name, pmap);
-      const idStr = S.privacyMode ? "" : ` (\`${a.email}\`)`;
-      const wkStr = wi ? ` · 1w ${fmtPct(wi.fraction)}` : "";
-      lines.push(`- ${a.is_current ? "**[在线]** " : ""}**${label}**${idStr}：5h ${gp ? fmtPct(gp.fraction) : "—"}${wkStr}`);
-    });
-    return lines.join("\n");
-  }
-
   function applySnapshot(res) {
     const sc = res?.structuredContent;
     if (!sc) return;
@@ -919,28 +881,6 @@
       render();
       return;
     }
-    if (btn.id === "btn-test-toast") {
-      await callTool("send_quota_test_notification");
-      showToast("已发送测试弹窗");
-      return;
-    }
-    if (btn.id === "btn-export-md" && S.snap) {
-      const md = buildMarkdownReport(S.snap);
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(md);
-          showToast("已复制 Markdown 简报");
-          return;
-        }
-      } catch {}
-      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.download = "quota-monitor.md"; a.href = url; a.click();
-      URL.revokeObjectURL(url);
-      showToast("已导出 Markdown 简报");
-      return;
-    }
     if (btn.dataset.pollSet) {
       await callTool("set_quota_config", { poll_interval: Number(btn.dataset.pollSet) });
       showToast(`保底轮询设为 ${btn.dataset.pollSet}s`);
@@ -979,11 +919,6 @@
         setTimeout(() => { if (S.confirmDel === email) { S.confirmDel = null; render(); } }, 3000);
       }
     }
-  });
-
-  root.addEventListener("change", (e) => {
-    const key = e.target?.dataset?.cfg;
-    if (key) callTool("set_quota_config", { [key]: e.target.checked });
   });
 
   modalRoot.addEventListener("click", async (e) => {

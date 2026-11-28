@@ -3,7 +3,7 @@
   "name": "quota-matrix",
   "displayName": "额度监控",
   "version": "2.0.0",
-  "description": "Google Antigravity 多账号 Gemini 额度极简监控看板（额度监控）：Claude 极简风格 UI、5h 与周限实时分桶同步、聚焦/全景双视图、对话 Hook 即时拉取、燃速 ETA 与到点弹窗提醒。",
+  "description": "Google Antigravity 多账号 Gemini 额度极简监控看板（额度监控）：Claude 极简风格 UI、5h 与周限独立双时间线与实时分桶同步、聚焦/全景双视图、对话 Hook 即时拉取与一键防录屏脱敏。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "打开额度监控",
