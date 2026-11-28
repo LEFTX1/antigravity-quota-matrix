@@ -11,11 +11,13 @@
   --bg: #262624;
   --surface: #2f2f2c;
   --surface-sub: #383733;
-  --surface-elevated: #20201e;
+  --surface-elevated: #1e1e1c;
   --fg: #eceae4;
   --fg-muted: #9e9b93;
+  --fg-dim: #76736c;
   --border: #3d3c38;
-  --border-strong: #51504a;
+  --border-strong: #54524c;
+  --hairline: rgba(255, 255, 255, 0.045);
   --serif: "Georgia", "Songti SC", "STSong", "Noto Serif SC", "Times New Roman", serif;
   --font: var(--font-sans, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif);
   --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
@@ -29,6 +31,8 @@
   --warn-bg: rgba(221, 176, 103, 0.14);
   --danger: #d97066;
   --danger-bg: rgba(217, 112, 102, 0.14);
+  --week: #8ab4d8;
+  --week-bg: rgba(138, 180, 216, 0.14);
 }
 
 :root[data-theme="light"] {
@@ -39,8 +43,10 @@
   --surface-elevated: #e8e5db;
   --fg: #1f1e1b;
   --fg-muted: #737067;
+  --fg-dim: #9a968c;
   --border: #e6e3d8;
-  --border-strong: #d4d0c3;
+  --border-strong: #d0ccc0;
+  --hairline: rgba(0, 0, 0, 0.03);
 
   --accent: #c96442;
   --accent-hover: #b85636;
@@ -51,6 +57,8 @@
   --warn-bg: rgba(176, 122, 36, 0.10);
   --danger: #c0483e;
   --danger-bg: rgba(192, 72, 62, 0.10);
+  --week: #3b6f9c;
+  --week-bg: rgba(59, 111, 156, 0.10);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -65,14 +73,14 @@ html, body {
 h1, p { margin: 0; }
 .ui-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; }
 
-/* ── Ultra-Minimalist Shell ─────────────────────────────────────────────── */
+/* ── Shell ──────────────────────────────────────────────────────────────── */
 .shell {
-  width: 100%; max-width: 920px; margin: 0 auto;
+  width: 100%; max-width: 980px; margin: 0 auto;
   padding: 16px 18px 22px;
   display: flex; flex-direction: column; gap: 12px;
 }
 
-/* ── Minimal Editorial Topbar ───────────────────────────────────────────── */
+/* ── Topbar ─────────────────────────────────────────────────────────────── */
 .topbar {
   display: flex; justify-content: space-between; align-items: center;
   gap: 8px; flex-wrap: wrap;
@@ -82,7 +90,6 @@ h1, p { margin: 0; }
 .topbar h1 {
   font-family: var(--serif); font-size: 16.5px; font-weight: 600; letter-spacing: -0.01em;
 }
-
 .status-dot-chip {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 2px 8px; border-radius: 999px;
@@ -125,7 +132,7 @@ h1, p { margin: 0; }
 .spinning svg { animation: kinSpin .9s linear infinite; }
 @keyframes kinSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-/* ── On-Demand Settings Popover ─────────────────────────────────────────── */
+/* ── Settings Popover ───────────────────────────────────────────────────── */
 .settings-panel {
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   padding: 11px 13px; display: flex; flex-direction: column; gap: 9px;
@@ -171,11 +178,12 @@ h1, p { margin: 0; }
 .focus-wrap { display: flex; flex-direction: column; gap: 9px; }
 .focus-card { padding: 15px 16px; gap: 12px; }
 .focus-card .meter-pct { font-size: 20px; }
-.focus-card .meter-cd { font-size: 14px; }
-.focus-card .meter-track.main { height: 6px; }
+.focus-card .meter-pct.sub { font-size: 16px; }
+.focus-card .meter-cd { font-size: 13.5px; }
+.focus-card .meter-track { height: 6px; }
 .focus-hint {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 11px; border-radius: 10px;
+  padding: 8px 12px; border-radius: 11px;
   background: var(--surface); border: 1px solid var(--border);
   font-size: 11.5px; color: var(--fg-muted);
 }
@@ -186,36 +194,199 @@ h1, p { margin: 0; }
 }
 .focus-hint-btn:hover { text-decoration: underline; }
 
-/* ── Overview Summary Strip (Minimal) ───────────────────────────────────── */
-.hero {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 13px;
-  padding: 12px 15px; display: flex; flex-direction: column; gap: 10px;
+/* ── Separated 5h & 1w Refresh Timelines ────────────────────────────────── */
+.tl-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+  gap: 10px;
 }
-.hero-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.hero-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.hero-title { font-family: var(--serif); font-size: 14px; font-weight: 600; color: var(--fg); }
-.hero-rec {
-  font-size: 11px; font-weight: 600; color: var(--accent);
-  background: var(--accent-bg); padding: 1px 8px; border-radius: 999px;
+.tl-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--hairline);
+  border-radius: 14px;
+  padding: 13px 15px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.hero-clock { font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--accent); }
-.hero-ready { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ok); }
-.hero-div { height: 1px; background: var(--border); }
+.tl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tl-panel-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.tl-badge {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  letter-spacing: 0.02em;
+}
+.tl-badge.is-5h { background: var(--accent-bg); color: var(--accent); }
+.tl-badge.is-1w { background: var(--week-bg); color: var(--week); }
+.tl-panel-title {
+  font-family: var(--serif);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.tl-panel-sub {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.tl-next-clock {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.tl-next-clock.is-week { color: var(--week); }
+.tl-next-clock.is-done {
+  font-family: var(--font);
+  font-size: 11.5px;
+  color: var(--ok);
+}
 
-.tl-grid {
-  display: grid; grid-template-columns: minmax(76px, max-content) 1fr auto;
-  align-items: center; column-gap: 10px; row-gap: 6px;
+.tl-board {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(96px, 128px) 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 8px;
 }
-.tl-info { display: flex; align-items: center; gap: 6px; max-width: 135px; min-width: 0; }
-.tl-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
-.tl-name { font-size: 11.5px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-track { position: relative; height: 4px; border-radius: 999px; background: var(--surface-elevated); }
-.tl-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; transition: width .35s ease; }
-.tl-time { font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--fg-muted); white-space: nowrap; text-align: right; }
-.tl-time.done { color: var(--ok); font-family: var(--font); }
-.tl-time.week-out { color: var(--danger); }
+.tl-ruler-sp { height: 14px; }
+.tl-ruler-track {
+  position: relative;
+  height: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.tl-tick {
+  position: absolute;
+  bottom: 2px;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--fg-dim);
+  line-height: 1;
+  white-space: nowrap;
+}
+.tl-tick.first { transform: translateX(0); }
+.tl-tick.last { transform: translateX(-100%); }
 
-/* ── Dual-Meter Minimal Account Cards ───────────────────────────────────── */
+.tl-who {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+}
+.tl-who-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.tl-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+}
+.tl-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-name.is-cur { color: var(--accent); }
+.tl-pct-pill {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-sub);
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.tl-pct-pill.ok { color: var(--ok); background: var(--ok-bg); }
+.tl-pct-pill.warn { color: var(--warn); background: var(--warn-bg); }
+.tl-pct-pill.danger { color: var(--danger); background: var(--danger-bg); }
+
+.tl-lane {
+  position: relative;
+  height: 18px;
+  display: flex;
+  align-items: center;
+}
+.tl-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.tl-guide {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  border-left: 1px dashed color-mix(in srgb, var(--border) 72%, transparent);
+}
+.tl-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+}
+.tl-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  transition: width .35s ease;
+}
+.tl-pin {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 75%, transparent);
+  cursor: pointer;
+  transition: transform .15s ease;
+}
+.tl-pin:hover { transform: translate(-50%, -50%) scale(1.25); }
+.tl-pin.is-ready { border-color: var(--ok); width: 8px; height: 8px; }
+.tl-pin.is-week { border-color: var(--week); }
+.tl-pin.is-danger { border-color: var(--danger); }
+
+.tl-right {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  text-align: right;
+  min-width: 52px;
+}
+.tl-right.ok { color: var(--ok); font-family: var(--font); }
+.tl-right.danger { color: var(--danger); }
+
+/* ── Account Grid & Polished Dual-Meter Cards ───────────────────────────── */
 .acct-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(272px, 100%), 1fr));
@@ -223,18 +394,27 @@ h1, p { margin: 0; }
   align-items: stretch;
 }
 .acct-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 13px;
-  padding: 13px 14px; display: flex; flex-direction: column; gap: 10px;
-  transition: border-color .15s ease;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--hairline);
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  transition: border-color .15s ease, transform .15s ease;
 }
 .acct-card:hover { border-color: var(--border-strong); }
-.acct-card.is-current { border-color: color-mix(in srgb, var(--accent) 58%, var(--border)); }
-.acct-card.is-week-out .dual-meters { opacity: 0.56; }
+.acct-card.is-current {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+  box-shadow: inset 0 1px 0 var(--hairline), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.acct-card.is-week-out .dual-meters { opacity: 0.62; }
 
 .card-head { display: flex; align-items: center; gap: 9px; }
 .av-wrap { position: relative; flex-shrink: 0; }
 .avatar {
-  width: 26px; height: 26px; border-radius: 8px;
+  width: 28px; height: 28px; border-radius: 8px;
   display: grid; place-items: center; font-weight: 700; font-size: 11.5px;
   background: var(--surface-sub); color: var(--fg); border: 1px solid var(--border); overflow: hidden;
 }
@@ -243,7 +423,7 @@ h1, p { margin: 0; }
 }
 .avatar.is-masked {
   background: var(--surface-sub); color: var(--fg-muted); border-color: var(--border);
-  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0;
+  font-family: var(--mono); font-size: 10.5px;
 }
 .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .av-presence {
@@ -278,38 +458,53 @@ button.ico-act.danger {
   background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 36%, transparent);
 }
 
-/* Dual 5h + 1w Stacked Linear Meters */
-.dual-meters { display: flex; flex-direction: column; gap: 9px; }
-.meter-row { display: flex; flex-direction: column; gap: 4px; }
-.meter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.meter-title { display: inline-flex; align-items: baseline; gap: 6px; }
-.meter-tag {
-  font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--fg-muted);
-  min-width: 20px;
+/* Dual-Zone Meter Box */
+.dual-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.meter-pct { font-size: 15px; font-weight: 700; color: var(--fg); }
-.meter-pct.sub { font-size: 13px; }
+.meter-box {
+  background: color-mix(in srgb, var(--surface-sub) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.meter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.meter-title { display: inline-flex; align-items: center; gap: 6px; }
+.meter-tag {
+  font-family: var(--mono); font-size: 10px; font-weight: 700;
+  padding: 1px 5px; border-radius: 4px;
+  background: var(--surface); color: var(--fg-muted); border: 1px solid var(--border);
+}
+.meter-tag.is-1w { color: var(--week); border-color: color-mix(in srgb, var(--week) 32%, transparent); }
+.meter-pct { font-size: 15px; font-weight: 700; color: var(--fg); line-height: 1.1; }
+.meter-pct.sub { font-size: 13.5px; }
 .meter-pct.ok { color: var(--ok); }
 .meter-pct.warn { color: var(--warn); }
 .meter-pct.danger { color: var(--danger); }
 
-.meter-cd { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+.meter-right { display: inline-flex; align-items: baseline; gap: 6px; }
+.meter-clock-at { font-size: 10px; color: var(--fg-dim); }
+.meter-cd { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--fg-muted); }
 .meter-cd.ok { font-family: var(--font); font-size: 11px; color: var(--ok); }
 .meter-cd.warn { color: var(--warn); }
 .meter-cd.danger { color: var(--danger); }
 
 .meter-track {
-  height: 4px; border-radius: 999px; background: var(--surface-elevated); overflow: hidden;
+  height: 5px; border-radius: 999px; background: var(--surface-elevated); overflow: hidden;
 }
-.meter-track.main { height: 5px; }
 .meter-fill { height: 100%; border-radius: 999px; transition: width .35s ease; }
 
 .card-whisper {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 10.5px; color: var(--fg-muted); padding-top: 2px;
+  font-size: 10.5px; color: var(--fg-muted); padding: 0 2px;
 }
 
-/* ── Quiet 1-Line Footer Strip ──────────────────────────────────────────── */
+/* ── Footer ─────────────────────────────────────────────────────────────── */
 .foot-bar {
   background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   padding: 6px 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -390,6 +585,7 @@ button.ico-act.danger {
 
 @media (max-width: 600px) {
   .shell { padding: 12px 11px 18px; gap: 10px; }
+  .tl-board { grid-template-columns: minmax(82px, 108px) 1fr auto; column-gap: 7px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinning svg { animation: none !important; }
@@ -594,6 +790,12 @@ container holding the app. Specify either width or maxWidth, and either height o
     return d.toDateString() === now.toDateString() ? hm : pad2(d.getMonth() + 1) + "/" + pad2(d.getDate()) + " " + hm;
   }
 
+  function fmtDateShort(ms) {
+    if (!ms) return "—";
+    const d = new Date(ms);
+    return pad2(d.getMonth() + 1) + "/" + pad2(d.getDate());
+  }
+
   function fmtAgo(ms) {
     if (!ms) return "离线";
     const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -639,7 +841,6 @@ container holding the app. Specify either width or maxWidth, and either height o
     toastTimer = setTimeout(() => el.classList.remove("is-open"), 2200);
   }
 
-  // Deterministic zero-leak privacy mapper for screen recording
   function buildPrivacyMap(snap) {
     const accounts = (snap?.accounts || []).slice().sort((a, b) => {
       const df = (a.first_seen_ms || 0) - (b.first_seen_ms || 0);
@@ -657,7 +858,6 @@ container holding the app. Specify either width or maxWidth, and either height o
         if (s && s.length >= 2) tokens.push([s, label]);
       });
     });
-    // Sort longer tokens first so full email matches before prefix
     tokens.sort((x, y) => y[0].length - x[0].length);
     return { byEmail, tokens };
   }
@@ -758,7 +958,7 @@ container holding the app. Specify either width or maxWidth, and either height o
         <div class="actions">
           <div class="seg-pill" role="tablist" aria-label="视图模式">
             <button type="button" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">聚焦</button>
-            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="查看全部账号">全景</button>
+            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="查看全部账号与双时间线">全景</button>
           </div>
           <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" title="${S.privacyMode ? "关闭隐私脱敏（当前已遮挡账号与头像）" : "隐私脱敏：录屏时遮挡账号名称与头像"}">
             ${ico(S.privacyMode ? "eyeOff" : "eye", 13)}
@@ -814,125 +1014,275 @@ container holding the app. Specify either width or maxWidth, and either height o
       </section>`;
   }
 
-  function renderHero(snap, accounts, now, pmap) {
-    const fleet = snap.fleet || {};
-    const nr = fleet.next_reset;
-    const rec = fleet.recommended;
-    const recText = (rec && !rec.is_current)
-      ? `推荐 ${pubName(rec.email, rec.display_name, pmap)} ${fmtPct(rec.fraction)}`
-      : "";
-    const recChip = recText ? `<span class="hero-rec">${esc(recText)}</span>` : "";
+  // Build faint dashed vertical gridlines along ruler tick positions
+  function buildGuidesHtml(positions) {
+    return `<div class="tl-guides">${positions.map((p) => `<span class="tl-guide" style="left:${p}%"></span>`).join("")}</div>`;
+  }
 
-    const nrName = nr ? pubName(nr.email, nr.display_name, pmap) : "";
-    const headLeft = nr && nr.reset_ms > now
-      ? `<div class="hero-left">
-           <span class="hero-title">${esc(nrName)}</span>
-           <span style="font-size:11px;color:var(--fg-muted)">${nr.is_weekly ? "周刷新 " : ""}${fmtTime(nr.reset_ms)}</span>
-           ${recChip}
-         </div>`
-      : `<div class="hero-left"><span class="hero-ready">${ico("check", 13)} 全部就绪</span>${recChip}</div>`;
+  function render5hTimeline(accounts, now, pmap) {
+    const SCALE_MS = 5 * 3600 * 1000;
+    const rows = accounts
+      .filter((a) => a.pools?.gemini)
+      .map((a) => {
+        const gp = a.pools.gemini;
+        const isWkOnly = gp.window === "weekly" && gp.reset_ms > now;
+        const done = !isWkOnly && (gp.is_refreshed || !gp.reset_ms || gp.reset_ms <= now);
+        const remMs = (!isWkOnly && gp.reset_ms > now) ? (gp.reset_ms - now) : 0;
+        const pctPos = done ? 0 : isWkOnly ? 100 : Math.max(2, Math.min(100, (remMs / SCALE_MS) * 100));
+        return { a, gp, done, isWkOnly, remMs, pctPos };
+      })
+      .sort((x, y) => {
+        if (x.done !== y.done) return x.done ? -1 : 1;
+        if (x.isWkOnly !== y.isWkOnly) return x.isWkOnly ? 1 : -1;
+        return x.remMs - y.remMs;
+      });
 
-    const headRight = (nr && nr.reset_ms > now)
-      ? `<div class="hero-clock" data-reset="${nr.reset_ms}">${fmtClockPlain(nr.reset_ms - now)}</div>`
-      : "";
+    if (!rows.length) return "";
 
-    const withGem = accounts.filter((a) => a.pools?.gemini);
-    if (withGem.length <= 1) {
-      return `<section class="hero"><div class="hero-head">${headLeft}${headRight}</div></section>`;
-    }
+    const activeResets = rows.filter((r) => !r.done && !r.isWkOnly && r.remMs > 0);
+    const earliest = activeResets.length ? activeResets[0] : null;
+    const headerRight = earliest
+      ? `<span class="tl-next-clock" data-reset="${earliest.gp.reset_ms}">${fmtClockPlain(earliest.remMs)}</span>`
+      : `<span class="tl-next-clock is-done">✓ 5h 全部就绪</span>`;
 
-    const lanes = withGem.map((acct) => {
-      const gp = acct.pools.gemini;
-      const wi = acct.weekly_info;
-      const isWeekOut = acct.status === "week_locked" || (wi && wi.reset_ms > now && Number(wi.fraction) <= 0.001);
-      const isDone = !isWeekOut && gp.is_refreshed;
-      const toneCol = isWeekOut ? "var(--danger)" : isDone ? "var(--ok)" : "var(--accent)";
-      const pct = isWeekOut
-        ? 100
-        : (gp.reset_ms ? Math.max(0, Math.min(100, ((gp.reset_ms - now) / 18000000) * 100)) : 0);
-      const wkReset = wi?.reset_ms || gp.reset_ms || 0;
-      const rightTxt = isWeekOut && wkReset > now
-        ? `<div class="tl-time week-out" data-week-reset-short="${wkReset}">周 ${fmtWeekShort(wkReset - now)}</div>`
-        : `<div class="tl-time ${isDone ? "done" : ""}">${isDone ? "就绪" : (gp.reset_ms ? fmtTime(gp.reset_ms) : "—")}</div>`;
-      const name = pubName(acct.email, acct.display_name, pmap);
+    const tickPcts = [0, 20, 40, 60, 80, 100];
+    const rulerHtml = tickPcts.map((p, i) => {
+      const cls = i === 0 ? "first" : i === tickPcts.length - 1 ? "last" : "";
+      const lbl = i === 0 ? "现在" : `+${i}h`;
+      return `<span class="tl-tick ${cls}" style="left:${p}%">${lbl}</span>`;
+    }).join("");
+    const guides = buildGuidesHtml([20, 40, 60, 80]);
+
+    const lanesHtml = rows.map(({ a, gp, done, isWkOnly, pctPos }) => {
+      const name = pubName(a.email, a.display_name, pmap);
+      const frac = done ? 1 : Number(gp.fraction || 0);
+      const tone = done ? "ok" : meterTone(frac);
+      const barCol = done ? "var(--ok)" : isWkOnly ? "var(--danger)" : meterVar(frac);
+      const pinCls = done ? "is-ready" : isWkOnly ? "is-danger" : "";
+      const pinLeft = done ? 0 : pctPos;
+      const tip = isWkOnly
+        ? `${name} · 5h 受周限约束`
+        : done
+          ? `${name} · 5h 已刷新就绪 (${fmtPct(frac)})`
+          : `${name} · 5h 余 ${fmtPct(frac)} · 将于 ${fmtTime(gp.reset_ms)} 刷新`;
+      const rightHtml = isWkOnly
+        ? `<div class="tl-right danger">周限中</div>`
+        : done
+          ? `<div class="tl-right ok">就绪</div>`
+          : `<div class="tl-right" data-reset="${gp.reset_ms}">${fmtClockPlain(gp.reset_ms - now)}</div>`;
 
       return `
-        <div class="tl-info">
-          <span class="tl-dot" style="background:${acct.is_current ? "var(--ok)" : toneCol}"></span>
-          <span class="tl-name">${esc(name)}</span>
+        <div class="tl-who">
+          <div class="tl-who-left">
+            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+          </div>
+          <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
         </div>
-        <div class="tl-track">
-          <div class="tl-fill" style="width:${pct.toFixed(1)}%;background:${toneCol};opacity:${isDone ? "0.45" : "0.8"}"></div>
+        <div class="tl-lane">
+          ${guides}
+          <div class="tl-track">
+            <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
+            <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          </div>
         </div>
-        ${rightTxt}`;
+        ${rightHtml}`;
     }).join("");
 
     return `
-      <section class="hero">
-        <div class="hero-head">${headLeft}${headRight}</div>
-        <div class="hero-div"></div>
-        <div class="tl-grid">${lanes}</div>
+      <section class="tl-panel">
+        <div class="tl-panel-head">
+          <div class="tl-panel-title-wrap">
+            <span class="tl-badge is-5h">5h</span>
+            <span class="tl-panel-title">短期窗口恢复</span>
+          </div>
+          ${headerRight}
+        </div>
+        <div class="tl-board">
+          <div class="tl-ruler-sp"></div>
+          <div class="tl-ruler-track">${rulerHtml}</div>
+          <div class="tl-ruler-sp"></div>
+          ${lanesHtml}
+        </div>
       </section>`;
+  }
+
+  function render1wTimeline(accounts, now, pmap) {
+    const SCALE_MS = 7 * 86400 * 1000;
+    const rows = accounts.map((a) => {
+      const wi = a.weekly_info;
+      const gp = a.pools?.gemini;
+      let wkReset = 0;
+      let wkFrac = null;
+      if (wi && wi.reset_ms > now) {
+        wkReset = wi.reset_ms;
+        wkFrac = Number(wi.fraction ?? 0);
+      } else if (gp && gp.window === "weekly" && gp.reset_ms > now) {
+        wkReset = gp.reset_ms;
+        wkFrac = Number(gp.fraction ?? 0);
+      }
+      const remMs = wkReset > now ? (wkReset - now) : 0;
+      const pctPos = remMs > 0 ? Math.max(3, Math.min(100, (remMs / SCALE_MS) * 100)) : 0;
+      return { a, wkReset, wkFrac, remMs, pctPos };
+    }).sort((x, y) => {
+      const hx = x.remMs > 0 ? 0 : 1;
+      const hy = y.remMs > 0 ? 0 : 1;
+      if (hx !== hy) return hx - hy;
+      return x.remMs - y.remMs;
+    });
+
+    if (!rows.length) return "";
+
+    const active = rows.filter((r) => r.remMs > 0);
+    const earliest = active.length ? active[0] : null;
+    const headerRight = earliest
+      ? `<span class="tl-next-clock is-week" data-week-reset-short="${earliest.wkReset}">${fmtWeekShort(earliest.remMs)}</span>`
+      : `<span class="tl-panel-sub">切号后自动采集周限</span>`;
+
+    const tickDays = [0, 2, 4, 6, 7];
+    const rulerHtml = tickDays.map((d, i) => {
+      const left = (d / 7) * 100;
+      const cls = i === 0 ? "first" : i === tickDays.length - 1 ? "last" : "";
+      const lbl = d === 0 ? "今天" : `+${d}d`;
+      return `<span class="tl-tick ${cls}" style="left:${left.toFixed(1)}%">${lbl}</span>`;
+    }).join("");
+    const guides = buildGuidesHtml([28.57, 57.14, 85.71]);
+
+    const lanesHtml = rows.map(({ a, wkReset, wkFrac, remMs, pctPos }) => {
+      const name = pubName(a.email, a.display_name, pmap);
+      if (!remMs) {
+        return `
+          <div class="tl-who">
+            <div class="tl-who-left">
+              <span class="tl-dot" style="background:var(--fg-dim)"></span>
+              <span class="tl-name">${esc(name)}</span>
+            </div>
+            <span class="tl-pct-pill">—</span>
+          </div>
+          <div class="tl-lane">
+            ${guides}
+            <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
+          </div>
+          <div class="tl-right">待同步</div>`;
+      }
+      const tone = meterTone(wkFrac);
+      const barCol = wkFrac <= 0.001 ? "var(--danger)" : wkFrac < 0.2 ? "var(--warn)" : "var(--week)";
+      const tip = `${name} · 1w 余 ${fmtPct(wkFrac)} · 将于 ${fmtTime(wkReset)} 重置`;
+
+      return `
+        <div class="tl-who">
+          <div class="tl-who-left">
+            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+          </div>
+          <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
+        </div>
+        <div class="tl-lane">
+          ${guides}
+          <div class="tl-track">
+            <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
+            <div class="tl-pin is-week ${wkFrac <= 0.001 ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          </div>
+        </div>
+        <div class="tl-right ${wkFrac <= 0.001 ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>`;
+    }).join("");
+
+    return `
+      <section class="tl-panel">
+        <div class="tl-panel-head">
+          <div class="tl-panel-title-wrap">
+            <span class="tl-badge is-1w">1w</span>
+            <span class="tl-panel-title">每周总额度重置</span>
+          </div>
+          ${headerRight}
+        </div>
+        <div class="tl-board">
+          <div class="tl-ruler-sp"></div>
+          <div class="tl-ruler-track">${rulerHtml}</div>
+          <div class="tl-ruler-sp"></div>
+          ${lanesHtml}
+        </div>
+      </section>`;
+  }
+
+  function renderTimelines(accounts, now, pmap) {
+    const h5 = render5hTimeline(accounts, now, pmap);
+    const w1 = render1wTimeline(accounts, now, pmap);
+    if (!h5 && !w1) return "";
+    return `<div class="tl-pair">${h5}${w1}</div>`;
   }
 
   function renderDualMeters(acct, now) {
     const gem = acct.pools?.gemini;
     const wi = acct.weekly_info;
 
-    // Primary 5h row
-    let row5h = "";
+    // Box 1: 5h Window
+    let box5h = "";
     if (gem) {
-      const done = gem.is_refreshed;
       const isWkOnly = gem.window === "weekly" && gem.reset_ms > now;
-      const f = done ? 1 : gem.fraction;
+      const done = !isWkOnly && (gem.is_refreshed || !gem.reset_ms || gem.reset_ms <= now);
+      const f = done ? 1 : Number(gem.fraction || 0);
       const pctNum = Math.round(f * 100);
       const tone = done ? "ok" : meterTone(f);
       const col = done ? "var(--ok)" : meterVar(f);
+      const clockAt = (!done && gem.reset_ms > now) ? `<span class="meter-clock-at">${fmtTime(gem.reset_ms)}</span>` : "";
       const cd = done
         ? `<span class="meter-cd ok">已刷新</span>`
-        : gem.reset_ms
+        : gem.reset_ms > now
           ? (isWkOnly
             ? `<span class="meter-cd ${tone}" data-week-reset-short="${gem.reset_ms}">${fmtWeekShort(gem.reset_ms - now)}</span>`
             : `<span class="meter-cd ${tone}" data-reset="${gem.reset_ms}">${fmtClockPlain(gem.reset_ms - now)}</span>`)
           : `<span class="meter-cd">—</span>`;
 
-      row5h = `
-        <div class="meter-row">
+      box5h = `
+        <div class="meter-box">
           <div class="meter-head">
             <div class="meter-title">
               <span class="meter-tag">${isWkOnly ? "1w" : "5h"}</span>
               <span class="meter-pct ${tone}">${fmtPct(f)}</span>
             </div>
-            ${cd}
+            <div class="meter-right">${clockAt}${cd}</div>
           </div>
-          <div class="meter-track main"><div class="meter-fill" style="width:${pctNum}%;background:${col}"></div></div>
+          <div class="meter-track"><div class="meter-fill" style="width:${pctNum}%;background:${col}"></div></div>
         </div>`;
     } else {
-      row5h = `<div class="meter-row"><span class="chip-sm">暂无数据</span></div>`;
+      box5h = `<div class="meter-box"><span class="chip-sm">暂无 5h 数据</span></div>`;
     }
 
-    // Secondary 1w row (when weekly_info exists separately from a weekly-only 5h row)
-    let row1w = "";
-    const showSeparateWeekly = !(gem && gem.window === "weekly" && gem.reset_ms > now);
-    if (showSeparateWeekly && wi && wi.reset_ms > now) {
-      const wf = Number(wi.fraction ?? 0);
-      const wpct = Math.round(wf * 100);
-      const wtone = meterTone(wf);
-      const wcol = meterVar(wf);
-      row1w = `
-        <div class="meter-row">
-          <div class="meter-head">
-            <div class="meter-title">
-              <span class="meter-tag">1w</span>
-              <span class="meter-pct sub ${wtone}">${fmtPct(wf)}</span>
+    // Box 2: 1w Window (always separate visual box unless 5h was already weekly-only)
+    let box1w = "";
+    const isWkOnly = Boolean(gem && gem.window === "weekly" && gem.reset_ms > now);
+    if (!isWkOnly) {
+      if (wi && wi.reset_ms > now) {
+        const wf = Number(wi.fraction ?? 0);
+        const wpct = Math.round(wf * 100);
+        const wtone = meterTone(wf);
+        const wcol = wf <= 0.001 ? "var(--danger)" : wf < 0.2 ? "var(--warn)" : "var(--week)";
+        box1w = `
+          <div class="meter-box">
+            <div class="meter-head">
+              <div class="meter-title">
+                <span class="meter-tag is-1w">1w</span>
+                <span class="meter-pct sub ${wtone}">${fmtPct(wf)}</span>
+              </div>
+              <div class="meter-right">
+                <span class="meter-clock-at">${fmtDateShort(wi.reset_ms)}</span>
+                <span class="meter-cd ${wf <= 0.001 ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
+              </div>
             </div>
-            <span class="meter-cd ${wf <= 0.001 ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
-          </div>
-          <div class="meter-track"><div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div></div>
-        </div>`;
+            <div class="meter-track"><div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div></div>
+          </div>`;
+      } else {
+        box1w = `
+          <div class="meter-box">
+            <div class="meter-head">
+              <div class="meter-title"><span class="meter-tag is-1w">1w</span><span class="chip-sm">切号后同步</span></div>
+              <span class="meter-cd">—</span>
+            </div>
+          </div>`;
+      }
     }
 
-    // Minimalist whisper line (burn rate only when active & burning)
     let whisper = "";
     if (gem?.burn && gem.burn.rate_per_hour > 0.005 && !gem.is_refreshed && gem.fraction > 0.001) {
       const rate = `${(gem.burn.rate_per_hour * 100).toFixed(0)}%/h`;
@@ -940,11 +1290,10 @@ container holding the app. Specify either width or maxWidth, and either height o
       whisper = `<div class="card-whisper"><span>燃速 ${rate}</span><span>${eta}</span></div>`;
     }
 
-    return `<div class="dual-meters">${row5h}${row1w}</div>${whisper}`;
+    return `<div class="dual-meters">${box5h}${box1w}</div>${whisper}`;
   }
 
   function renderAccountCard(acct, now, pmap) {
-    const gem = acct.pools?.gemini;
     const wi = acct.weekly_info;
     const isWeekOut = acct.status === "week_locked" || (wi && wi.reset_ms > now && Number(wi.fraction) <= 0.001);
     const displayName = pubName(acct.email, acct.display_name, pmap);
@@ -1099,7 +1448,7 @@ container holding the app. Specify either width or maxWidth, and either height o
     const isFocus = S.viewMode === "focus";
     const mainBody = isFocus
       ? renderFocusBody(snap, sorted, now, pmap)
-      : `${renderHero(snap, sorted, now, pmap)}
+      : `${renderTimelines(sorted, now, pmap)}
          ${sorted.length ? `<div class="acct-grid">${sorted.map((acct) => renderAccountCard(acct, now, pmap)).join("")}</div>` : `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`}`;
 
     root.innerHTML = `

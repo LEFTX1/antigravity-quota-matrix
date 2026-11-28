@@ -84,6 +84,12 @@
     return d.toDateString() === now.toDateString() ? hm : pad2(d.getMonth() + 1) + "/" + pad2(d.getDate()) + " " + hm;
   }
 
+  function fmtDateShort(ms) {
+    if (!ms) return "—";
+    const d = new Date(ms);
+    return pad2(d.getMonth() + 1) + "/" + pad2(d.getDate());
+  }
+
   function fmtAgo(ms) {
     if (!ms) return "离线";
     const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -129,7 +135,6 @@
     toastTimer = setTimeout(() => el.classList.remove("is-open"), 2200);
   }
 
-  // Deterministic zero-leak privacy mapper for screen recording
   function buildPrivacyMap(snap) {
     const accounts = (snap?.accounts || []).slice().sort((a, b) => {
       const df = (a.first_seen_ms || 0) - (b.first_seen_ms || 0);
@@ -147,7 +152,6 @@
         if (s && s.length >= 2) tokens.push([s, label]);
       });
     });
-    // Sort longer tokens first so full email matches before prefix
     tokens.sort((x, y) => y[0].length - x[0].length);
     return { byEmail, tokens };
   }
@@ -248,7 +252,7 @@
         <div class="actions">
           <div class="seg-pill" role="tablist" aria-label="视图模式">
             <button type="button" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">聚焦</button>
-            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="查看全部账号">全景</button>
+            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="查看全部账号与双时间线">全景</button>
           </div>
           <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" title="${S.privacyMode ? "关闭隐私脱敏（当前已遮挡账号与头像）" : "隐私脱敏：录屏时遮挡账号名称与头像"}">
             ${ico(S.privacyMode ? "eyeOff" : "eye", 13)}
@@ -304,125 +308,275 @@
       </section>`;
   }
 
-  function renderHero(snap, accounts, now, pmap) {
-    const fleet = snap.fleet || {};
-    const nr = fleet.next_reset;
-    const rec = fleet.recommended;
-    const recText = (rec && !rec.is_current)
-      ? `推荐 ${pubName(rec.email, rec.display_name, pmap)} ${fmtPct(rec.fraction)}`
-      : "";
-    const recChip = recText ? `<span class="hero-rec">${esc(recText)}</span>` : "";
+  // Build faint dashed vertical gridlines along ruler tick positions
+  function buildGuidesHtml(positions) {
+    return `<div class="tl-guides">${positions.map((p) => `<span class="tl-guide" style="left:${p}%"></span>`).join("")}</div>`;
+  }
 
-    const nrName = nr ? pubName(nr.email, nr.display_name, pmap) : "";
-    const headLeft = nr && nr.reset_ms > now
-      ? `<div class="hero-left">
-           <span class="hero-title">${esc(nrName)}</span>
-           <span style="font-size:11px;color:var(--fg-muted)">${nr.is_weekly ? "周刷新 " : ""}${fmtTime(nr.reset_ms)}</span>
-           ${recChip}
-         </div>`
-      : `<div class="hero-left"><span class="hero-ready">${ico("check", 13)} 全部就绪</span>${recChip}</div>`;
+  function render5hTimeline(accounts, now, pmap) {
+    const SCALE_MS = 5 * 3600 * 1000;
+    const rows = accounts
+      .filter((a) => a.pools?.gemini)
+      .map((a) => {
+        const gp = a.pools.gemini;
+        const isWkOnly = gp.window === "weekly" && gp.reset_ms > now;
+        const done = !isWkOnly && (gp.is_refreshed || !gp.reset_ms || gp.reset_ms <= now);
+        const remMs = (!isWkOnly && gp.reset_ms > now) ? (gp.reset_ms - now) : 0;
+        const pctPos = done ? 0 : isWkOnly ? 100 : Math.max(2, Math.min(100, (remMs / SCALE_MS) * 100));
+        return { a, gp, done, isWkOnly, remMs, pctPos };
+      })
+      .sort((x, y) => {
+        if (x.done !== y.done) return x.done ? -1 : 1;
+        if (x.isWkOnly !== y.isWkOnly) return x.isWkOnly ? 1 : -1;
+        return x.remMs - y.remMs;
+      });
 
-    const headRight = (nr && nr.reset_ms > now)
-      ? `<div class="hero-clock" data-reset="${nr.reset_ms}">${fmtClockPlain(nr.reset_ms - now)}</div>`
-      : "";
+    if (!rows.length) return "";
 
-    const withGem = accounts.filter((a) => a.pools?.gemini);
-    if (withGem.length <= 1) {
-      return `<section class="hero"><div class="hero-head">${headLeft}${headRight}</div></section>`;
-    }
+    const activeResets = rows.filter((r) => !r.done && !r.isWkOnly && r.remMs > 0);
+    const earliest = activeResets.length ? activeResets[0] : null;
+    const headerRight = earliest
+      ? `<span class="tl-next-clock" data-reset="${earliest.gp.reset_ms}">${fmtClockPlain(earliest.remMs)}</span>`
+      : `<span class="tl-next-clock is-done">✓ 5h 全部就绪</span>`;
 
-    const lanes = withGem.map((acct) => {
-      const gp = acct.pools.gemini;
-      const wi = acct.weekly_info;
-      const isWeekOut = acct.status === "week_locked" || (wi && wi.reset_ms > now && Number(wi.fraction) <= 0.001);
-      const isDone = !isWeekOut && gp.is_refreshed;
-      const toneCol = isWeekOut ? "var(--danger)" : isDone ? "var(--ok)" : "var(--accent)";
-      const pct = isWeekOut
-        ? 100
-        : (gp.reset_ms ? Math.max(0, Math.min(100, ((gp.reset_ms - now) / 18000000) * 100)) : 0);
-      const wkReset = wi?.reset_ms || gp.reset_ms || 0;
-      const rightTxt = isWeekOut && wkReset > now
-        ? `<div class="tl-time week-out" data-week-reset-short="${wkReset}">周 ${fmtWeekShort(wkReset - now)}</div>`
-        : `<div class="tl-time ${isDone ? "done" : ""}">${isDone ? "就绪" : (gp.reset_ms ? fmtTime(gp.reset_ms) : "—")}</div>`;
-      const name = pubName(acct.email, acct.display_name, pmap);
+    const tickPcts = [0, 20, 40, 60, 80, 100];
+    const rulerHtml = tickPcts.map((p, i) => {
+      const cls = i === 0 ? "first" : i === tickPcts.length - 1 ? "last" : "";
+      const lbl = i === 0 ? "现在" : `+${i}h`;
+      return `<span class="tl-tick ${cls}" style="left:${p}%">${lbl}</span>`;
+    }).join("");
+    const guides = buildGuidesHtml([20, 40, 60, 80]);
+
+    const lanesHtml = rows.map(({ a, gp, done, isWkOnly, pctPos }) => {
+      const name = pubName(a.email, a.display_name, pmap);
+      const frac = done ? 1 : Number(gp.fraction || 0);
+      const tone = done ? "ok" : meterTone(frac);
+      const barCol = done ? "var(--ok)" : isWkOnly ? "var(--danger)" : meterVar(frac);
+      const pinCls = done ? "is-ready" : isWkOnly ? "is-danger" : "";
+      const pinLeft = done ? 0 : pctPos;
+      const tip = isWkOnly
+        ? `${name} · 5h 受周限约束`
+        : done
+          ? `${name} · 5h 已刷新就绪 (${fmtPct(frac)})`
+          : `${name} · 5h 余 ${fmtPct(frac)} · 将于 ${fmtTime(gp.reset_ms)} 刷新`;
+      const rightHtml = isWkOnly
+        ? `<div class="tl-right danger">周限中</div>`
+        : done
+          ? `<div class="tl-right ok">就绪</div>`
+          : `<div class="tl-right" data-reset="${gp.reset_ms}">${fmtClockPlain(gp.reset_ms - now)}</div>`;
 
       return `
-        <div class="tl-info">
-          <span class="tl-dot" style="background:${acct.is_current ? "var(--ok)" : toneCol}"></span>
-          <span class="tl-name">${esc(name)}</span>
+        <div class="tl-who">
+          <div class="tl-who-left">
+            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+          </div>
+          <span class="tl-pct-pill ${tone}">${fmtPct(frac)}</span>
         </div>
-        <div class="tl-track">
-          <div class="tl-fill" style="width:${pct.toFixed(1)}%;background:${toneCol};opacity:${isDone ? "0.45" : "0.8"}"></div>
+        <div class="tl-lane">
+          ${guides}
+          <div class="tl-track">
+            <div class="tl-fill" style="width:${done ? 100 : pctPos.toFixed(1)}%;background:${barCol};opacity:${done ? 0.35 : 0.78}"></div>
+            <div class="tl-pin ${pinCls}" style="left:${pinLeft.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          </div>
         </div>
-        ${rightTxt}`;
+        ${rightHtml}`;
     }).join("");
 
     return `
-      <section class="hero">
-        <div class="hero-head">${headLeft}${headRight}</div>
-        <div class="hero-div"></div>
-        <div class="tl-grid">${lanes}</div>
+      <section class="tl-panel">
+        <div class="tl-panel-head">
+          <div class="tl-panel-title-wrap">
+            <span class="tl-badge is-5h">5h</span>
+            <span class="tl-panel-title">短期窗口恢复</span>
+          </div>
+          ${headerRight}
+        </div>
+        <div class="tl-board">
+          <div class="tl-ruler-sp"></div>
+          <div class="tl-ruler-track">${rulerHtml}</div>
+          <div class="tl-ruler-sp"></div>
+          ${lanesHtml}
+        </div>
       </section>`;
+  }
+
+  function render1wTimeline(accounts, now, pmap) {
+    const SCALE_MS = 7 * 86400 * 1000;
+    const rows = accounts.map((a) => {
+      const wi = a.weekly_info;
+      const gp = a.pools?.gemini;
+      let wkReset = 0;
+      let wkFrac = null;
+      if (wi && wi.reset_ms > now) {
+        wkReset = wi.reset_ms;
+        wkFrac = Number(wi.fraction ?? 0);
+      } else if (gp && gp.window === "weekly" && gp.reset_ms > now) {
+        wkReset = gp.reset_ms;
+        wkFrac = Number(gp.fraction ?? 0);
+      }
+      const remMs = wkReset > now ? (wkReset - now) : 0;
+      const pctPos = remMs > 0 ? Math.max(3, Math.min(100, (remMs / SCALE_MS) * 100)) : 0;
+      return { a, wkReset, wkFrac, remMs, pctPos };
+    }).sort((x, y) => {
+      const hx = x.remMs > 0 ? 0 : 1;
+      const hy = y.remMs > 0 ? 0 : 1;
+      if (hx !== hy) return hx - hy;
+      return x.remMs - y.remMs;
+    });
+
+    if (!rows.length) return "";
+
+    const active = rows.filter((r) => r.remMs > 0);
+    const earliest = active.length ? active[0] : null;
+    const headerRight = earliest
+      ? `<span class="tl-next-clock is-week" data-week-reset-short="${earliest.wkReset}">${fmtWeekShort(earliest.remMs)}</span>`
+      : `<span class="tl-panel-sub">切号后自动采集周限</span>`;
+
+    const tickDays = [0, 2, 4, 6, 7];
+    const rulerHtml = tickDays.map((d, i) => {
+      const left = (d / 7) * 100;
+      const cls = i === 0 ? "first" : i === tickDays.length - 1 ? "last" : "";
+      const lbl = d === 0 ? "今天" : `+${d}d`;
+      return `<span class="tl-tick ${cls}" style="left:${left.toFixed(1)}%">${lbl}</span>`;
+    }).join("");
+    const guides = buildGuidesHtml([28.57, 57.14, 85.71]);
+
+    const lanesHtml = rows.map(({ a, wkReset, wkFrac, remMs, pctPos }) => {
+      const name = pubName(a.email, a.display_name, pmap);
+      if (!remMs) {
+        return `
+          <div class="tl-who">
+            <div class="tl-who-left">
+              <span class="tl-dot" style="background:var(--fg-dim)"></span>
+              <span class="tl-name">${esc(name)}</span>
+            </div>
+            <span class="tl-pct-pill">—</span>
+          </div>
+          <div class="tl-lane">
+            ${guides}
+            <div class="tl-track"><div class="tl-fill" style="width:0%"></div></div>
+          </div>
+          <div class="tl-right">待同步</div>`;
+      }
+      const tone = meterTone(wkFrac);
+      const barCol = wkFrac <= 0.001 ? "var(--danger)" : wkFrac < 0.2 ? "var(--warn)" : "var(--week)";
+      const tip = `${name} · 1w 余 ${fmtPct(wkFrac)} · 将于 ${fmtTime(wkReset)} 重置`;
+
+      return `
+        <div class="tl-who">
+          <div class="tl-who-left">
+            <span class="tl-dot" style="background:${a.is_current ? "var(--ok)" : barCol}"></span>
+            <span class="tl-name ${a.is_current ? "is-cur" : ""}">${esc(name)}</span>
+          </div>
+          <span class="tl-pct-pill ${tone}">${fmtPct(wkFrac)}</span>
+        </div>
+        <div class="tl-lane">
+          ${guides}
+          <div class="tl-track">
+            <div class="tl-fill" style="width:${pctPos.toFixed(1)}%;background:${barCol};opacity:0.78"></div>
+            <div class="tl-pin is-week ${wkFrac <= 0.001 ? "is-danger" : ""}" style="left:${pctPos.toFixed(1)}%;border-color:${barCol}" data-tip="${esc(tip)}"></div>
+          </div>
+        </div>
+        <div class="tl-right ${wkFrac <= 0.001 ? "danger" : ""}" title="${esc(fmtDateShort(wkReset) + " 刷新")}"><span data-week-reset-short="${wkReset}">${fmtWeekShort(remMs)}</span></div>`;
+    }).join("");
+
+    return `
+      <section class="tl-panel">
+        <div class="tl-panel-head">
+          <div class="tl-panel-title-wrap">
+            <span class="tl-badge is-1w">1w</span>
+            <span class="tl-panel-title">每周总额度重置</span>
+          </div>
+          ${headerRight}
+        </div>
+        <div class="tl-board">
+          <div class="tl-ruler-sp"></div>
+          <div class="tl-ruler-track">${rulerHtml}</div>
+          <div class="tl-ruler-sp"></div>
+          ${lanesHtml}
+        </div>
+      </section>`;
+  }
+
+  function renderTimelines(accounts, now, pmap) {
+    const h5 = render5hTimeline(accounts, now, pmap);
+    const w1 = render1wTimeline(accounts, now, pmap);
+    if (!h5 && !w1) return "";
+    return `<div class="tl-pair">${h5}${w1}</div>`;
   }
 
   function renderDualMeters(acct, now) {
     const gem = acct.pools?.gemini;
     const wi = acct.weekly_info;
 
-    // Primary 5h row
-    let row5h = "";
+    // Box 1: 5h Window
+    let box5h = "";
     if (gem) {
-      const done = gem.is_refreshed;
       const isWkOnly = gem.window === "weekly" && gem.reset_ms > now;
-      const f = done ? 1 : gem.fraction;
+      const done = !isWkOnly && (gem.is_refreshed || !gem.reset_ms || gem.reset_ms <= now);
+      const f = done ? 1 : Number(gem.fraction || 0);
       const pctNum = Math.round(f * 100);
       const tone = done ? "ok" : meterTone(f);
       const col = done ? "var(--ok)" : meterVar(f);
+      const clockAt = (!done && gem.reset_ms > now) ? `<span class="meter-clock-at">${fmtTime(gem.reset_ms)}</span>` : "";
       const cd = done
         ? `<span class="meter-cd ok">已刷新</span>`
-        : gem.reset_ms
+        : gem.reset_ms > now
           ? (isWkOnly
             ? `<span class="meter-cd ${tone}" data-week-reset-short="${gem.reset_ms}">${fmtWeekShort(gem.reset_ms - now)}</span>`
             : `<span class="meter-cd ${tone}" data-reset="${gem.reset_ms}">${fmtClockPlain(gem.reset_ms - now)}</span>`)
           : `<span class="meter-cd">—</span>`;
 
-      row5h = `
-        <div class="meter-row">
+      box5h = `
+        <div class="meter-box">
           <div class="meter-head">
             <div class="meter-title">
               <span class="meter-tag">${isWkOnly ? "1w" : "5h"}</span>
               <span class="meter-pct ${tone}">${fmtPct(f)}</span>
             </div>
-            ${cd}
+            <div class="meter-right">${clockAt}${cd}</div>
           </div>
-          <div class="meter-track main"><div class="meter-fill" style="width:${pctNum}%;background:${col}"></div></div>
+          <div class="meter-track"><div class="meter-fill" style="width:${pctNum}%;background:${col}"></div></div>
         </div>`;
     } else {
-      row5h = `<div class="meter-row"><span class="chip-sm">暂无数据</span></div>`;
+      box5h = `<div class="meter-box"><span class="chip-sm">暂无 5h 数据</span></div>`;
     }
 
-    // Secondary 1w row (when weekly_info exists separately from a weekly-only 5h row)
-    let row1w = "";
-    const showSeparateWeekly = !(gem && gem.window === "weekly" && gem.reset_ms > now);
-    if (showSeparateWeekly && wi && wi.reset_ms > now) {
-      const wf = Number(wi.fraction ?? 0);
-      const wpct = Math.round(wf * 100);
-      const wtone = meterTone(wf);
-      const wcol = meterVar(wf);
-      row1w = `
-        <div class="meter-row">
-          <div class="meter-head">
-            <div class="meter-title">
-              <span class="meter-tag">1w</span>
-              <span class="meter-pct sub ${wtone}">${fmtPct(wf)}</span>
+    // Box 2: 1w Window (always separate visual box unless 5h was already weekly-only)
+    let box1w = "";
+    const isWkOnly = Boolean(gem && gem.window === "weekly" && gem.reset_ms > now);
+    if (!isWkOnly) {
+      if (wi && wi.reset_ms > now) {
+        const wf = Number(wi.fraction ?? 0);
+        const wpct = Math.round(wf * 100);
+        const wtone = meterTone(wf);
+        const wcol = wf <= 0.001 ? "var(--danger)" : wf < 0.2 ? "var(--warn)" : "var(--week)";
+        box1w = `
+          <div class="meter-box">
+            <div class="meter-head">
+              <div class="meter-title">
+                <span class="meter-tag is-1w">1w</span>
+                <span class="meter-pct sub ${wtone}">${fmtPct(wf)}</span>
+              </div>
+              <div class="meter-right">
+                <span class="meter-clock-at">${fmtDateShort(wi.reset_ms)}</span>
+                <span class="meter-cd ${wf <= 0.001 ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
+              </div>
             </div>
-            <span class="meter-cd ${wf <= 0.001 ? "danger" : ""}" data-week-reset-short="${wi.reset_ms}">${fmtWeekShort(wi.reset_ms - now)}</span>
-          </div>
-          <div class="meter-track"><div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div></div>
-        </div>`;
+            <div class="meter-track"><div class="meter-fill" style="width:${wpct}%;background:${wcol}"></div></div>
+          </div>`;
+      } else {
+        box1w = `
+          <div class="meter-box">
+            <div class="meter-head">
+              <div class="meter-title"><span class="meter-tag is-1w">1w</span><span class="chip-sm">切号后同步</span></div>
+              <span class="meter-cd">—</span>
+            </div>
+          </div>`;
+      }
     }
 
-    // Minimalist whisper line (burn rate only when active & burning)
     let whisper = "";
     if (gem?.burn && gem.burn.rate_per_hour > 0.005 && !gem.is_refreshed && gem.fraction > 0.001) {
       const rate = `${(gem.burn.rate_per_hour * 100).toFixed(0)}%/h`;
@@ -430,11 +584,10 @@
       whisper = `<div class="card-whisper"><span>燃速 ${rate}</span><span>${eta}</span></div>`;
     }
 
-    return `<div class="dual-meters">${row5h}${row1w}</div>${whisper}`;
+    return `<div class="dual-meters">${box5h}${box1w}</div>${whisper}`;
   }
 
   function renderAccountCard(acct, now, pmap) {
-    const gem = acct.pools?.gemini;
     const wi = acct.weekly_info;
     const isWeekOut = acct.status === "week_locked" || (wi && wi.reset_ms > now && Number(wi.fraction) <= 0.001);
     const displayName = pubName(acct.email, acct.display_name, pmap);
@@ -589,7 +742,7 @@
     const isFocus = S.viewMode === "focus";
     const mainBody = isFocus
       ? renderFocusBody(snap, sorted, now, pmap)
-      : `${renderHero(snap, sorted, now, pmap)}
+      : `${renderTimelines(sorted, now, pmap)}
          ${sorted.length ? `<div class="acct-grid">${sorted.map((acct) => renderAccountCard(acct, now, pmap)).join("")}</div>` : `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`}`;
 
     root.innerHTML = `
