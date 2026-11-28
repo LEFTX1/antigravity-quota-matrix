@@ -22,17 +22,13 @@
   --num: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Arial Rounded MT Bold", "Microsoft YaHei UI", sans-serif;
   --font: "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
 
-  --accent: #ef8b67;
-  --accent-hover: #f69c7b;
-  --accent-bg: rgba(239, 139, 103, 0.16);
-  --ok: #88d699;
-  --ok-bg: rgba(136, 214, 153, 0.16);
-  --warn: #efc06e;
-  --warn-bg: rgba(239, 192, 110, 0.16);
-  --danger: #f0766c;
-  --danger-bg: rgba(240, 118, 108, 0.16);
-  --week: #93c4ee;
-  --week-bg: rgba(147, 196, 238, 0.16);
+  --accent: #e5e1d8;
+  --accent-hover: #ffffff;
+  --accent-bg: rgba(255, 255, 255, 0.09);
+  --ok: #5cd685;
+  --ok-bg: rgba(92, 214, 133, 0.16);
+  --danger: #f06a60;
+  --danger-bg: rgba(240, 106, 96, 0.16);
 }
 
 :root[data-theme="light"] {
@@ -48,17 +44,13 @@
   --border-strong: #c9c4b5;
   --hairline: rgba(0, 0, 0, 0.03);
 
-  --accent: #c95d3a;
-  --accent-hover: #b64e2c;
-  --accent-bg: rgba(201, 93, 58, 0.11);
-  --ok: #2e7d4b;
-  --ok-bg: rgba(46, 125, 75, 0.11);
-  --warn: #b37417;
-  --warn-bg: rgba(179, 116, 23, 0.11);
-  --danger: #c63f35;
-  --danger-bg: rgba(198, 63, 53, 0.11);
-  --week: #2f6ca3;
-  --week-bg: rgba(47, 108, 163, 0.11);
+  --accent: #262421;
+  --accent-hover: #000000;
+  --accent-bg: rgba(38, 36, 33, 0.08);
+  --ok: #1f9d55;
+  --ok-bg: rgba(31, 157, 85, 0.12);
+  --danger: #dc3b30;
+  --danger-bg: rgba(220, 59, 48, 0.12);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -103,14 +95,12 @@ h1, p { margin: 0; }
 .topbar h1 {
   font-family: var(--display);
   font-size: 22px; font-weight: 800; letter-spacing: 0.04em;
-  background: linear-gradient(125deg, #fffaf2 15%, #f09573 95%);
+  background: linear-gradient(125deg, #ffffff 20%, #b9b5ac 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 1px 10px rgba(239, 139, 103, 0.22));
 }
 :root[data-theme="light"] .topbar h1 {
-  background: linear-gradient(125deg, #1b1917 15%, #c95d3a 95%);
+  background: linear-gradient(125deg, #181715 20%, #5c5850 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: none;
 }
 
 .status-dot-chip {
@@ -119,8 +109,9 @@ h1, p { margin: 0; }
   font-family: var(--num); font-size: 12px; font-weight: 700; letter-spacing: 0.02em;
   background: var(--ok-bg); color: var(--ok);
 }
-.status-dot-chip.is-switching { background: var(--warn-bg); color: var(--warn); }
+.status-dot-chip.is-empty,
 .status-dot-chip.is-offline { background: var(--danger-bg); color: var(--danger); }
+.status-dot-chip.is-switching { background: var(--surface-sub); color: var(--fg-muted); }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -149,9 +140,9 @@ h1, p { margin: 0; }
 .btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-sub); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn.icon-only { width: 30px; padding: 0; }
-.btn.active-toggle { border-color: var(--accent); color: var(--accent); background: var(--accent-bg); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
-.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.active-toggle { border-color: var(--border-strong); color: var(--fg); background: var(--surface-sub); }
+.btn.primary { background: var(--surface-sub); border-color: var(--border-strong); color: var(--fg); }
+.btn.primary:hover:not(:disabled) { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 .spinning svg { animation: kinSpin .9s linear infinite; }
 @keyframes kinSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
@@ -181,7 +172,7 @@ h1, p { margin: 0; }
   background: var(--danger-bg); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); color: var(--danger);
 }
 .banner.is-warn {
-  background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 32%, transparent); color: var(--warn);
+  background: var(--surface-sub); border-color: var(--border-strong); color: var(--fg);
 }
 
 /* ── Focus Mode ─────────────────────────────────────────────────────────── */
@@ -219,12 +210,11 @@ h1, p { margin: 0; }
 .mx-title-wrap { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .mx-tag {
   font-family: var(--display); font-size: 11.5px; font-weight: 800; letter-spacing: 0.04em;
-  padding: 2px 8px; border-radius: 7px; background: var(--accent-bg); color: var(--accent);
+  padding: 2px 8px; border-radius: 7px; background: var(--surface-sub); color: var(--fg); border: 1px solid var(--border);
 }
 .mx-title {
   font-family: var(--display); font-size: 16.5px; font-weight: 800; letter-spacing: 0.03em;
-  background: linear-gradient(120deg, var(--fg) 30%, var(--accent) 100%);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+  color: var(--fg);
 }
 .mx-head-right {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -238,7 +228,7 @@ h1, p { margin: 0; }
 .mx-leg-line { width: 2px; height: 10px; border-left: 1.5px dashed var(--danger); }
 .mx-unlock-top {
   font-family: var(--num); font-size: 16px; font-weight: 800;
-  color: var(--accent); white-space: nowrap;
+  color: var(--danger); white-space: nowrap;
 }
 .mx-unlock-top.ok { font-family: var(--display); font-size: 13px; color: var(--ok); }
 
@@ -264,7 +254,7 @@ h1, p { margin: 0; }
   font-family: var(--display); font-size: 13.5px; font-weight: 700;
   color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.mx-name.is-cur { color: var(--accent); }
+.mx-name.is-cur { color: var(--fg); }
 
 .mx-verdict {
   justify-self: start;
@@ -272,8 +262,7 @@ h1, p { margin: 0; }
   padding: 2px 8px; border-radius: 6px; letter-spacing: 0.02em; white-space: nowrap;
 }
 .mx-verdict.ok { background: var(--ok-bg); color: var(--ok); }
-.mx-verdict.cool { background: var(--warn-bg); color: var(--warn); }
-.mx-verdict.lock { background: var(--danger-bg); color: var(--danger); }
+.mx-verdict.no { background: var(--danger-bg); color: var(--danger); }
 
 .mx-cell {
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
@@ -288,10 +277,7 @@ h1, p { margin: 0; }
   width: 40px; text-align: right; flex-shrink: 0;
 }
 .mx-pct.ok { color: var(--ok); }
-.mx-pct.warn { color: var(--warn); }
-.mx-pct.accent { color: var(--accent); }
 .mx-pct.danger { color: var(--danger); }
-.mx-pct.week { color: var(--week); }
 .mx-pct.dim { color: var(--fg-dim); }
 
 .mx-bar {
@@ -324,8 +310,7 @@ h1, p { margin: 0; }
   text-align: right; white-space: nowrap;
 }
 .mx-unlock.ok { font-family: var(--display); color: var(--ok); }
-.mx-unlock.cool { color: var(--warn); }
-.mx-unlock.lock { color: var(--danger); }
+.mx-unlock.no { color: var(--danger); }
 .mx-unlock.dim { font-family: var(--display); color: var(--fg-dim); }
 
 /* ── Full-Width Auto-Fit Account Grid ───────────────────────────────────── */
@@ -345,12 +330,16 @@ h1, p { margin: 0; }
   transition: border-color .15s ease;
 }
 .acct-card:hover { border-color: var(--border-strong); }
-.acct-card.is-current {
-  border-color: color-mix(in srgb, var(--accent) 68%, var(--border));
-  box-shadow: inset 0 1px 0 var(--hairline), 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+.acct-card.is-usable.is-current {
+  border-color: color-mix(in srgb, var(--ok) 65%, var(--border));
+  box-shadow: inset 0 1px 0 var(--hairline), 0 0 0 1px color-mix(in srgb, var(--ok) 20%, transparent);
 }
-.acct-card.is-week-out {
+.acct-card.is-unavailable {
   border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+.acct-card.is-unavailable.is-current {
+  border-color: color-mix(in srgb, var(--danger) 68%, var(--border));
+  box-shadow: inset 0 1px 0 var(--hairline), 0 0 0 1px color-mix(in srgb, var(--danger) 20%, transparent);
 }
 
 .card-head { display: flex; align-items: center; gap: 10px; }
@@ -374,6 +363,7 @@ h1, p { margin: 0; }
   width: 8px; height: 8px; border-radius: 50%;
   background: var(--ok); border: 2px solid var(--surface);
 }
+.av-presence.no { background: var(--danger); }
 .who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
 .acct-name {
   font-family: var(--display); font-weight: 800; font-size: 15.5px; letter-spacing: 0.01em;
@@ -383,7 +373,7 @@ h1, p { margin: 0; }
 .chip-sm { font-size: 11.5px; font-weight: 600; color: var(--fg-muted); white-space: nowrap; flex-shrink: 0; }
 .chip-sm.live { color: var(--ok); font-weight: 700; }
 .chip-sm.bad { color: var(--danger); font-weight: 800; }
-.chip-sm.cool { color: var(--warn); font-weight: 700; }
+.chip-sm.cool { color: var(--danger); font-weight: 800; }
 
 .card-tools { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
 button.ico-act {
@@ -417,28 +407,26 @@ button.ico-act.danger {
 .meter-tag {
   font-family: var(--num); font-size: 11px; font-weight: 800; letter-spacing: 0.04em;
   padding: 2px 6px; border-radius: 5px;
-  background: var(--surface); color: var(--fg); border: 1px solid var(--border);
+  background: var(--surface); color: var(--fg-muted); border: 1px solid var(--border);
   align-self: center;
 }
-.meter-tag.is-1w { color: var(--week); border-color: color-mix(in srgb, var(--week) 40%, transparent); }
 .meter-pct {
   font-family: var(--num); font-size: 27px; font-weight: 800; letter-spacing: -0.02em;
   line-height: 1; color: var(--fg);
 }
 .meter-pct.sub { font-size: 22px; }
 .meter-pct.ok { color: var(--ok); text-shadow: 0 0 18px color-mix(in srgb, var(--ok) 26%, transparent); }
-.meter-pct.warn { color: var(--warn); text-shadow: 0 0 18px color-mix(in srgb, var(--warn) 24%, transparent); }
 .meter-pct.danger { color: var(--danger); text-shadow: 0 0 18px color-mix(in srgb, var(--danger) 28%, transparent); }
+.meter-pct.dim { color: var(--fg-dim); text-shadow: none; }
 :root[data-theme="light"] .meter-pct.ok,
-:root[data-theme="light"] .meter-pct.warn,
 :root[data-theme="light"] .meter-pct.danger { text-shadow: none; }
 
 .meter-right { display: inline-flex; align-items: baseline; gap: 7px; }
 .meter-clock-at { font-family: var(--num); font-size: 11.5px; font-weight: 600; color: var(--fg-muted); }
 .meter-cd { font-family: var(--num); font-size: 15.5px; font-weight: 800; color: var(--fg); letter-spacing: 0.01em; }
 .meter-cd.ok { font-family: var(--display); font-size: 13px; color: var(--ok); }
-.meter-cd.warn { color: var(--warn); }
 .meter-cd.danger { color: var(--danger); }
+.meter-cd.dim { color: var(--fg-dim); }
 
 .meter-track {
   position: relative; height: 6px; border-radius: 999px; background: var(--surface-elevated); overflow: hidden;
@@ -808,8 +796,6 @@ container holding the app. Specify either width or maxWidth, and either height o
     return Math.round(v * 100) + "%";
   }
 
-  const meterTone = (f) => (f < 0.2 ? "danger" : f < 0.5 ? "warn" : "ok");
-  const meterVar = (f) => (f < 0.2 ? "var(--danger)" : f < 0.5 ? "var(--accent)" : "var(--ok)");
   const WEEKLY_LIMIT_THRESHOLD = 0.05;
 
   function evalAccount(acct, now) {
@@ -834,10 +820,10 @@ container holding the app. Specify either width or maxWidth, and either height o
     const weekLocked = acct.status === "week_locked" || (frac1w !== null && frac1w <= WEEKLY_LIMIT_THRESHOLD && reset1w > now);
     const usableNow = !weekLocked && frac5h !== null && frac5h > 0.005;
 
-    // 统一可用性结论：0=可用，1=5h冷却(周限正常)，2=周限锁死
+    // 统一二元状态：0=可用(绿)，1=冷却/不可用(红)，2=周限/不可用(红)
     let tier = 2;
     let verdict = "周限";
-    let verdictCls = "lock";
+    let verdictCls = "no";
     if (usableNow) {
       tier = 0;
       verdict = "可用";
@@ -845,7 +831,7 @@ container holding the app. Specify either width or maxWidth, and either height o
     } else if (!weekLocked) {
       tier = 1;
       verdict = "冷却";
-      verdictCls = "cool";
+      verdictCls = "no";
     }
 
     return {
@@ -959,7 +945,8 @@ container holding the app. Specify either width or maxWidth, and either height o
   function renderTopbar(snap, pmap) {
     const fleet = snap.fleet || {};
     const state = snap.status_state || (snap.connected ? "connected" : "offline");
-    const pillCls = state === "connected" ? "" : state === "switching" ? "is-switching" : "is-offline";
+    const readyCount = fleet.ready_accounts || 0;
+    const pillCls = state === "connected" ? (readyCount > 0 ? "" : "is-empty") : state === "switching" ? "is-switching" : "is-offline";
     const pillTxt = state === "connected"
       ? `${fleet.ready_accounts || 0}/${fleet.total_accounts || 0} 可用`
       : state === "switching" ? "重连" : "离线";
@@ -1038,9 +1025,9 @@ container holding the app. Specify either width or maxWidth, and either height o
 
     const rowsHtml = rows.map(({ a, ev }) => {
       const name = pubName(a.email, a.display_name, pmap);
-      const dotCol = ev.usableNow ? "var(--ok)" : ev.tier === 1 ? "var(--warn)" : "var(--danger)";
+      const dotCol = ev.usableNow ? "var(--ok)" : "var(--danger)";
 
-      // 5h column
+      // 5h column: Green when usable, Red when exhausted (<=0.5%), muted dim when shadowed by 1w lock
       let cell5h = `<div class="mx-cell mx-cell-5h"><span class="mx-mob-lbl">5h</span><span class="mx-pct dim">—</span><div class="mx-bar"></div><span class="mx-subtime">—</span></div>`;
       if (ev.isWkOnly) {
         cell5h = `
@@ -1052,12 +1039,15 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>`;
       } else if (ev.frac5h !== null) {
         const pct = Math.max(0, Math.min(100, Math.round(ev.frac5h * 100)));
-        const cls = ev.done5h ? "ok" : ev.frac5h < 0.2 ? "danger" : ev.frac5h < 0.5 ? "warn" : "ok";
-        const col = ev.done5h ? "var(--ok)" : meterVar(ev.frac5h);
+        const ok5h = !ev.weekLocked && (ev.done5h || ev.frac5h > 0.005);
+        const cls = ev.weekLocked ? "dim" : ok5h ? "ok" : "danger";
+        const col = ev.weekLocked ? "var(--fg-dim)" : ok5h ? "var(--ok)" : "var(--danger)";
         const sub = ev.done5h ? (a.is_current ? "满血" : "推算满") : (ev.reset5h ? fmtTime(ev.reset5h) : "—");
-        const tip5 = ev.done5h
-          ? `${name} · 5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`
-          : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
+        const tip5 = ev.weekLocked
+          ? `${name} · 5h 剩 ${fmtPct(ev.frac5h)}（但已被 1w 周限锁定）`
+          : ev.done5h
+            ? `${name} · 5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`
+            : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
         cell5h = `
           <div class="mx-cell mx-cell-5h" data-tip="${esc(tip5)}">
             <span class="mx-mob-lbl">5h</span>
@@ -1070,13 +1060,13 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>`;
       }
 
-      // 1w column (with 5% red threshold dashed line)
+      // 1w column: Green when >5%, Red when <=5%
       let cell1w = `<div class="mx-cell mx-cell-1w"><span class="mx-mob-lbl">1w</span><span class="mx-pct dim">—</span><div class="mx-bar"><span class="mx-thresh"></span></div><span class="mx-subtime">待同步</span></div>`;
       if (ev.frac1w !== null && ev.reset1w > now) {
         const wpct = Math.max(0, Math.min(100, Math.round(ev.frac1w * 100)));
-        const wcls = ev.weekLocked ? "danger" : ev.frac1w < 0.2 ? "warn" : "week";
-        const wcol = ev.weekLocked ? "var(--danger)" : ev.frac1w < 0.2 ? "var(--warn)" : "var(--week)";
-        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : ""} · ${fmtDateShort(ev.reset1w)} 重置`;
+        const wcls = ev.weekLocked ? "danger" : "ok";
+        const wcol = ev.weekLocked ? "var(--danger)" : "var(--ok)";
+        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : "（周限正常）"} · ${fmtDateShort(ev.reset1w)} 重置`;
         cell1w = `
           <div class="mx-cell mx-cell-1w" data-tip="${esc(tip1)}">
             <span class="mx-mob-lbl">1w</span>
@@ -1090,20 +1080,20 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>`;
       }
 
-      // Rightmost real unlock countdown
+      // Rightmost real unlock countdown: Green = usable, Red = blocked
       let unlockHtml = `<div class="mx-unlock dim">—</div>`;
       if (ev.usableNow) {
         unlockHtml = `<div class="mx-unlock ok">${a.is_current ? "当前可用" : "立即可用"}</div>`;
       } else if (ev.tier === 1 && ev.reset5h > now) {
-        unlockHtml = `<div class="mx-unlock cool" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</div>`;
+        unlockHtml = `<div class="mx-unlock no" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</div>`;
       } else if (ev.weekLocked && ev.reset1w > now) {
-        unlockHtml = `<div class="mx-unlock lock" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</div>`;
+        unlockHtml = `<div class="mx-unlock no" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</div>`;
       }
 
       return `
         <div class="mx-row">
           <div class="mx-who">
-            <span class="mx-dot" style="background:${a.is_current ? "var(--ok)" : dotCol}"></span>
+            <span class="mx-dot" style="background:${dotCol}"></span>
             <span class="mx-name ${a.is_current ? "is-cur" : ""}" data-tip="${esc(S.privacyMode ? name : a.email)}">${esc(name)}</span>
           </div>
           <span class="mx-verdict ${ev.verdictCls}">${ev.verdict}</span>
@@ -1122,8 +1112,8 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>
           <div class="mx-head-right">
             <div class="mx-legend">
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>5h</span>
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--week)"></span>1w</span>
+              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>可用</span>
+              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--danger)"></span>不可用</span>
               <span class="mx-leg-item"><span class="mx-leg-line"></span>5% 周限线</span>
             </div>
             ${topClock}
@@ -1146,13 +1136,14 @@ container holding the app. Specify either width or maxWidth, and either height o
       box5h = "";
     } else if (ev.frac5h !== null) {
       const pctNum = Math.round(ev.frac5h * 100);
-      const tone = ev.done5h ? "ok" : meterTone(ev.frac5h);
-      const col = ev.done5h ? "var(--ok)" : meterVar(ev.frac5h);
+      const ok5h = !ev.weekLocked && (ev.done5h || ev.frac5h > 0.005);
+      const tone = ev.weekLocked ? "dim" : ok5h ? "ok" : "danger";
+      const col = ev.weekLocked ? "var(--fg-dim)" : ok5h ? "var(--ok)" : "var(--danger)";
       const clockAt = (!ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtTime(ev.reset5h)}</span>` : "";
       const cd = ev.done5h
-        ? `<span class="meter-cd ok">${acct.is_current ? "已刷新" : "推算已满"}</span>`
+        ? `<span class="meter-cd ${ev.weekLocked ? "dim" : "ok"}">${acct.is_current ? "已刷新" : "推算已满"}</span>`
         : ev.reset5h > now
-          ? `<span class="meter-cd ${tone}" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>`
+          ? `<span class="meter-cd ${ev.weekLocked ? "dim" : (ok5h ? "ok" : "danger")}" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>`
           : `<span class="meter-cd">—</span>`;
 
       box5h = `
@@ -1173,18 +1164,18 @@ container holding the app. Specify either width or maxWidth, and either height o
     let box1w = "";
     if (ev.frac1w !== null && ev.reset1w > now) {
       const wpct = Math.round(ev.frac1w * 100);
-      const wtone = ev.weekLocked ? "danger" : meterTone(ev.frac1w);
-      const wcol = ev.weekLocked ? "var(--danger)" : ev.frac1w < 0.2 ? "var(--warn)" : "var(--week)";
+      const wtone = ev.weekLocked ? "danger" : "ok";
+      const wcol = ev.weekLocked ? "var(--danger)" : "var(--ok)";
       box1w = `
         <div class="meter-box">
           <div class="meter-head">
             <div class="meter-title">
-              <span class="meter-tag is-1w">1w</span>
+              <span class="meter-tag">1w</span>
               <span class="meter-pct sub ${wtone}">${fmtPct(ev.frac1w)}</span>
             </div>
             <div class="meter-right">
               <span class="meter-clock-at">${fmtDateShort(ev.reset1w)}</span>
-              <span class="meter-cd ${ev.weekLocked ? "danger" : ""}" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>
+              <span class="meter-cd ${ev.weekLocked ? "danger" : "ok"}" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>
             </div>
           </div>
           <div class="meter-track">
@@ -1196,7 +1187,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       box1w = `
         <div class="meter-box">
           <div class="meter-head">
-            <div class="meter-title"><span class="meter-tag is-1w">1w</span><span class="chip-sm">切号后同步</span></div>
+            <div class="meter-title"><span class="meter-tag">1w</span><span class="chip-sm">切号后同步</span></div>
             <span class="meter-cd">—</span>
           </div>
         </div>`;
@@ -1239,11 +1230,11 @@ container holding the app. Specify either width or maxWidth, and either height o
       : `${acct.email}${acct.plan ? " · " + acct.plan : ""}`;
 
     return `
-      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.weekLocked ? "is-week-out" : ""}">
+      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"}">
         <div class="card-head">
           <div class="av-wrap">
             <div class="avatar ${S.privacyMode ? "is-masked" : ""}">${avInner}</div>
-            ${acct.is_current ? '<span class="av-presence" title="当前登录账号"></span>' : ""}
+            ${acct.is_current ? `<span class="av-presence ${ev.usableNow ? "" : "no"}" title="当前登录账号"></span>` : ""}
           </div>
           <div class="who">
             <div class="acct-name" data-tip="${esc(nameTip)}">${esc(displayName)}</div>

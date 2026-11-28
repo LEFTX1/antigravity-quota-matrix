@@ -122,8 +122,6 @@
     return Math.round(v * 100) + "%";
   }
 
-  const meterTone = (f) => (f < 0.2 ? "danger" : f < 0.5 ? "warn" : "ok");
-  const meterVar = (f) => (f < 0.2 ? "var(--danger)" : f < 0.5 ? "var(--accent)" : "var(--ok)");
   const WEEKLY_LIMIT_THRESHOLD = 0.05;
 
   function evalAccount(acct, now) {
@@ -148,10 +146,10 @@
     const weekLocked = acct.status === "week_locked" || (frac1w !== null && frac1w <= WEEKLY_LIMIT_THRESHOLD && reset1w > now);
     const usableNow = !weekLocked && frac5h !== null && frac5h > 0.005;
 
-    // 统一可用性结论：0=可用，1=5h冷却(周限正常)，2=周限锁死
+    // 统一二元状态：0=可用(绿)，1=冷却/不可用(红)，2=周限/不可用(红)
     let tier = 2;
     let verdict = "周限";
-    let verdictCls = "lock";
+    let verdictCls = "no";
     if (usableNow) {
       tier = 0;
       verdict = "可用";
@@ -159,7 +157,7 @@
     } else if (!weekLocked) {
       tier = 1;
       verdict = "冷却";
-      verdictCls = "cool";
+      verdictCls = "no";
     }
 
     return {
@@ -273,7 +271,8 @@
   function renderTopbar(snap, pmap) {
     const fleet = snap.fleet || {};
     const state = snap.status_state || (snap.connected ? "connected" : "offline");
-    const pillCls = state === "connected" ? "" : state === "switching" ? "is-switching" : "is-offline";
+    const readyCount = fleet.ready_accounts || 0;
+    const pillCls = state === "connected" ? (readyCount > 0 ? "" : "is-empty") : state === "switching" ? "is-switching" : "is-offline";
     const pillTxt = state === "connected"
       ? `${fleet.ready_accounts || 0}/${fleet.total_accounts || 0} 可用`
       : state === "switching" ? "重连" : "离线";
@@ -352,9 +351,9 @@
 
     const rowsHtml = rows.map(({ a, ev }) => {
       const name = pubName(a.email, a.display_name, pmap);
-      const dotCol = ev.usableNow ? "var(--ok)" : ev.tier === 1 ? "var(--warn)" : "var(--danger)";
+      const dotCol = ev.usableNow ? "var(--ok)" : "var(--danger)";
 
-      // 5h column
+      // 5h column: Green when usable, Red when exhausted (<=0.5%), muted dim when shadowed by 1w lock
       let cell5h = `<div class="mx-cell mx-cell-5h"><span class="mx-mob-lbl">5h</span><span class="mx-pct dim">—</span><div class="mx-bar"></div><span class="mx-subtime">—</span></div>`;
       if (ev.isWkOnly) {
         cell5h = `
@@ -366,12 +365,15 @@
           </div>`;
       } else if (ev.frac5h !== null) {
         const pct = Math.max(0, Math.min(100, Math.round(ev.frac5h * 100)));
-        const cls = ev.done5h ? "ok" : ev.frac5h < 0.2 ? "danger" : ev.frac5h < 0.5 ? "warn" : "ok";
-        const col = ev.done5h ? "var(--ok)" : meterVar(ev.frac5h);
+        const ok5h = !ev.weekLocked && (ev.done5h || ev.frac5h > 0.005);
+        const cls = ev.weekLocked ? "dim" : ok5h ? "ok" : "danger";
+        const col = ev.weekLocked ? "var(--fg-dim)" : ok5h ? "var(--ok)" : "var(--danger)";
         const sub = ev.done5h ? (a.is_current ? "满血" : "推算满") : (ev.reset5h ? fmtTime(ev.reset5h) : "—");
-        const tip5 = ev.done5h
-          ? `${name} · 5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`
-          : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
+        const tip5 = ev.weekLocked
+          ? `${name} · 5h 剩 ${fmtPct(ev.frac5h)}（但已被 1w 周限锁定）`
+          : ev.done5h
+            ? `${name} · 5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`
+            : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
         cell5h = `
           <div class="mx-cell mx-cell-5h" data-tip="${esc(tip5)}">
             <span class="mx-mob-lbl">5h</span>
@@ -384,13 +386,13 @@
           </div>`;
       }
 
-      // 1w column (with 5% red threshold dashed line)
+      // 1w column: Green when >5%, Red when <=5%
       let cell1w = `<div class="mx-cell mx-cell-1w"><span class="mx-mob-lbl">1w</span><span class="mx-pct dim">—</span><div class="mx-bar"><span class="mx-thresh"></span></div><span class="mx-subtime">待同步</span></div>`;
       if (ev.frac1w !== null && ev.reset1w > now) {
         const wpct = Math.max(0, Math.min(100, Math.round(ev.frac1w * 100)));
-        const wcls = ev.weekLocked ? "danger" : ev.frac1w < 0.2 ? "warn" : "week";
-        const wcol = ev.weekLocked ? "var(--danger)" : ev.frac1w < 0.2 ? "var(--warn)" : "var(--week)";
-        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : ""} · ${fmtDateShort(ev.reset1w)} 重置`;
+        const wcls = ev.weekLocked ? "danger" : "ok";
+        const wcol = ev.weekLocked ? "var(--danger)" : "var(--ok)";
+        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : "（周限正常）"} · ${fmtDateShort(ev.reset1w)} 重置`;
         cell1w = `
           <div class="mx-cell mx-cell-1w" data-tip="${esc(tip1)}">
             <span class="mx-mob-lbl">1w</span>
@@ -404,20 +406,20 @@
           </div>`;
       }
 
-      // Rightmost real unlock countdown
+      // Rightmost real unlock countdown: Green = usable, Red = blocked
       let unlockHtml = `<div class="mx-unlock dim">—</div>`;
       if (ev.usableNow) {
         unlockHtml = `<div class="mx-unlock ok">${a.is_current ? "当前可用" : "立即可用"}</div>`;
       } else if (ev.tier === 1 && ev.reset5h > now) {
-        unlockHtml = `<div class="mx-unlock cool" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</div>`;
+        unlockHtml = `<div class="mx-unlock no" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</div>`;
       } else if (ev.weekLocked && ev.reset1w > now) {
-        unlockHtml = `<div class="mx-unlock lock" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</div>`;
+        unlockHtml = `<div class="mx-unlock no" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</div>`;
       }
 
       return `
         <div class="mx-row">
           <div class="mx-who">
-            <span class="mx-dot" style="background:${a.is_current ? "var(--ok)" : dotCol}"></span>
+            <span class="mx-dot" style="background:${dotCol}"></span>
             <span class="mx-name ${a.is_current ? "is-cur" : ""}" data-tip="${esc(S.privacyMode ? name : a.email)}">${esc(name)}</span>
           </div>
           <span class="mx-verdict ${ev.verdictCls}">${ev.verdict}</span>
@@ -436,8 +438,8 @@
           </div>
           <div class="mx-head-right">
             <div class="mx-legend">
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>5h</span>
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--week)"></span>1w</span>
+              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>可用</span>
+              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--danger)"></span>不可用</span>
               <span class="mx-leg-item"><span class="mx-leg-line"></span>5% 周限线</span>
             </div>
             ${topClock}
@@ -460,13 +462,14 @@
       box5h = "";
     } else if (ev.frac5h !== null) {
       const pctNum = Math.round(ev.frac5h * 100);
-      const tone = ev.done5h ? "ok" : meterTone(ev.frac5h);
-      const col = ev.done5h ? "var(--ok)" : meterVar(ev.frac5h);
+      const ok5h = !ev.weekLocked && (ev.done5h || ev.frac5h > 0.005);
+      const tone = ev.weekLocked ? "dim" : ok5h ? "ok" : "danger";
+      const col = ev.weekLocked ? "var(--fg-dim)" : ok5h ? "var(--ok)" : "var(--danger)";
       const clockAt = (!ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtTime(ev.reset5h)}</span>` : "";
       const cd = ev.done5h
-        ? `<span class="meter-cd ok">${acct.is_current ? "已刷新" : "推算已满"}</span>`
+        ? `<span class="meter-cd ${ev.weekLocked ? "dim" : "ok"}">${acct.is_current ? "已刷新" : "推算已满"}</span>`
         : ev.reset5h > now
-          ? `<span class="meter-cd ${tone}" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>`
+          ? `<span class="meter-cd ${ev.weekLocked ? "dim" : (ok5h ? "ok" : "danger")}" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>`
           : `<span class="meter-cd">—</span>`;
 
       box5h = `
@@ -487,18 +490,18 @@
     let box1w = "";
     if (ev.frac1w !== null && ev.reset1w > now) {
       const wpct = Math.round(ev.frac1w * 100);
-      const wtone = ev.weekLocked ? "danger" : meterTone(ev.frac1w);
-      const wcol = ev.weekLocked ? "var(--danger)" : ev.frac1w < 0.2 ? "var(--warn)" : "var(--week)";
+      const wtone = ev.weekLocked ? "danger" : "ok";
+      const wcol = ev.weekLocked ? "var(--danger)" : "var(--ok)";
       box1w = `
         <div class="meter-box">
           <div class="meter-head">
             <div class="meter-title">
-              <span class="meter-tag is-1w">1w</span>
+              <span class="meter-tag">1w</span>
               <span class="meter-pct sub ${wtone}">${fmtPct(ev.frac1w)}</span>
             </div>
             <div class="meter-right">
               <span class="meter-clock-at">${fmtDateShort(ev.reset1w)}</span>
-              <span class="meter-cd ${ev.weekLocked ? "danger" : ""}" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>
+              <span class="meter-cd ${ev.weekLocked ? "danger" : "ok"}" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>
             </div>
           </div>
           <div class="meter-track">
@@ -510,7 +513,7 @@
       box1w = `
         <div class="meter-box">
           <div class="meter-head">
-            <div class="meter-title"><span class="meter-tag is-1w">1w</span><span class="chip-sm">切号后同步</span></div>
+            <div class="meter-title"><span class="meter-tag">1w</span><span class="chip-sm">切号后同步</span></div>
             <span class="meter-cd">—</span>
           </div>
         </div>`;
@@ -553,11 +556,11 @@
       : `${acct.email}${acct.plan ? " · " + acct.plan : ""}`;
 
     return `
-      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.weekLocked ? "is-week-out" : ""}">
+      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"}">
         <div class="card-head">
           <div class="av-wrap">
             <div class="avatar ${S.privacyMode ? "is-masked" : ""}">${avInner}</div>
-            ${acct.is_current ? '<span class="av-presence" title="当前登录账号"></span>' : ""}
+            ${acct.is_current ? `<span class="av-presence ${ev.usableNow ? "" : "no"}" title="当前登录账号"></span>` : ""}
           </div>
           <div class="who">
             <div class="acct-name" data-tip="${esc(nameTip)}">${esc(displayName)}</div>
