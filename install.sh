@@ -12,7 +12,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> Installing Antigravity Quota Matrix (额度矩阵)..."
+echo "==> Installing Antigravity Quota Monitor (额度监控)..."
 
 if command -v curl >/dev/null 2>&1; then
   curl -fsSL "${TAR_URL}" -o "${TMP_DIR}/plugin.tar.gz"
@@ -70,5 +70,5 @@ fi
 echo ""
 echo "Done! Next steps / 下一步："
 echo "  1. Restart Antigravity (or reload plugins in Customizations > Installed)."
-echo "  2. Ask Gemini: '打开额度矩阵看板' or open '额度矩阵' from the sidebar."
+echo "  2. Ask Gemini: '打开额度监控' or open '额度监控' from the sidebar."
 echo "  3. Existing local data in ${TARGET_DIR}/data (if any) was preserved."

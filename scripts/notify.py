@@ -37,7 +37,7 @@ $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml('<toast><visual><binding template="ToastText02"><text id="1">{t_safe}</text><text id="2">{m_safe}</text></binding></visual><audio silent="true"/></toast>')
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{APP_ID}').Show($toast)
-Start-Sleep -Seconds 1
+Start-Sleep -Milliseconds 350
 """
     encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
     try:
@@ -56,6 +56,6 @@ Start-Sleep -Seconds 1
 
 
 if __name__ == "__main__":
-    title = sys.argv[1] if len(sys.argv) > 1 else "额度矩阵 · 测试提醒"
+    title = sys.argv[1] if len(sys.argv) > 1 else "额度监控 · 测试提醒"
     msg = sys.argv[2] if len(sys.argv) > 2 else "弹窗与提示音通道工作正常"
     print(json.dumps({"ok": send_toast_async(title, msg)}))

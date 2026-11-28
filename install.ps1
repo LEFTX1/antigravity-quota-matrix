@@ -7,7 +7,7 @@ $PluginsRoot = Join-Path $env:USERPROFILE ".gemini\config\plugins"
 $TargetDir = Join-Path $PluginsRoot "quota-matrix"
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("quota-matrix-install-" + [Guid]::NewGuid().ToString("N"))
 
-Write-Host "==> Installing Antigravity Quota Matrix (额度矩阵)..." -ForegroundColor Cyan
+Write-Host "==> Installing Antigravity Quota Monitor (额度监控)..." -ForegroundColor Cyan
 
 try {
     New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
@@ -78,7 +78,7 @@ try {
     Write-Host ""
     Write-Host "Done! Next steps / 下一步：" -ForegroundColor Cyan
     Write-Host "  1. Restart Antigravity (or reload plugins in Customizations > Installed)."
-    Write-Host "  2. Ask Gemini: '打开额度矩阵看板' or click '额度矩阵' in the sidebar."
+    Write-Host "  2. Ask Gemini: '打开额度监控' or click '额度监控' in the sidebar / aux pane."
     Write-Host "  3. Local data (if any) in $TargetDir\data was preserved."
 }
 finally {
