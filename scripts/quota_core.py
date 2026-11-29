@@ -460,7 +460,12 @@ def parse_status(d):
             elif bid == "gemini-weekly" or win_b == "weekly":
                 summary_wk = {"fraction": frac_b, "reset": rst_b}
 
-    if summary_5h:
+    if summary_wk and summary_wk["reset"] > now and summary_wk["fraction"] <= WEEKLY_LIMIT_THRESHOLD:
+        for f in fams.values():
+            f["fraction"] = 0.0
+            f["reset"] = summary_wk["reset"]
+            f["window"] = "weekly"
+    elif summary_5h:
         for f in fams.values():
             f["fraction"] = summary_5h["fraction"]
             if summary_5h["reset"]:
@@ -579,8 +584,13 @@ def tick(force_refresh=True):
 
 # ---------------------------------------------------------------- 分析与快照
 def _compute_burn(acct, eff_pool, now):
-    """平滑燃速：至少需跨越 >=5 分钟且 >=3 个采样点，并限制突发尖刺。"""
-    if not eff_pool:
+    """平滑燃速：至少需跨越 >=5 分钟且 >=3 个采样点，并限制突发尖刺；周限/归零时抑制燃速。"""
+    if (
+        not eff_pool
+        or eff_pool.get("is_weekly_out")
+        or eff_pool.get("is_refreshed")
+        or float(eff_pool.get("fraction") or 0.0) <= 0.005
+    ):
         return None
     reset = eff_pool["reset"]
     frac = eff_pool["fraction"]
@@ -653,6 +663,13 @@ def _effective_pool(acct, now):
     wi = acct.get("weekly_info")
     wi_locked = bool(wi and float(wi.get("reset") or 0) > now and float(wi.get("fraction", 1.0)) <= WEEKLY_LIMIT_THRESHOLD)
     is_weekly_out = bool((is_weekly and reset > now and eff_frac <= WEEKLY_LIMIT_THRESHOLD) or wi_locked)
+    if is_weekly_out:
+        frac = 0.0
+        eff_frac = 0.0
+        is_weekly = True
+        is_refreshed = False
+        if wi and float(wi.get("reset") or 0) > now:
+            reset = float(wi.get("reset"))
 
     return {
         "fraction": round(eff_frac, 4),
