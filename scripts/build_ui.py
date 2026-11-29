@@ -1,4 +1,7 @@
-"""将 ui/styles.css + ui/vendor/ext-apps-sdk.js + ui/app.js 打包为单文件 ui/app.html。"""
+"""Deterministic single-file bundler turning ui/styles.css + SDK + ui/app.js into ui/app.html."""
+from __future__ import annotations
+
+import argparse
 import os
 import sys
 
@@ -22,12 +25,12 @@ def _read_nonempty(path: str) -> str:
     return data
 
 
-def build() -> int:
+def render_html() -> str:
+    """Render the self-contained HTML bundle from CSS, vendor SDK, and app.js."""
     css = _read_nonempty(CSS_PATH)
     sdk = _read_nonempty(SDK_PATH)
     app_js = _read_nonempty(APP_JS_PATH)
-
-    html = (
+    return (
         "<!doctype html>\n"
         '<html lang="zh-CN" data-theme="dark">\n'
         "<head>\n"
@@ -50,6 +53,27 @@ def build() -> int:
         "</body>\n"
         "</html>\n"
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build ui/app.html or verify its freshness when --check is supplied."""
+    parser = argparse.ArgumentParser(description="Build or check ui/app.html bundle.")
+    parser.add_argument("--check", action="store_true", help="Verify ui/app.html is up to date without writing.")
+    args = parser.parse_args(argv)
+
+    html = render_html()
+    if args.check:
+        if not os.path.exists(OUT_HTML_PATH):
+            print(f"OUTDATED: {OUT_HTML_PATH} does not exist", file=sys.stderr)
+            return 1
+        with open(OUT_HTML_PATH, "r", encoding="utf-8") as f:
+            existing = f.read()
+        if existing != html:
+            print("OUTDATED: ui/app.html differs from source assets (run: python scripts/build_ui.py)", file=sys.stderr)
+            return 1
+        print(f"UP-TO-DATE: {OUT_HTML_PATH} ({len(html.encode('utf-8')):,} bytes)")
+        return 0
+
     with open(OUT_HTML_PATH, "w", encoding="utf-8", newline="\n") as f:
         f.write(html)
     print(f"Built {OUT_HTML_PATH} ({len(html.encode('utf-8')):,} bytes)")
@@ -57,4 +81,4 @@ def build() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(build())
+    sys.exit(main())

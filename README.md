@@ -4,15 +4,15 @@
 
 # Antigravity 额度监控 (Quota Monitor)
 
-> **面向 Google Antigravity 的极简 Gemini 额度监控与倒计时看板（MCP App）**
+> **面向 Google Antigravity 的极简 Gemini 多账号额度监控与可用时间线看板（MCP App）**
 >
-> Claude-inspired warm minimalist UI · Dual-bucket real-time sync (`5h` + `Weekly`) · Focus / Overview views · Conversation Hook auto-sync · Burn rate ETA & desktop reset notifications.
+> Available-at Time Rail · 3-Tier Gradient (`Green / Yellow / Red`) · Weekly-Lock 5h Sync (`<= 5%`) · Focus / Overview Views · Lean Lifecycle Hooks · Privacy Masking
 
 </div>
 
 ---
 
-## 一键安装 / One-Line Install
+## 一键安装 / Install
 
 ### Windows (PowerShell)
 
@@ -30,57 +30,93 @@ curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/mai
 
 ```bash
 agy plugin install https://github.com/LEFTX1/antigravity-quota-matrix
-python -m pip install mcp
+python -m pip install -r requirements.txt
 ```
 
-> 安装脚本会自动将插件写入 `~/.gemini/config/plugins/quota-matrix`，检查并安装 `mcp` 依赖，且升级覆盖时完整保留本地 `data/state.json` 记录。安装完成后重启 Antigravity（或在 **Customizations > Installed** 重载插件）即可使用。
+> 安装与升级均会保留本地 `~/.gemini/config/plugins/quota-matrix/data/state.json`。安装后在 Antigravity **Customizations > Installed** 重载插件或重启客户端即可生效。
 
 ---
 
-## 核心特性 / Key Features
+## 核心特性 / Features
 
-- **Claude 极简风格 UI**：暖米 / 暖炭双主题随系统或手动切换，克制的线性进度条替代冗余卡片，专注于剩余百分比、刷新倒计时与燃速预测（`%/h` + ETA）。
-- **聚焦 | 全景 双视图切换**：
-  - **聚焦模式（适合右侧辅助栏 `aux_pane`）**：仅显示当前活跃账号与备用切号提示，挂在对话右侧不占空间。
-  - **全景模式（适合全局看板）**：集中对比全部账号余量、总算力汇总、恢复时间轴与最近动态。
-- **5h + 周限（Weekly）双桶 1:1 实时对齐**：
-  - 融合本地 Language Server `GetUserStatus` 与 `RetrieveUserQuotaSummary`（只读），与 Antigravity **Settings → Models & Usage** 实时数值保持 1:1 一致。
-  - 自动识别与记忆每周限额重置倒计时；同时也支持手动标注 5h「用完」或「周用完」（`day` + `h` 快捷输入与撤销）。
-- **对话 Hook 主导 + 低频后台兜底**：
-  - 通过 `SessionStart`、`PreInvocation`、`PostInvocation`、`Stop` 生命周期 Hook 在发对话前与模型响应后即时拉取额度（带短窗口防抖，无感不卡顿）；
-  - 后台保留 30 秒低频保底轮询与到期精确唤醒（支持 `10s / 30s / 1m / 3m`），确保未发对话时账号满血刷新也能准点弹出 Windows 桌面通知。
+- **可用时间线（几点用谁一目了然）**：按「现在可用 → 5h 冷却恢复 → 周限解锁」顺序排列，直接标注精确钟点（`现在可用` / `HH:MM` / `MM/DD HH:MM`）与对应账号；窄侧栏（`<= 640px`）自动切换为双行无重叠纵轨，账号名完整可读。
+- **双额三色梯度与周限联动**：
+  - 额度充裕度统一采用 **绿（>=50%） / 黄（中等余量） / 红（紧张或 <=5% 周限）** 三档；可用状态采用 **绿（可用）/ 红（不可用）**。
+  - 与官方 *Models & Usage* 行为一致：当周限剩余 `<= 5%`（或 `0%`）时，自动将对应账号的 `5h` 余量同步归 `0%` 并抑制燃速预测，消除过期残留读数干扰。
+- **聚焦 | 全景 双视图 & 平滑燃速**：
+  - **聚焦模式**：突出当前登录账号与最快可切换账号时间点，适合狭长侧边栏；
+  - **全景模式**：同屏查看「可用时间线」「双额与解锁总览」与账号详情卡片；内置滑动窗口燃速估算（`%/h` + ETA，避免冷启动虚高尖刺）。
+- **轻量生命周期同步**：通过 `SessionStart`、`PreInvocation`（仅首轮做轻量本地检测）与 `Stop` Hook 即时拉取状态，并由后台可配置保底轮询（`10s / 30s / 1m / 3m`）兜底。
+- **一键防录屏脱敏**：开启右上角隐私开关后，完整遮挡所有面板（时间线、总览、卡片、弹窗提示与错误横幅）中的真实邮箱、别名与头像，DOM 中不残留真实账户标识。
+
+---
+
+## 项目结构 / Project Structure
+
+```text
+antigravity-quota-matrix/
+├── assets/logo.svg            # 插件图标
+├── docs/                      # 赞助二维码资源
+├── scripts/
+│   ├── quota_matrix/          # 核心领域包（constants / storage / ls_client / analytics）
+│   ├── quota_core.py          # 公共入口门面、Tick 与 Hook CLI（--hook）
+│   ├── mcp_server.py          # FastMCP Server 与后台保底轮询
+│   └── build_ui.py            # 单文件前端打包器（支持 --check 一致性校验）
+├── skills/quota-matrix/       # Agent Skill 描述
+├── tests/                     # Python unittest + Node UI 自动化测试集
+├── ui/
+│   ├── vendor/ext-apps-sdk.js # MCP Ext-Apps SDK
+│   ├── styles.css             # 极简暗炭 / 暖白双主题响应式样式
+│   ├── app.js                 # 前端状态机与无框架视图渲染
+│   └── app.html               # 由 build_ui.py 生成的单文件产物
+├── CONTRIBUTING.md            # 代码风格、模块边界与提交流程规范
+├── hooks.json                 # Antigravity 生命周期 Hook 声明
+├── mcp_config.json            # MCP stdio 启动配置
+├── plugin.json                # Antigravity 插件清单
+├── pyproject.toml             # Python 项目元信息与检查配置
+└── requirements.txt           # 运行时依赖（mcp>=1.2.0）
+```
 
 ---
 
 ## 可用 MCP 工具 / MCP Tools (`quota-matrix_tracker`)
 
-| 工具名 | 说明 |
-| :--- | :--- |
-| `open_quota_matrix` | 打开「额度监控」极简看板（支持右侧辅助栏与左侧全局入口） |
-| `refresh_quota_now` | 立即向本地 Language Server 同步当前登录账号额度 |
-| `mark_quota_exhausted` | 手动标记指定账号（或当前账号）Gemini 5h 额度已用完 |
-| `clear_quota_exhausted` | 取消 5h 手动用完标记，恢复接口真实额度 |
-| `mark_weekly_exhausted` | 手动标注一周额度已用完，设置距下次刷新的 `days` 与 `hours` |
-| `clear_weekly_exhausted` | 取消一周额度已用完标注 |
-| `set_account_meta` | 为指定账号设置自定义备注名称（`alias`）或置顶（`pinned`） |
-| `set_quota_config` | 配置刷新/切号/低额弹窗、提示音、轮询间隔（`5–600s`）、主题、排序与视图 |
-| `send_quota_test_notification` | 发送一条 Windows 测试弹窗验证通知通道 |
+| 工具名 | 可见性 | 说明 |
+| :--- | :--- | :--- |
+| `open_quota_matrix` | Model + App | 打开「额度监控」看板（`aux_pane` 与 `global` 入口） |
+| `refresh_quota_now` | Model + App | 向本地 Language Server 立即强刷当前账号实时额度 |
+| `set_quota_config` | Model + App | 调整轮询间隔（`5–600s`）、主题、排序、视图与隐私脱敏 |
+| `set_account_meta` | Model + App | 设置账号自定义备注（`alias`）或置顶（`pinned`） |
+| `remove_quota_account` | App | 移除非当前账号的历史记录（不影响账号本身） |
+| `get_quota_snapshot` | App | 供前端轮询获取全部账号实时快照与平滑燃速（内置 15s 云端节流） |
+| `save_ui_prefs` | App | 持久化主题、排序、视图与隐私脱敏切换偏好 |
+
+---
+
+## 开发与测试 / Development & Testing
+
+改动前端源码（`ui/styles.css` 或 `ui/app.js`）后，须重新生成单文件产物 [app.html](ui/app.html) 并运行完整校验；具体规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+```bash
+# 1. 打包前端产物（或使用 --check 校验一致性）
+python scripts/build_ui.py
+python scripts/build_ui.py --check
+
+# 2. 静态语法检查
+python -m compileall -q scripts tests
+node --check ui/app.js
+
+# 3. 运行 Python 与前端自动化测试
+python -m unittest discover -s tests -v
+node tests/test_ui_bundle.js
+```
 
 ---
 
 ## 本地隐私与安全 / Privacy & Security
 
-- **100% 本地只读采集**：仅连接本机 Antigravity Language Server 的本地 `GetUserStatus` 与 `RetrieveUserQuotaSummary` 接口。
-- **零云端上传**：所有账号快照与历史燃速仅保存在本机 `~/.gemini/config/plugins/quota-matrix/data/state.json`，仓库中不包含任何个人账号或令牌信息。
-
----
-
-## 卸载 / Uninstall
-
-在 Antigravity 的 **Customizations > Installed** 页面卸载 **额度监控 (`quota-matrix`)**，或直接删除目录：
-
-- Windows: `Remove-Item -Recurse -Force "$env:USERPROFILE\.gemini\config\plugins\quota-matrix"`
-- macOS / Linux: `rm -rf ~/.gemini/config/plugins/quota-matrix`
+- **100% 本地只读采集**：仅访问本机 Antigravity Language Server 的本地 `GetUserStatus` 与 `RetrieveUserQuotaSummary` 接口。
+- **零云端上传**：全部历史与配置仅保存在本地 `data/state.json`，`data/` 已纳入 `.gitignore`，仓库中不含任何个人邮箱、头像或令牌数据。
 
 ---
 

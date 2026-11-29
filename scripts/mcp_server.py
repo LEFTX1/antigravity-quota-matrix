@@ -1,7 +1,11 @@
+"""FastMCP stdio server exposing Antigravity Quota Monitor tools and UI resource."""
+from __future__ import annotations
+
 import os
 import sys
 import threading
 import time
+from typing import Any
 
 from mcp import types
 from mcp.server.fastmcp import FastMCP
@@ -16,7 +20,7 @@ import quota_core as qc  # noqa: E402
 UI_HTML_PATH = os.environ.get("QUOTA_MATRIX_HTML") or os.path.join(PLUGIN_ROOT, "ui", "app.html")
 APP_URI = "ui://quota-matrix/app.html"
 
-PANE_META = {
+PANE_META: dict[str, Any] = {
     "ui": {"resourceUri": APP_URI},
     "com.google.antigravity/ui": {
         "entrypoints": [
@@ -25,14 +29,14 @@ PANE_META = {
         ]
     },
 }
-APP_ONLY_META = {"ui": {"visibility": ["app"]}}
-BOTH_META = {"ui": {"visibility": ["model", "app"]}}
+APP_ONLY_META: dict[str, Any] = {"ui": {"visibility": ["app"]}}
+BOTH_META: dict[str, Any] = {"ui": {"visibility": ["model", "app"]}}
 
 mcp = FastMCP("quota-matrix")
 _WAKE = threading.Event()
 
 
-def _result(st=None) -> types.CallToolResult:
+def _result(st: dict[str, Any] | None = None) -> types.CallToolResult:
     snap = qc.get_snapshot(st)
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=qc.summary_text(snap))],
@@ -43,11 +47,12 @@ def _result(st=None) -> types.CallToolResult:
 @mcp.resource(
     APP_URI,
     name="额度监控看板",
-    description="多账号 Antigravity Gemini 5h/1w 额度、可用性与解锁进度极简看板。",
+    description="多账号 Antigravity Gemini 5h/1w 额度、可用时间线与解锁倒计时看板。",
     mime_type="text/html;profile=mcp-app",
     meta={"ui": {"prefersBorder": False}},
 )
 def app_html() -> str:
+    """Serve the self-contained bundled MCP App HTML page."""
     with open(UI_HTML_PATH, "r", encoding="utf-8") as f:
         return f.read()
 
@@ -55,10 +60,11 @@ def app_html() -> str:
 @mcp.tool(
     name="open_quota_matrix",
     title="打开额度监控",
-    description="打开多账号 Antigravity Gemini 额度监控极简看板（实时双额、可用性与解锁倒计时）。",
+    description="打开多账号 Antigravity Gemini 额度监控看板（可用时间线、三色梯度与双额解锁倒计时）。",
     meta=PANE_META,
 )
 def open_quota_matrix() -> types.CallToolResult:
+    """Open the quota dashboard, refreshing live data if state is older than 1.5s."""
     st = qc.load_state()
     if st.get("connected") and (time.time() - float(st.get("last_poll") or 0)) <= 1.5:
         _WAKE.set()
@@ -78,11 +84,12 @@ def open_quota_matrix() -> types.CallToolResult:
     meta=APP_ONLY_META,
 )
 def get_quota_snapshot() -> types.CallToolResult:
+    """Return latest structured snapshot for UI polling with 15s cloud refresh throttling."""
     st = qc.load_state()
     age = time.time() - float(st.get("last_poll") or 0)
     if age >= 3.0:
         try:
-            # 常规轮询 15s 才强刷一次云端，兼顾实时性与云端节流；日常靠 Hook 与 30s 兜底
+            # 常规轮询每 15s 强刷一次云端，兼顾实时性与限流保护
             st = qc.tick(force_refresh=(age >= 15.0))
         except TimeoutError:
             pass
@@ -91,11 +98,12 @@ def get_quota_snapshot() -> types.CallToolResult:
 
 @mcp.tool(
     name="refresh_quota_now",
-    title="立即记录当前账号额度",
+    title="立即强刷当前账号额度",
     description="立即从云端强刷当前登录账号的最新 Gemini 5h 与周限额度。",
     meta=BOTH_META,
 )
 def refresh_quota_now() -> types.CallToolResult:
+    """Force-refresh current account quotas from Language Server."""
     st = qc.tick(force_refresh=True)
     _WAKE.set()
     return _result(st)
@@ -114,6 +122,7 @@ def set_quota_config(
     view_mode: str | None = None,
     privacy_mode: bool | None = None,
 ) -> types.CallToolResult:
+    """Persist configuration updates and wake background poller."""
     qc.update_config(
         poll_interval=poll_interval,
         theme_mode=theme_mode,
@@ -137,9 +146,24 @@ def save_ui_prefs(
     view_mode: str | None = None,
     privacy_mode: bool | None = None,
 ) -> types.CallToolResult:
-    cfg = qc.update_config(theme_mode=theme_mode, sort_mode=sort_mode, view_mode=view_mode, privacy_mode=privacy_mode)
+    """Save UI visual preferences triggered directly from toolbar buttons."""
+    cfg = qc.update_config(
+        theme_mode=theme_mode,
+        sort_mode=sort_mode,
+        view_mode=view_mode,
+        privacy_mode=privacy_mode,
+    )
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=f"已保存偏好：theme={cfg.get('theme_mode')} view={cfg.get('view_mode')} sort={cfg.get('sort_mode')} privacy={cfg.get('privacy_mode')}")],
+        content=[
+            types.TextContent(
+                type="text",
+                text=(
+                    f"已保存偏好：theme={cfg.get('theme_mode')} "
+                    f"view={cfg.get('view_mode')} sort={cfg.get('sort_mode')} "
+                    f"privacy={cfg.get('privacy_mode')}"
+                ),
+            )
+        ],
         structuredContent=cfg,
     )
 
@@ -150,11 +174,16 @@ def save_ui_prefs(
     description="为指定账号设置自定义备注名称（alias）或置顶状态（pinned）。",
     meta=BOTH_META,
 )
-def set_account_meta(email: str, alias: str | None = None, pinned: bool | None = None) -> types.CallToolResult:
+def set_account_meta(
+    email: str,
+    alias: str | None = None,
+    pinned: bool | None = None,
+) -> types.CallToolResult:
+    """Set custom display alias or pin state on a tracked account."""
     try:
         st = qc.set_account_meta(email, alias=alias, pinned=pinned)
-    except Exception as e:  # noqa: BLE001
-        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(e))])
+    except Exception as exc:  # noqa: BLE001
+        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
     return _result(st)
 
 
@@ -165,26 +194,28 @@ def set_account_meta(email: str, alias: str | None = None, pinned: bool | None =
     meta=APP_ONLY_META,
 )
 def remove_quota_account(email: str) -> types.CallToolResult:
+    """Remove a non-active account record from local storage."""
     qc.remove_account(email)
     return _result()
 
 
-def _poller():
+def _poller() -> None:
     while True:
         wait = 30.0
         try:
             st = qc.tick(force_refresh=True)
             wait = float(st["config"].get("poll_interval", 30))
-        except TimeoutError as e:
-            qc.log_msg(f"poller lock timeout: {e}")
+        except TimeoutError as exc:
+            qc.log_msg(f"poller lock timeout: {exc}")
             wait = 3.0
-        except Exception as e:  # noqa: BLE001
-            qc.log_msg(f"poller error: {e}")
+        except Exception as exc:  # noqa: BLE001
+            qc.log_msg(f"poller error: {exc}")
         _WAKE.wait(wait)
         _WAKE.clear()
 
 
-def main():
+def main() -> None:
+    """Start the background fallback poller and run FastMCP stdio server."""
     threading.Thread(target=_poller, daemon=True).start()
     mcp.run(transport="stdio")
 

@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const app = new ExtApps.App({ name: "额度监控", version: "2.0.0" }, {});
+  const app = new ExtApps.App({ name: "额度监控", version: "2.1.0" }, {});
   const root = document.getElementById("app");
   const modalRoot = document.getElementById("modal-root");
 
@@ -164,25 +164,33 @@
     let tier = 2;
     let verdict = "周限";
     let verdictCls = "no";
-    let unlockMs = reset1w || 0;
     if (usableNow) {
       tier = 0;
       verdict = "可用";
       verdictCls = "ok";
-      unlockMs = now;
     } else if (!weekLocked) {
       tier = 1;
       verdict = "冷却";
       verdictCls = "no";
-      unlockMs = reset5h || 0;
     }
 
     return {
       isWkOnly, done5h, frac5h, reset5h,
-      frac1w, reset1w, weekLocked, usableNow, unlockMs,
+      frac1w, reset1w, weekLocked, usableNow,
       tier, verdict, verdictCls,
       burn: weekLocked ? null : (gem?.burn || null)
     };
+  }
+
+  /** 按“现在可用 -> 5h最快恢复 -> 周限最快解锁”顺序统一归并排列账号 */
+  function rankTimelineRows(accounts, now) {
+    return accounts.map((a) => ({ a, ev: evalAccount(a, now) }))
+      .sort((x, y) => {
+        if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
+        if (x.ev.tier === 0) return (y.ev.frac5h || 0) - (x.ev.frac5h || 0);
+        if (x.ev.tier === 1) return (x.ev.reset5h || 9e15) - (y.ev.reset5h || 9e15);
+        return (x.ev.reset1w || 9e15) - (y.ev.reset1w || 9e15);
+      });
   }
 
   function showToast(msg) {
@@ -347,13 +355,7 @@
 
   function renderAvailTimeline(accounts, now, pmap) {
     if (!accounts.length) return "";
-    const items = accounts.map((a) => ({ a, ev: evalAccount(a, now) }))
-      .sort((x, y) => {
-        if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
-        if (x.ev.tier === 0) return (y.ev.frac5h || 0) - (x.ev.frac5h || 0);
-        if (x.ev.tier === 1) return (x.ev.reset5h || 9e15) - (y.ev.reset5h || 9e15);
-        return (x.ev.reset1w || 9e15) - (y.ev.reset1w || 9e15);
-      });
+    const items = rankTimelineRows(accounts, now);
 
     const usableItems = items.filter((r) => r.ev.usableNow);
     const coolItems = items.filter((r) => r.ev.tier === 1 && r.ev.reset5h > now);
@@ -451,13 +453,7 @@
   // Unified Single Chart: Explains Usable/Cool/Locked + 5h/1w Quotas (Green/Yellow/Red) + 5% Line + Real Unlock Time
   function renderUnifiedMatrix(accounts, now, pmap) {
     if (!accounts.length) return "";
-    const rows = accounts.map((a) => ({ a, ev: evalAccount(a, now) }))
-      .sort((x, y) => {
-        if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
-        if (x.ev.tier === 0) return (y.ev.frac5h || 0) - (x.ev.frac5h || 0);
-        if (x.ev.tier === 1) return (x.ev.reset5h || 9e15) - (y.ev.reset5h || 9e15);
-        return (x.ev.reset1w || 9e15) - (y.ev.reset1w || 9e15);
-      });
+    const rows = rankTimelineRows(accounts, now);
 
     const rowsHtml = rows.map(({ a, ev }) => {
       const name = pubName(a.email, a.display_name, pmap);
@@ -525,7 +521,7 @@
         <div class="mx-row">
           <div class="mx-who">
             <span class="mx-dot" style="background:${dotCol}"></span>
-            <span class="mx-name ${a.is_current ? "is-cur" : ""}" data-tip="${esc(S.privacyMode ? name : a.email)}">${esc(name)}</span>
+            <span class="mx-name" data-tip="${esc(S.privacyMode ? name : a.email)}">${esc(name)}</span>
           </div>
           <span class="mx-verdict ${ev.verdictCls}">${ev.verdict}</span>
           ${cell5h}

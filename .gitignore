@@ -1,7 +1,15 @@
+# Runtime local data & logs (never commit user emails or tokens)
 data/
+
+# Python caches & packaging
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# OS & editor clutter
 .DS_Store
 Thumbs.db
