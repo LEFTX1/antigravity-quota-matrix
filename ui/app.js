@@ -382,8 +382,8 @@
       let clockCls = "wk";
       let clockTxt = "待同步";
       let dotCls = "danger";
-      let pillHtml = `<span class="avail-qpill danger">0%</span>`;
-      let extraMeta = "";
+      let quotaPart = `<span class="avail-qtxt danger">周限</span>`;
+      let timePart = "";
       let tip = name;
 
       if (ev.usableNow) {
@@ -391,12 +391,12 @@
         clockTxt = "现在可用";
         const t5 = quotaTier5h(ev.frac5h);
         dotCls = t5.cls;
-        pillHtml = `<span class="avail-qpill ${t5.cls}">5h ${fmtPct(ev.frac5h)}</span>`;
+        quotaPart = `<span class="avail-qtxt ${t5.cls}">5h ${fmtPct(ev.frac5h)}</span>`;
         if (ev.burn?.eta_deplete_ms) {
-          extraMeta = `<span>${fmtTime(ev.burn.eta_deplete_ms)}尽</span>`;
+          timePart = `${fmtTime(ev.burn.eta_deplete_ms)}尽`;
         } else if (ev.frac1w !== null && ev.reset1w > now) {
           const t1 = quotaTier1w(ev.frac1w);
-          extraMeta = `<span class="avail-qpill ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`;
+          timePart = `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`;
         }
         tip = `${name} · 现在可用（5h ${fmtPct(ev.frac5h)}）`;
       } else if (ev.tier === 1) {
@@ -404,10 +404,10 @@
         clockTxt = ev.reset5h > now ? fmtTime(ev.reset5h) : "待同步";
         const t1 = (ev.frac1w !== null && ev.reset1w > now) ? quotaTier1w(ev.frac1w) : { cls: "warn" };
         dotCls = t1.cls;
-        pillHtml = (ev.frac1w !== null && ev.reset1w > now)
-          ? `<span class="avail-qpill ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`
-          : `<span class="avail-qpill warn">5h冷却</span>`;
-        extraMeta = ev.reset5h > now ? `<span data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>` : "";
+        quotaPart = (ev.frac1w !== null && ev.reset1w > now)
+          ? `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`
+          : `<span class="avail-qtxt warn">5h恢复</span>`;
+        timePart = ev.reset5h > now ? `<span data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>` : "";
         tip = ev.reset5h > now
           ? `${name} · ${fmtTime(ev.reset5h)}（${fmtClockPlain(ev.reset5h - now)}后）5h 满血恢复`
           : `${name} · 5h 冷却中`;
@@ -415,23 +415,25 @@
         clockCls = "wk";
         clockTxt = ev.reset1w > now ? fmtTime(ev.reset1w) : "周限制";
         dotCls = "danger";
-        pillHtml = ev.frac1w !== null ? `<span class="avail-qpill danger">1w ${fmtPct(ev.frac1w)}</span>` : `<span class="avail-qpill danger">周限</span>`;
-        extraMeta = ev.reset1w > now ? `<span data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>` : "";
+        quotaPart = ev.frac1w !== null ? `<span class="avail-qtxt danger">1w ${fmtPct(ev.frac1w)}</span>` : `<span class="avail-qtxt danger">周限</span>`;
+        timePart = ev.reset1w > now ? `<span data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>` : "";
         tip = ev.reset1w > now
           ? `${name} · 已达周限（1w ${ev.frac1w !== null ? fmtPct(ev.frac1w) : "0%"}），将于 ${fmtTime(ev.reset1w)} 解锁`
           : `${name} · 已达周限`;
       }
 
+      const subHtml = timePart ? `${quotaPart}<span>·</span>${timePart}` : quotaPart;
+
       return `
         <div class="avail-item ${isGap ? "is-gap" : ""} ${a.is_current ? "is-cur" : ""}" data-tip="${esc(tip)}">
           <span class="avail-clock ${clockCls}">${esc(clockTxt)}</span>
           <div class="avail-pin-row"><span class="avail-dot ${dotCls}"></span></div>
-          <div class="avail-box">
+          <div class="avail-info">
             <div class="avail-who">
               <span class="avail-name">${esc(name)}</span>
-              ${a.is_current ? `<span class="avail-tag-cur">当前</span>` : ""}
+              ${a.is_current ? `<span class="avail-tag-cur">在线</span>` : ""}
             </div>
-            <div class="avail-sub">${pillHtml}${extraMeta}</div>
+            <div class="avail-sub">${subHtml}</div>
           </div>
         </div>`;
     }).join("");
@@ -439,10 +441,7 @@
     return `
       <section class="avail-card">
         <div class="avail-head">
-          <div class="mx-title-wrap">
-            <span class="mx-tag">时间线</span>
-            <span class="mx-title">账号可用时间线</span>
-          </div>
+          <span class="mx-title">可用时间线</span>
           ${summaryHtml}
         </div>
         <div class="avail-rail">${railHtml}</div>
@@ -489,7 +488,6 @@
             <span class="mx-pct ${t5.cls}">${fmtPct(ev.frac5h)}</span>
             <div class="mx-bar">
               <div class="mx-fill" style="width:${pct}%;background:${t5.col}"></div>
-              <span class="mx-pin" style="left:clamp(5px, ${pct}%, calc(100% - 5px));border-color:${t5.col}"></span>
             </div>
             <span class="mx-subtime">${sub}</span>
           </div>`;
@@ -508,7 +506,6 @@
             <div class="mx-bar">
               <span class="mx-thresh"></span>
               <div class="mx-fill" style="width:${wpct}%;background:${t1.col}"></div>
-              <span class="mx-pin" style="left:clamp(5px, ${wpct}%, calc(100% - 5px));border-color:${t1.col}"></span>
             </div>
             <span class="mx-subtime">${fmtDateShort(ev.reset1w)}</span>
           </div>`;
@@ -540,16 +537,12 @@
     return `
       <section class="mx-card">
         <div class="mx-head">
-          <div class="mx-title-wrap">
-            <span class="mx-tag">总览</span>
-            <span class="mx-title">双额与解锁矩阵</span>
-          </div>
+          <span class="mx-title">双额与解锁总览</span>
           <div class="mx-head-right">
             <div class="mx-legend">
               <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>≥50% 充裕</span>
               <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--warn)"></span>中等</span>
               <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--danger)"></span>紧张/周限</span>
-              <span class="mx-leg-item"><span class="mx-leg-line"></span>5% 红线</span>
             </div>
           </div>
         </div>

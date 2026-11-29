@@ -206,58 +206,46 @@ h1, p { margin: 0; }
   box-shadow: inset 0 1px 0 var(--hairline);
   border-radius: 15px;
   padding: 14px 18px 15px;
-  display: flex; flex-direction: column; gap: 11px;
+  display: flex; flex-direction: column; gap: 12px;
 }
 .avail-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .avail-summary {
-  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  font-family: var(--display); font-size: 13px; font-weight: 800; color: var(--fg);
+  font-family: var(--display); font-size: 12.5px; font-weight: 700; color: var(--fg-muted);
 }
 .avail-summary.ok { color: var(--ok); }
 .avail-summary.warn { color: var(--warn); }
 .avail-summary.danger { color: var(--danger); }
-.avail-summary-clock { font-family: var(--num); }
+.avail-summary-clock { font-family: var(--num); font-weight: 800; }
 
 .avail-rail {
   display: flex; align-items: stretch; gap: 0;
   overflow-x: auto; padding-bottom: 2px;
 }
 .avail-item {
-  flex: 1 1 0; min-width: 120px;
+  flex: 1 1 0; min-width: 118px;
   display: flex; flex-direction: column; align-items: center; text-align: center;
-  padding: 0 5px;
+  padding: 0 6px;
 }
 .avail-clock {
-  display: inline-flex; align-items: center; gap: 5px;
   font-family: var(--num); font-size: 13.5px; font-weight: 800; line-height: 1.2;
-  padding: 3px 9px; border-radius: 999px; margin-bottom: 6px; white-space: nowrap;
-  background: var(--surface-sub); border: 1px solid var(--border); color: var(--fg);
+  margin-bottom: 6px; white-space: nowrap; color: var(--fg);
 }
-.avail-clock.now {
-  background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-  color: var(--ok); font-family: var(--display); font-size: 12px;
-}
-.avail-clock.soon {
-  background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent);
-  color: var(--warn);
-}
-.avail-clock.wk {
-  background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 42%, transparent);
-  color: var(--danger); font-size: 12px;
-}
+.avail-clock.now { color: var(--ok); font-family: var(--display); font-size: 13px; }
+.avail-clock.soon { color: var(--warn); }
+.avail-clock.wk { color: var(--danger); font-size: 12.5px; }
 
 .avail-pin-row {
-  position: relative; width: 100%; height: 18px;
+  position: relative; width: 100%; height: 16px;
   display: flex; align-items: center; justify-content: center;
 }
 .avail-pin-row::before, .avail-pin-row::after {
   content: ""; position: absolute; top: 50%; height: 2px; transform: translateY(-50%);
   background: var(--border-strong);
 }
-.avail-pin-row::before { left: -5px; right: calc(50% + 9px); }
-.avail-pin-row::after { left: calc(50% + 9px); right: -5px; }
+.avail-pin-row::before { left: -6px; right: calc(50% + 8px); }
+.avail-pin-row::after { left: calc(50% + 8px); right: -6px; }
 .avail-item:first-child .avail-pin-row::before { display: none; }
 .avail-item:last-child .avail-pin-row::after { display: none; }
 .avail-item.is-gap .avail-pin-row::before {
@@ -266,46 +254,38 @@ h1, p { margin: 0; }
 }
 
 .avail-dot {
-  width: 11px; height: 11px; border-radius: 50%;
-  background: var(--fg); border: 2px solid var(--surface);
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--surface); border: 2.5px solid var(--fg);
   z-index: 2; flex-shrink: 0;
 }
-.avail-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-bg); }
-.avail-dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
-.avail-dot.danger { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-bg); }
+.avail-dot.ok { background: var(--ok); border-color: var(--ok); }
+.avail-dot.warn { background: var(--surface); border-color: var(--warn); }
+.avail-dot.danger { background: var(--surface); border-color: var(--danger); }
 
-.avail-box {
-  width: 100%; margin-top: 6px; padding: 8px 9px; border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-sub) 56%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  min-width: 0;
-}
-.avail-item.is-cur .avail-box {
-  border-color: color-mix(in srgb, var(--border-strong) 85%, var(--accent));
+.avail-info {
+  width: 100%; margin-top: 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;
 }
 .avail-who {
-  display: flex; align-items: center; justify-content: center; gap: 5px;
+  display: flex; align-items: baseline; justify-content: center; gap: 5px;
   width: 100%; min-width: 0;
 }
 .avail-name {
-  font-family: var(--display); font-size: 13px; font-weight: 800; color: var(--fg);
+  font-family: var(--display); font-size: 13.5px; font-weight: 800; color: var(--fg);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.avail-item.is-cur .avail-name { color: var(--accent-hover); }
 .avail-tag-cur {
-  font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 4px;
-  background: var(--accent-bg); color: var(--fg); flex-shrink: 0;
+  font-size: 10.5px; font-weight: 800; color: var(--ok); flex-shrink: 0;
 }
 .avail-sub {
-  display: flex; align-items: center; justify-content: center; gap: 5px; flex-wrap: wrap;
-  font-family: var(--num); font-size: 11px; font-weight: 700; color: var(--fg-muted);
+  display: flex; align-items: baseline; justify-content: center; gap: 5px; flex-wrap: wrap;
+  font-family: var(--num); font-size: 11.5px; font-weight: 700; color: var(--fg-muted);
 }
-.avail-qpill {
-  padding: 1px 6px; border-radius: 5px; font-family: var(--num); font-size: 11px; font-weight: 800;
-}
-.avail-qpill.ok { background: var(--ok-bg); color: var(--ok); }
-.avail-qpill.warn { background: var(--warn-bg); color: var(--warn); }
-.avail-qpill.danger { background: var(--danger-bg); color: var(--danger); }
+.avail-qtxt { font-weight: 800; }
+.avail-qtxt.ok { color: var(--ok); }
+.avail-qtxt.warn { color: var(--warn); }
+.avail-qtxt.danger { color: var(--danger); }
 
 /* ── Unified Single-Chart Readiness & Quota Matrix ──────────────────────── */
 .mx-card {
@@ -320,10 +300,6 @@ h1, p { margin: 0; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .mx-title-wrap { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.mx-tag {
-  font-family: var(--display); font-size: 11.5px; font-weight: 800; letter-spacing: 0.04em;
-  padding: 2px 8px; border-radius: 7px; background: var(--surface-sub); color: var(--fg); border: 1px solid var(--border);
-}
 .mx-title {
   font-family: var(--display); font-size: 16.5px; font-weight: 800; letter-spacing: 0.03em;
   color: var(--fg);
@@ -337,12 +313,6 @@ h1, p { margin: 0; }
 }
 .mx-leg-item { display: inline-flex; align-items: center; gap: 5px; }
 .mx-leg-dot { width: 7px; height: 7px; border-radius: 50%; }
-.mx-leg-line { width: 2px; height: 10px; border-left: 1.5px dashed var(--danger); }
-.mx-unlock-top {
-  font-family: var(--num); font-size: 16px; font-weight: 800;
-  color: var(--danger); white-space: nowrap;
-}
-.mx-unlock-top.ok { font-family: var(--display); font-size: 13px; color: var(--ok); }
 
 /* Desktop / Medium Aligned Matrix Table-Chart */
 .mx-board {
@@ -394,29 +364,22 @@ h1, p { margin: 0; }
 .mx-pct.dim { color: var(--fg-dim); }
 
 .mx-bar {
-  position: relative; flex: 1; min-width: 36px; height: 8px;
-  border-radius: 999px; background: var(--surface-elevated);
+  position: relative; flex: 1; min-width: 36px; height: 7px;
+  border-radius: 999px; background: var(--surface-elevated); overflow: hidden;
 }
 .mx-fill {
   position: absolute; left: 0; top: 0; bottom: 0;
   border-radius: 999px; transition: width .35s ease;
 }
-/* 5% 周限红虚线（贯穿 1w 列） */
+/* 5% 周限红线刻度 */
 .mx-thresh {
-  position: absolute; top: -2px; bottom: -2px; left: 5%; width: 0;
-  border-left: 1.5px dashed color-mix(in srgb, var(--danger) 85%, transparent);
+  position: absolute; top: 0; bottom: 0; left: 5%; width: 1.5px;
+  background: color-mix(in srgb, var(--danger) 70%, transparent);
   pointer-events: none; z-index: 2;
-}
-/* 圆点完美限幅 inside track，永不越界突出 */
-.mx-pin {
-  position: absolute; top: 50%; transform: translate(-50%, -50%);
-  width: 10px; height: 10px; border-radius: 50%;
-  background: var(--surface); border: 2.5px solid var(--accent);
-  pointer-events: none; z-index: 3;
 }
 .mx-subtime {
   font-family: var(--num); font-size: 11px; font-weight: 700;
-  color: var(--fg-muted); width: 42px; text-align: right; flex-shrink: 0; white-space: nowrap;
+  color: var(--fg-muted); width: 38px; text-align: right; flex-shrink: 0; white-space: nowrap;
 }
 .mx-unlock {
   font-family: var(--num); font-size: 13px; font-weight: 800;
@@ -616,7 +579,7 @@ button.ico-act.danger {
 @media (max-width: 780px) {
   .acct-grid { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
   .mx-board {
-    display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+    display: flex; flex-direction: column; align-items: stretch; gap: 0;
   }
   .mx-col-hd { display: none; }
   .mx-mob-lbl { display: inline-block; }
@@ -631,53 +594,63 @@ button.ico-act.danger {
     align-items: center;
     column-gap: 8px;
     row-gap: 6px;
-    padding: 9px 11px;
-    border-radius: 11px;
-    background: color-mix(in srgb, var(--surface-sub) 52%, transparent);
-    border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--hairline);
   }
+  .mx-row:last-child { border-bottom: 0; padding-bottom: 2px; }
   .mx-who { grid-area: who; }
   .mx-verdict { grid-area: verdict; justify-self: end; }
-  .mx-unlock { grid-area: unlock; min-width: 58px; font-size: 12.5px; }
+  .mx-unlock { grid-area: unlock; min-width: 54px; font-size: 12.5px; }
   .mx-cell-5h { grid-area: c5; }
   .mx-cell-1w { grid-area: c1; }
 }
 
-@media (max-width: 580px) {
+@media (max-width: 640px) {
   .avail-rail { flex-direction: column; overflow-x: visible; gap: 0; padding-bottom: 0; }
   .avail-item {
-    min-width: 0; padding: 4px 0;
+    min-width: 0; padding: 8px 0;
     display: grid;
-    grid-template-columns: 88px 18px minmax(0, 1fr);
-    align-items: center; text-align: left; gap: 8px;
+    grid-template-columns: 16px auto minmax(0, 1fr);
+    grid-template-areas:
+      "pin clock sub"
+      "pin who   who";
+    align-items: baseline; text-align: left;
+    column-gap: 8px; row-gap: 3px;
+    border-bottom: 1px solid var(--hairline);
   }
-  .avail-clock { justify-self: end; margin-bottom: 0; font-size: 11.5px; padding: 2px 7px; }
-  .avail-pin-row { align-self: stretch; width: 18px; height: auto; min-height: 36px; }
+  .avail-item:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .avail-clock { grid-area: clock; margin-bottom: 0; font-size: 13px; }
+  .avail-pin-row {
+    grid-area: pin; align-self: stretch;
+    width: 16px; height: auto;
+    align-items: flex-start;
+  }
+  .avail-dot { margin-top: 3px; }
   .avail-pin-row::before {
-    left: 50%; right: auto; width: 2px; height: auto;
-    top: -4px; bottom: calc(50% + 8px); transform: translateX(-50%);
+    left: 50%; right: auto; top: -8px; bottom: auto;
+    width: 2px; height: 11px; transform: translateX(-50%);
   }
   .avail-pin-row::after {
-    left: 50%; right: auto; width: 2px; height: auto;
-    top: calc(50% + 8px); bottom: -4px; transform: translateX(-50%);
+    left: 50%; right: auto; top: 13px; bottom: -8px;
+    width: 2px; height: auto; transform: translateX(-50%);
   }
   .avail-item.is-gap .avail-pin-row::before {
-    width: 0; height: auto; background: transparent;
+    width: 0; height: 11px; background: transparent;
     border-top: 0; border-left: 2px dashed var(--border-strong);
   }
-  .avail-box {
-    margin-top: 0; flex-direction: row; justify-content: space-between;
-    align-items: center; gap: 8px; padding: 7px 10px;
-  }
-  .avail-who { justify-content: flex-start; width: auto; flex: 1; }
-  .avail-sub { justify-content: flex-end; flex-shrink: 0; }
+  .avail-info { display: contents; }
+  .avail-who { grid-area: who; justify-content: flex-start; gap: 6px; }
+  .avail-name { font-size: 13.5px; }
+  .avail-sub { grid-area: sub; justify-self: end; justify-content: flex-end; text-align: right; }
 }
 
 @media (max-width: 430px) {
   .shell { padding: 12px 10px 18px; gap: 10px; }
   .avail-card { padding: 12px 11px; gap: 9px; }
-  .avail-item { grid-template-columns: 82px 16px minmax(0, 1fr); gap: 6px; }
-  .avail-clock { font-size: 11px; padding: 2px 6px; }
+  .avail-item { column-gap: 7px; padding: 7px 0; }
+  .avail-clock { font-size: 12px; }
+  .avail-sub { font-size: 11px; }
+  .avail-name { font-size: 13px; }
   .topbar { gap: 7px; }
   .brand-lockup { gap: 7px; }
   .topbar h1 { font-size: 17px; letter-spacing: 0.02em; }
@@ -691,9 +664,8 @@ button.ico-act.danger {
   .mx-card { padding: 12px 11px; gap: 9px; }
   .mx-title { font-size: 14.5px; }
   .mx-legend { display: none; }
-  .mx-unlock-top { font-size: 14px; }
-  .mx-row { padding: 8px 9px; row-gap: 5px; }
-  .mx-subtime { width: 38px; font-size: 10.5px; }
+  .mx-row { padding: 8px 0; row-gap: 5px; }
+  .mx-subtime { width: 36px; font-size: 10.5px; }
 
   .acct-card { padding: 12px 12px; gap: 10px; }
   .acct-name { font-size: 14px; }
@@ -702,6 +674,18 @@ button.ico-act.danger {
   .meter-pct.sub { font-size: 19px; }
   .meter-cd { font-size: 13.5px; }
   .meter-clock-at { display: none; }
+}
+
+@media (max-width: 340px) {
+  .shell { padding: 10px 8px 16px; gap: 9px; }
+  .actions { gap: 3px; }
+  .seg-btn { height: 22px; padding: 0 5px; font-size: 10.5px; }
+  .seg-btn.ico { width: 22px; }
+  .btn.icon-only { width: 24px; height: 24px; }
+  .mx-row { column-gap: 5px; }
+  .mx-name { font-size: 12.5px; }
+  .mx-verdict { padding: 1px 5px; font-size: 10.5px; }
+  .mx-unlock { font-size: 11.5px; min-width: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1205,8 +1189,8 @@ container holding the app. Specify either width or maxWidth, and either height o
       let clockCls = "wk";
       let clockTxt = "待同步";
       let dotCls = "danger";
-      let pillHtml = `<span class="avail-qpill danger">0%</span>`;
-      let extraMeta = "";
+      let quotaPart = `<span class="avail-qtxt danger">周限</span>`;
+      let timePart = "";
       let tip = name;
 
       if (ev.usableNow) {
@@ -1214,12 +1198,12 @@ container holding the app. Specify either width or maxWidth, and either height o
         clockTxt = "现在可用";
         const t5 = quotaTier5h(ev.frac5h);
         dotCls = t5.cls;
-        pillHtml = `<span class="avail-qpill ${t5.cls}">5h ${fmtPct(ev.frac5h)}</span>`;
+        quotaPart = `<span class="avail-qtxt ${t5.cls}">5h ${fmtPct(ev.frac5h)}</span>`;
         if (ev.burn?.eta_deplete_ms) {
-          extraMeta = `<span>${fmtTime(ev.burn.eta_deplete_ms)}尽</span>`;
+          timePart = `${fmtTime(ev.burn.eta_deplete_ms)}尽`;
         } else if (ev.frac1w !== null && ev.reset1w > now) {
           const t1 = quotaTier1w(ev.frac1w);
-          extraMeta = `<span class="avail-qpill ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`;
+          timePart = `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`;
         }
         tip = `${name} · 现在可用（5h ${fmtPct(ev.frac5h)}）`;
       } else if (ev.tier === 1) {
@@ -1227,10 +1211,10 @@ container holding the app. Specify either width or maxWidth, and either height o
         clockTxt = ev.reset5h > now ? fmtTime(ev.reset5h) : "待同步";
         const t1 = (ev.frac1w !== null && ev.reset1w > now) ? quotaTier1w(ev.frac1w) : { cls: "warn" };
         dotCls = t1.cls;
-        pillHtml = (ev.frac1w !== null && ev.reset1w > now)
-          ? `<span class="avail-qpill ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`
-          : `<span class="avail-qpill warn">5h冷却</span>`;
-        extraMeta = ev.reset5h > now ? `<span data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>` : "";
+        quotaPart = (ev.frac1w !== null && ev.reset1w > now)
+          ? `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`
+          : `<span class="avail-qtxt warn">5h恢复</span>`;
+        timePart = ev.reset5h > now ? `<span data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>` : "";
         tip = ev.reset5h > now
           ? `${name} · ${fmtTime(ev.reset5h)}（${fmtClockPlain(ev.reset5h - now)}后）5h 满血恢复`
           : `${name} · 5h 冷却中`;
@@ -1238,23 +1222,25 @@ container holding the app. Specify either width or maxWidth, and either height o
         clockCls = "wk";
         clockTxt = ev.reset1w > now ? fmtTime(ev.reset1w) : "周限制";
         dotCls = "danger";
-        pillHtml = ev.frac1w !== null ? `<span class="avail-qpill danger">1w ${fmtPct(ev.frac1w)}</span>` : `<span class="avail-qpill danger">周限</span>`;
-        extraMeta = ev.reset1w > now ? `<span data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>` : "";
+        quotaPart = ev.frac1w !== null ? `<span class="avail-qtxt danger">1w ${fmtPct(ev.frac1w)}</span>` : `<span class="avail-qtxt danger">周限</span>`;
+        timePart = ev.reset1w > now ? `<span data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>` : "";
         tip = ev.reset1w > now
           ? `${name} · 已达周限（1w ${ev.frac1w !== null ? fmtPct(ev.frac1w) : "0%"}），将于 ${fmtTime(ev.reset1w)} 解锁`
           : `${name} · 已达周限`;
       }
 
+      const subHtml = timePart ? `${quotaPart}<span>·</span>${timePart}` : quotaPart;
+
       return `
         <div class="avail-item ${isGap ? "is-gap" : ""} ${a.is_current ? "is-cur" : ""}" data-tip="${esc(tip)}">
           <span class="avail-clock ${clockCls}">${esc(clockTxt)}</span>
           <div class="avail-pin-row"><span class="avail-dot ${dotCls}"></span></div>
-          <div class="avail-box">
+          <div class="avail-info">
             <div class="avail-who">
               <span class="avail-name">${esc(name)}</span>
-              ${a.is_current ? `<span class="avail-tag-cur">当前</span>` : ""}
+              ${a.is_current ? `<span class="avail-tag-cur">在线</span>` : ""}
             </div>
-            <div class="avail-sub">${pillHtml}${extraMeta}</div>
+            <div class="avail-sub">${subHtml}</div>
           </div>
         </div>`;
     }).join("");
@@ -1262,10 +1248,7 @@ container holding the app. Specify either width or maxWidth, and either height o
     return `
       <section class="avail-card">
         <div class="avail-head">
-          <div class="mx-title-wrap">
-            <span class="mx-tag">时间线</span>
-            <span class="mx-title">账号可用时间线</span>
-          </div>
+          <span class="mx-title">可用时间线</span>
           ${summaryHtml}
         </div>
         <div class="avail-rail">${railHtml}</div>
@@ -1312,7 +1295,6 @@ container holding the app. Specify either width or maxWidth, and either height o
             <span class="mx-pct ${t5.cls}">${fmtPct(ev.frac5h)}</span>
             <div class="mx-bar">
               <div class="mx-fill" style="width:${pct}%;background:${t5.col}"></div>
-              <span class="mx-pin" style="left:clamp(5px, ${pct}%, calc(100% - 5px));border-color:${t5.col}"></span>
             </div>
             <span class="mx-subtime">${sub}</span>
           </div>`;
@@ -1331,7 +1313,6 @@ container holding the app. Specify either width or maxWidth, and either height o
             <div class="mx-bar">
               <span class="mx-thresh"></span>
               <div class="mx-fill" style="width:${wpct}%;background:${t1.col}"></div>
-              <span class="mx-pin" style="left:clamp(5px, ${wpct}%, calc(100% - 5px));border-color:${t1.col}"></span>
             </div>
             <span class="mx-subtime">${fmtDateShort(ev.reset1w)}</span>
           </div>`;
@@ -1363,16 +1344,12 @@ container holding the app. Specify either width or maxWidth, and either height o
     return `
       <section class="mx-card">
         <div class="mx-head">
-          <div class="mx-title-wrap">
-            <span class="mx-tag">总览</span>
-            <span class="mx-title">双额与解锁矩阵</span>
-          </div>
+          <span class="mx-title">双额与解锁总览</span>
           <div class="mx-head-right">
             <div class="mx-legend">
               <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>≥50% 充裕</span>
               <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--warn)"></span>中等</span>
               <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--danger)"></span>紧张/周限</span>
-              <span class="mx-leg-item"><span class="mx-leg-line"></span>5% 红线</span>
             </div>
           </div>
         </div>
