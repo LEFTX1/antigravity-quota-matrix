@@ -58,7 +58,7 @@ antigravity-quota-matrix/
 ├── assets/logo.svg            # 插件图标
 ├── docs/                      # 赞助二维码资源
 ├── scripts/
-│   ├── quota_matrix/          # 核心领域包（constants / storage / ls_client / analytics）
+│   ├── quota_matrix/          # 核心领域包（constants / storage / ls_client / analytics / timeline / token_log）
 │   ├── quota_core.py          # 公共入口门面、Tick 与 Hook CLI（--hook）
 │   ├── mcp_server.py          # FastMCP Server 与后台保底轮询
 │   └── build_ui.py            # 单文件前端打包器（支持 --check 一致性校验）
@@ -67,7 +67,7 @@ antigravity-quota-matrix/
 ├── ui/
 │   ├── vendor/ext-apps-sdk.js # MCP Ext-Apps SDK
 │   ├── styles.css             # 极简暗炭 / 暖白双主题响应式样式
-│   ├── app.js                 # 前端状态机与无框架视图渲染
+│   ├── app.js                 # 前端状态机与无框架视图渲染（含空闲时段 ··· 折叠）
 │   └── app.html               # 由 build_ui.py 生成的单文件产物
 ├── CONTRIBUTING.md            # 代码风格、模块边界与提交流程规范
 ├── hooks.json                 # Antigravity 生命周期 Hook 声明
@@ -85,11 +85,12 @@ antigravity-quota-matrix/
 | :--- | :--- | :--- |
 | `open_quota_matrix` | Model + App | 打开「额度监控」看板（`aux_pane` 与 `global` 入口） |
 | `refresh_quota_now` | Model + App | 向本地 Language Server 立即强刷当前账号实时额度 |
-| `set_quota_config` | Model + App | 调整轮询间隔（`5–600s`）、主题、排序、视图与隐私脱敏 |
+| `set_quota_config` | Model + App | 调整轮询间隔（`5–600s`）、主题、排序、视图、隐私脱敏及时间线偏好 |
 | `set_account_meta` | Model + App | 设置账号自定义备注（`alias`）或置顶（`pinned`） |
 | `remove_quota_account` | App | 移除非当前账号的历史记录（不影响账号本身） |
 | `get_quota_snapshot` | App | 供前端轮询获取全部账号实时快照与平滑燃速（内置 15s 云端节流） |
-| `save_ui_prefs` | App | 持久化主题、排序、视图与隐私脱敏切换偏好 |
+| `get_usage_timeline` | App | 拉取单账号或合并视角的 Token / 额度消耗时间线与消耗速率时间线 |
+| `save_ui_prefs` | App | 持久化主题、排序、视图、脱敏与消耗时间线筛选偏好 |
 
 ---
 

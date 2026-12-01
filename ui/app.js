@@ -28,7 +28,21 @@
     privacyDirty: false,
     settingsOpen: false,
     aliasModalEmail: "",
-    aliasInput: ""
+    aliasInput: "",
+    timelineOpen: false,
+    timelineDirty: false,
+    timelineScope: "all",
+    timelineMetric: "tokens",
+    timelineTokenUnit: "fresh",
+    timelineRange: "24h",
+    timelineData: null,
+    timelineLoading: false,
+    timelineErr: "",
+    timelineHoverIdx: -1,
+    timelineHoverGapIdx: -1,
+    timelineLayout: null,
+    timelineLastFetchAt: 0,
+    timelineSeq: 0
   };
 
   let toastTimer = null;
@@ -73,6 +87,27 @@
     if (!S.privacyDirty && typeof cfg.privacy_mode === "boolean") {
       S.privacyMode = cfg.privacy_mode;
     }
+    if (!S.timelineDirty) {
+      if (typeof cfg.timeline_open === "boolean") S.timelineOpen = cfg.timeline_open;
+      if (typeof cfg.timeline_scope === "string" && cfg.timeline_scope) S.timelineScope = cfg.timeline_scope;
+      if (cfg.timeline_metric === "tokens" || cfg.timeline_metric === "quota") S.timelineMetric = cfg.timeline_metric;
+      if (cfg.timeline_token_unit === "fresh" || cfg.timeline_token_unit === "total" || cfg.timeline_token_unit === "usd") {
+        S.timelineTokenUnit = cfg.timeline_token_unit;
+      }
+      if (cfg.timeline_range === "1h" || cfg.timeline_range === "6h" || cfg.timeline_range === "24h" || cfg.timeline_range === "7d") {
+        S.timelineRange = cfg.timeline_range;
+      }
+    }
+    const acctEmails = new Set((snap?.accounts || []).map((a) => a.email));
+    if (S.timelineScope !== "all" && acctEmails.size && !acctEmails.has(S.timelineScope)) {
+      S.timelineScope = "all";
+    }
+  }
+
+  function fmtHm(ms) {
+    if (!ms) return "—";
+    const d = new Date(ms);
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
   }
 
   function fmtTime(ms) {
@@ -252,7 +287,10 @@
       star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
       edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
       eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
-      eyeOff: '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>'
+      eyeOff: '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>',
+      chart: '<path d="M3 3v18h18"/><path d="M7 15l4-4 4 3 5-6"/>',
+      chevDown: '<polyline points="6 9 12 15 18 9"/>',
+      chevUp: '<polyline points="18 15 12 9 6 15"/>'
     };
     return `<svg class="ui-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${map[name] || map.check}</svg>`;
   }
@@ -395,7 +433,7 @@
         dotCls = t5.cls;
         quotaPart = `<span class="avail-qtxt ${t5.cls}">5h ${fmtPct(ev.frac5h)}</span>`;
         if (ev.burn?.eta_deplete_ms) {
-          timePart = `${fmtTime(ev.burn.eta_deplete_ms)}尽`;
+          timePart = `${fmtHm(ev.burn.eta_deplete_ms)}尽`;
         } else if (ev.frac1w !== null && ev.reset1w > now) {
           const t1 = quotaTier1w(ev.frac1w);
           timePart = `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`;
@@ -472,7 +510,7 @@
       } else if (ev.frac5h !== null) {
         const pct = Math.max(0, Math.min(100, Math.round(ev.frac5h * 100)));
         const t5 = quotaTier5h(ev.frac5h);
-        const sub = ev.weekLocked ? "周限" : ev.done5h ? (a.is_current ? "满血" : "推算满") : (ev.reset5h ? fmtTime(ev.reset5h) : "—");
+        const sub = ev.weekLocked ? "周限" : ev.done5h ? (a.is_current ? "满血" : "推算满") : (ev.reset5h ? fmtHm(ev.reset5h) : "—");
         const tip5 = ev.weekLocked
           ? `${name} · 周额度已达上限，5h 同步归零`
           : ev.done5h
@@ -560,7 +598,7 @@
     } else if (ev.frac5h !== null) {
       const pctNum = Math.round(ev.frac5h * 100);
       const t5 = quotaTier5h(ev.frac5h);
-      const clockAt = (!ev.weekLocked && !ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtTime(ev.reset5h)}</span>` : "";
+      const clockAt = (!ev.weekLocked && !ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtHm(ev.reset5h)}</span>` : "";
       const cd = ev.weekLocked
         ? `<span class="meter-cd danger">周限制</span>`
         : ev.done5h
@@ -618,7 +656,7 @@
     let whisper = "";
     if (!ev.weekLocked && ev.burn && ev.burn.rate_per_hour > 0.005 && !ev.done5h && (ev.frac5h || 0) > 0.01) {
       const rate = `${(ev.burn.rate_per_hour * 100).toFixed(0)}%/h`;
-      const eta = ev.burn.eta_deplete_ms ? `预计 ${fmtTime(ev.burn.eta_deplete_ms)} 用尽` : "";
+      const eta = ev.burn.eta_deplete_ms ? `预计 ${fmtHm(ev.burn.eta_deplete_ms)} 用尽` : "";
       whisper = `<div class="card-whisper"><span>平滑燃速 ${rate}</span><span>${eta}</span></div>`;
     }
 
@@ -648,21 +686,25 @@
 
     const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === idx ? "danger" : ""}" data-del-idx="${idx}" title="移除记录">${S.confirmDel === idx ? "确认" : "✕"}</button>`;
     const nameTip = S.privacyMode
-      ? `${displayName}${acct.plan ? " · " + acct.plan : ""}`
-      : `${acct.email}${acct.plan ? " · " + acct.plan : ""}`;
+      ? `${displayName}${acct.plan ? " · " + acct.plan : ""}（点击展开时间线）`
+      : `${acct.email}${acct.plan ? " · " + acct.plan : ""}（点击展开时间线）`;
+    const isTlActive = S.timelineOpen && S.timelineScope === acct.email;
 
     return `
-      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"}">
+      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"} ${isTlActive ? "is-tl-selected" : ""}">
         <div class="card-head">
           <div class="av-wrap">
             <div class="avatar ${S.privacyMode ? "is-masked" : ""}">${avInner}</div>
             ${acct.is_current ? `<span class="av-presence ${ev.usableNow ? "" : "no"}" title="当前登录账号"></span>` : ""}
           </div>
           <div class="who">
-            <div class="acct-name" data-tip="${esc(nameTip)}">${esc(displayName)}</div>
+            <button type="button" class="acct-who-btn" data-tl-acct-idx="${idx}" data-tip="${esc(nameTip)}">
+              <span class="acct-name">${esc(displayName)}</span>
+            </button>
             ${metaChip}${stateChip}
           </div>
           <div class="card-tools">
+            <button type="button" class="ico-act is-tl-act ${isTlActive ? "active" : ""}" data-tl-acct-idx="${idx}" title="展开消耗与速率时间线">${ico("chart", 11)}</button>
             <button type="button" class="ico-act ${acct.pinned ? "is-pinned" : ""}" data-pin-idx="${idx}" title="${acct.pinned ? "取消置顶" : "置顶"}">${ico("star", 11)}</button>
             ${S.privacyMode ? "" : `<button type="button" class="ico-act" data-alias-idx="${idx}" title="备注">${ico("edit", 11)}</button>`}
             ${delBtn}
@@ -670,6 +712,710 @@
         </div>
         ${renderDualMeters(acct, now, ev)}
       </article>`;
+  }
+
+  function tlColorVar(colorIdx, isUnattr = false) {
+    if (isUnattr || Number(colorIdx) < 0) return "var(--tl-unattr)";
+    return `var(--tl-c${Math.abs(Number(colorIdx)) % 7})`;
+  }
+
+  function fmtTokens(n) {
+    const v = Number(n || 0);
+    if (v >= 1e9) return (v / 1e9).toFixed(2).replace(/\.?0+$/, "") + "B";
+    if (v >= 1e7) return (v / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (v >= 1e6) return (v / 1e6).toFixed(2).replace(/\.?0+$/, "") + "M";
+    if (v >= 1e4) return Math.round(v / 1e3) + "K";
+    if (v >= 1e3) return (v / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
+    return String(Math.round(v));
+  }
+
+  function fmtUsd(v) {
+    const n = Number(v || 0);
+    if (n <= 0) return "$0";
+    if (n >= 100) return "$" + Math.round(n);
+    if (n >= 1) return "$" + n.toFixed(2);
+    return "$" + n.toFixed(3);
+  }
+
+  function fmtTlVal(v, metric, tokenUnit) {
+    const n = Number(v || 0);
+    if (metric === "quota") {
+      if (n <= 0) return "0%";
+      return (n >= 10 ? Math.round(n) : Number(n.toFixed(1))) + "%";
+    }
+    if (tokenUnit === "usd") return fmtUsd(n);
+    return fmtTokens(n);
+  }
+
+  function fmtTlRate(v, metric, tokenUnit) {
+    return fmtTlVal(v, metric, tokenUnit) + "/h";
+  }
+
+  function fmtTlRatePerMin(v, metric, tokenUnit) {
+    return fmtTlVal(Number(v || 0) / 60, metric, tokenUnit) + "/m";
+  }
+
+  function fmtAxisTime(ms, rangeKey) {
+    const d = new Date(ms);
+    if (rangeKey === "7d") return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:00`;
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  function fmtSlotRange(startMs, endMs, rangeKey) {
+    const a = new Date(startMs);
+    const b = new Date(endMs);
+    const left = `${pad2(a.getMonth() + 1)}/${pad2(a.getDate())} ${pad2(a.getHours())}:${pad2(a.getMinutes())}`;
+    const sameDay = a.toDateString() === b.toDateString();
+    const right = (sameDay || rangeKey !== "7d")
+      ? `${pad2(b.getHours())}:${pad2(b.getMinutes())}`
+      : `${pad2(b.getMonth() + 1)}/${pad2(b.getDate())} ${pad2(b.getHours())}:${pad2(b.getMinutes())}`;
+    return `${left}–${right}`;
+  }
+
+  function buildTlMetaMaps(tl, pmap) {
+    const metaByKey = new Map();
+    const acctIdxByEmail = new Map();
+    S.acctList.forEach((a, idx) => acctIdxByEmail.set(a.email, idx));
+    (tl?.accounts_meta || []).forEach((m) => {
+      metaByKey.set(m.key, {
+        key: m.key,
+        name: pubName(m.email, m.display_name, pmap),
+        color: tlColorVar(m.color_idx, false),
+        acctIdx: acctIdxByEmail.has(m.email) ? acctIdxByEmail.get(m.email) : -1,
+        isUnattr: false
+      });
+    });
+    metaByKey.set("__unattributed__", {
+      key: "__unattributed__",
+      name: "未归属历史",
+      color: tlColorVar(-1, true),
+      acctIdx: -1,
+      isUnattr: true
+    });
+    return metaByKey;
+  }
+
+  function renderHoverReadoutHtml(tl, idx, pmap, gapIdx = -1) {
+    const gapsMeta = S.timelineLayout?.gapsMeta || [];
+    if (gapIdx >= 0 && gapIdx < gapsMeta.length) {
+      const g = gapsMeta[gapIdx];
+      return `
+        <span class="tl-hover-time">${esc(fmtSlotRange(g.startMs, g.endMs, tl.range_key))}</span>
+        <div class="tl-hover-metrics">
+          <span>空闲时段已略过</span>
+          <span>共 <strong>${g.count}</strong> 个时段（0 消耗）</span>
+        </div>`;
+    }
+    const buckets = tl?.buckets || [];
+    if (idx < 0 || idx >= buckets.length) {
+      const hasSkipped = gapsMeta.length > 0;
+      const hint = (tl?.metric === "tokens" && tl?.scope === "all" && Number(tl?.summary?.attributed_pct ?? 100) < 99.5)
+        ? `悬停或点击时段查看明细${hasSkipped ? "（··· 为已略过空闲时段）" : ""} · 未归属历史占 ${(100 - Number(tl.summary.attributed_pct || 0)).toFixed(1)}%`
+        : `悬停或点击图表时段查看消耗量、速率与账号占比明细${hasSkipped ? "（··· 为已略过空闲时段）" : ""}`;
+      return `<span class="tl-hover-hint">${esc(hint)}</span>`;
+    }
+    const b = buckets[idx];
+    const metaByKey = buildTlMetaMaps(tl, pmap);
+    const valStr = fmtTlVal(b.total, tl.metric, tl.token_unit);
+    const cumStr = fmtTlVal(b.cum, tl.metric, tl.token_unit);
+    const rateStr = fmtTlRate(b.rate_per_hour, tl.metric, tl.token_unit);
+    const rateMinStr = fmtTlRatePerMin(b.rate_per_hour, tl.metric, tl.token_unit);
+
+    let extra = "";
+    if (tl.metric === "tokens" && b.calls > 0) {
+      extra += `<span>${b.calls}次 · In ${fmtTokens(b.input)} / Out ${fmtTokens(b.output)} / Cache ${fmtTokens(b.cache)}</span>`;
+    }
+    if (tl.scope === "all" && b.by_account) {
+      const top = Object.entries(b.by_account)
+        .filter(([, v]) => v > 0)
+        .sort((x, y) => y[1] - x[1])
+        .slice(0, 3)
+        .map(([k, v]) => {
+          const m = metaByKey.get(k);
+          return `${m ? m.name : "已脱敏"} ${fmtTlVal(v, tl.metric, tl.token_unit)}`;
+        });
+      if (top.length) extra += `<span>[${esc(top.join(" · "))}]</span>`;
+    }
+
+    return `
+      <span class="tl-hover-time">${esc(fmtSlotRange(b.start_ms, b.end_ms, tl.range_key))}</span>
+      <div class="tl-hover-metrics">
+        <span>消耗 <strong>${esc(valStr)}</strong></span>
+        <span>累计 <strong>${esc(cumStr)}</strong></span>
+        <span>速率 <strong>${esc(rateStr)}</strong> (${esc(rateMinStr)})</span>
+        ${extra}
+      </div>`;
+  }
+
+  function buildTimelineDisplaySlots(buckets) {
+    const n = buckets.length;
+    const hasActivity = buckets.some((b) => Number(b.total || 0) > 0 || Number(b.rate_per_hour || 0) > 0);
+    if (!hasActivity || n <= 5) {
+      return buckets.map((b, i) => ({ type: "bucket", b, origIdx: i }));
+    }
+
+    const isIdle = (b) => Number(b.total || 0) <= 0 && Number(b.rate_per_hour || 0) <= 0;
+    const slots = [];
+    let gapIdx = 0;
+    let i = 0;
+
+    while (i < n) {
+      if (!isIdle(buckets[i])) {
+        slots.push({ type: "bucket", b: buckets[i], origIdx: i });
+        i += 1;
+        continue;
+      }
+      const rStart = i;
+      while (i < n && isIdle(buckets[i])) i += 1;
+      const rEnd = i - 1;
+      const len = rEnd - rStart + 1;
+      const touchesStart = rStart === 0;
+      const touchesEnd = rEnd === n - 1;
+
+      if (len >= 4 && !(touchesStart && touchesEnd)) {
+        if (touchesStart) {
+          slots.push({
+            type: "gap",
+            gapIdx: gapIdx++,
+            count: len - 1,
+            startMs: buckets[rStart].start_ms,
+            endMs: buckets[rEnd - 1].end_ms
+          });
+          slots.push({ type: "bucket", b: buckets[rEnd], origIdx: rEnd });
+        } else if (touchesEnd) {
+          slots.push({ type: "bucket", b: buckets[rStart], origIdx: rStart });
+          slots.push({
+            type: "gap",
+            gapIdx: gapIdx++,
+            count: len - 1,
+            startMs: buckets[rStart + 1].start_ms,
+            endMs: buckets[rEnd].end_ms
+          });
+        } else {
+          slots.push({ type: "bucket", b: buckets[rStart], origIdx: rStart });
+          slots.push({
+            type: "gap",
+            gapIdx: gapIdx++,
+            count: len - 2,
+            startMs: buckets[rStart + 1].start_ms,
+            endMs: buckets[rEnd - 1].end_ms
+          });
+          slots.push({ type: "bucket", b: buckets[rEnd], origIdx: rEnd });
+        }
+      } else {
+        for (let j = rStart; j <= rEnd; j += 1) {
+          slots.push({ type: "bucket", b: buckets[j], origIdx: j });
+        }
+      }
+    }
+    return slots;
+  }
+
+  function renderTimelineCharts(tl, pmap) {
+    const buckets = tl?.buckets || [];
+    if (!buckets.length) {
+      S.timelineLayout = null;
+      return `<div class="tl-empty">当前时间窗暂无可展示数据</div>`;
+    }
+    const metaByKey = buildTlMetaMaps(tl, pmap);
+    const displaySlots = buildTimelineDisplaySlots(buckets);
+
+    const W = 540, H = 160;
+    const pL = 48, pR = 12, pT = 14, pB = 22;
+    const plotW = W - pL - pR;
+    const plotH = H - pT - pB;
+    const baseY = pT + plotH;
+
+    const bucketSlotsCount = displaySlots.filter((s) => s.type === "bucket").length;
+    const gapSlotsCount = displaySlots.length - bucketSlotsCount;
+    const gapW = gapSlotsCount ? Math.min(28, (plotW * 0.25) / gapSlotsCount) : 0;
+    const slotW = bucketSlotsCount ? (plotW - gapSlotsCount * gapW) / bucketSlotsCount : plotW;
+    const barW = Math.max(3, Math.min(18, slotW * 0.66));
+
+    const bucketX = new Map();
+    const gapsMeta = [];
+    let curX = pL;
+    displaySlots.forEach((s) => {
+      const w = s.type === "gap" ? gapW : slotW;
+      const cx = curX + w / 2;
+      s.x0 = curX;
+      s.x1 = curX + w;
+      s.w = w;
+      s.cx = cx;
+      if (s.type === "gap") {
+        gapsMeta.push({ gapIdx: s.gapIdx, x0: s.x0, x1: s.x1, cx, w, count: s.count, startMs: s.startMs, endMs: s.endMs });
+      } else {
+        bucketX.set(s.origIdx, cx);
+      }
+      curX += w;
+    });
+    S.timelineLayout = { bucketX, gapsMeta };
+
+    const singleMeta = tl.scope !== "all" ? metaByKey.get(tl.scope) : null;
+    const primaryCol = singleMeta ? singleMeta.color : "var(--tl-c1)";
+
+    const rawMaxBar = Math.max(0, ...buckets.map((b) => Number(b.total || 0)));
+    const rawMaxCum = Math.max(0, ...buckets.map((b) => Number(b.cum || 0)));
+    const rawMaxRate = Math.max(
+      0,
+      ...buckets.map((b) => Math.max(Number(b.rate_per_hour || 0), Number(b.rate_smooth || 0))),
+      Number(tl.summary?.avg_rate_per_hour || 0)
+    );
+    const hasSpend = rawMaxBar > 1e-6;
+    const hasRate = rawMaxRate > 1e-6;
+    const maxBar = hasSpend ? rawMaxBar : 1;
+    const maxCum = rawMaxCum > 1e-6 ? rawMaxCum : 1;
+    const maxRate = hasRate ? rawMaxRate : 1;
+
+    // Non-overlapping X-axis time ticks aligned around active segments & ··· idle breaks
+    const bucketDisplay = displaySlots.filter((s) => s.type === "bucket");
+    const candidateIdxs = new Set();
+    if (bucketDisplay.length) {
+      candidateIdxs.add(0);
+      candidateIdxs.add(bucketDisplay.length - 1);
+      if (!gapsMeta.length) {
+        candidateIdxs.add(Math.floor((bucketDisplay.length - 1) * 0.33));
+        candidateIdxs.add(Math.floor((bucketDisplay.length - 1) * 0.66));
+      } else {
+        displaySlots.forEach((s, si) => {
+          if (s.type === "gap") {
+            if (si > 0 && displaySlots[si - 1].type === "bucket") {
+              candidateIdxs.add(bucketDisplay.indexOf(displaySlots[si - 1]));
+            }
+            if (si + 1 < displaySlots.length && displaySlots[si + 1].type === "bucket") {
+              candidateIdxs.add(bucketDisplay.indexOf(displaySlots[si + 1]));
+            }
+          }
+        });
+      }
+    }
+    const sortedCands = [...candidateIdxs].filter((k) => k >= 0).sort((a, b) => a - b);
+    const xTicks = [];
+    sortedCands.forEach((bIdx, pos) => {
+      const s = bucketDisplay[bIdx];
+      const isFirst = pos === 0 && displaySlots[0]?.type === "bucket";
+      const isLast = bIdx === bucketDisplay.length - 1 && displaySlots[displaySlots.length - 1]?.type === "bucket";
+      const anchor = isFirst ? "start" : isLast ? "end" : "middle";
+      const xPos = isFirst ? pL : isLast ? (W - pR) : s.cx;
+      const tooCloseGap = gapsMeta.some((g) => Math.abs(xPos - g.cx) < 20);
+      if (tooCloseGap && !isFirst && !isLast) return;
+      if (xTicks.length && !isLast && (xPos - xTicks[xTicks.length - 1].xPos) < 42) return;
+      if (isLast && xTicks.length && (xPos - xTicks[xTicks.length - 1].xPos) < 38) {
+        if (!xTicks[xTicks.length - 1].isFirst) xTicks.pop();
+      }
+      xTicks.push({ xPos, anchor, label: fmtAxisTime(s.b.start_ms, tl.range_key), isFirst });
+    });
+
+    const gapAxisDotsHtml = gapsMeta.map((g) => (
+      `<g class="tl-gap-axis">
+        <circle cx="${(g.cx - 4.5).toFixed(1)}" cy="${H - 8.5}" r="1.35"/>
+        <circle cx="${g.cx.toFixed(1)}" cy="${H - 8.5}" r="1.35"/>
+        <circle cx="${(g.cx + 4.5).toFixed(1)}" cy="${H - 8.5}" r="1.35"/>
+      </g>`
+    )).join("");
+
+    const xAxisHtml = xTicks.map((t) => (
+      `<text x="${t.xPos.toFixed(1)}" y="${H - 5}" text-anchor="${t.anchor}" class="tl-axis-txt">${esc(t.label)}</text>`
+    )).join("") + gapAxisDotsHtml;
+
+    const makeYGrid = (maxV, hasData, fmtFn) => (hasData ? [0, 0.5, 1] : [0]).map((r) => {
+      const y = baseY - r * plotH;
+      const lbl = r === 0 ? "0" : fmtFn(maxV * r);
+      return `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" class="tl-grid-line"/>
+              <text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="tl-axis-txt">${esc(lbl)}</text>`;
+    }).join("");
+
+    const renderGapColumns = (kind) => gapsMeta.map((g) => {
+      const cyMid = pT + plotH * 0.54;
+      return `
+        <g class="tl-gap-col" data-tl-gap-col="${g.gapIdx}">
+          <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-gap-band"/>
+          <line x1="${(g.x0 + 1.5).toFixed(1)}" y1="${pT}" x2="${(g.x0 + 1.5).toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
+          <line x1="${(g.x1 - 1.5).toFixed(1)}" y1="${pT}" x2="${(g.x1 - 1.5).toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
+          <rect x="${(g.cx - 10).toFixed(1)}" y="${(cyMid - 7).toFixed(1)}" width="20" height="14" rx="7" class="tl-gap-pill"/>
+          <circle cx="${(g.cx - 4.5).toFixed(1)}" cy="${cyMid.toFixed(1)}" r="1.5" class="tl-gap-dot"/>
+          <circle cx="${g.cx.toFixed(1)}" cy="${cyMid.toFixed(1)}" r="1.5" class="tl-gap-dot"/>
+          <circle cx="${(g.cx + 4.5).toFixed(1)}" cy="${cyMid.toFixed(1)}" r="1.5" class="tl-gap-dot"/>
+        </g>
+        <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-gap="${g.gapIdx}" data-tl-kind="${kind}"/>`;
+    }).join("");
+
+    // Partition display slots into contiguous non-gap segments
+    const segments = [];
+    let curSeg = [];
+    displaySlots.forEach((s) => {
+      if (s.type === "gap") {
+        if (curSeg.length) { segments.push(curSeg); curSeg = []; }
+      } else {
+        curSeg.push(s);
+      }
+    });
+    if (curSeg.length) segments.push(curSeg);
+
+    // Chart 1: Stacked Spend Bars + Segmented Cumulative Line across ··· gaps
+    const spendGrid = makeYGrid(maxBar, hasSpend, (v) => fmtTlVal(v, tl.metric, tl.token_unit));
+    const barsHtml = displaySlots.filter((s) => s.type === "bucket").map((s) => {
+      const b = s.b;
+      const x = s.cx - barW / 2;
+      const tot = Number(b.total || 0);
+      let segsHtml = "";
+      if (tot > 0) {
+        if (tl.scope === "all" && b.by_account) {
+          const entries = Object.entries(b.by_account)
+            .filter(([, v]) => v > 0)
+            .sort((a, z) => (a[0] === "__unattributed__" ? -1 : z[0] === "__unattributed__" ? 1 : a[0].localeCompare(z[0])));
+          let curY = baseY;
+          for (const [k, v] of entries) {
+            const h = Math.max(1.2, (Number(v) / maxBar) * plotH);
+            const y = Math.max(pT, curY - h);
+            const col = metaByKey.get(k)?.color || "var(--tl-unattr)";
+            segsHtml += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, curY - y).toFixed(1)}" rx="1.5" fill="${col}"/>`;
+            curY = y;
+          }
+        } else {
+          const h = Math.max(1.5, (tot / maxBar) * plotH);
+          segsHtml = `<rect x="${x.toFixed(1)}" y="${(baseY - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.8" fill="${primaryCol}"/>`;
+        }
+      }
+      return `<g class="tl-bar-col" data-tl-col="${s.origIdx}">${segsHtml}</g>
+              <rect x="${s.x0.toFixed(1)}" y="${pT}" width="${s.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${s.origIdx}"/>`;
+    }).join("");
+
+    let cumLineHtml = "";
+    if (hasSpend) {
+      const cumSegLines = segments.map((seg) => {
+        const pts = seg.map((s) => {
+          const cy = baseY - (Number(s.b.cum || 0) / maxCum) * plotH;
+          return `${s.cx.toFixed(1)},${cy.toFixed(1)}`;
+        });
+        return pts.length >= 2 ? `<polyline points="${pts.join(" ")}" class="tl-cum-line"/>` : "";
+      }).join("");
+      let cumBridges = "";
+      for (let si = 0; si + 1 < segments.length; si += 1) {
+        const sA = segments[si][segments[si].length - 1];
+        const sB = segments[si + 1][0];
+        const yA = (baseY - (Number(sA.b.cum || 0) / maxCum) * plotH).toFixed(1);
+        const yB = (baseY - (Number(sB.b.cum || 0) / maxCum) * plotH).toFixed(1);
+        cumBridges += `<line x1="${sA.cx.toFixed(1)}" y1="${yA}" x2="${sB.cx.toFixed(1)}" y2="${yB}" class="tl-cum-gap"/>`;
+      }
+      cumLineHtml = cumBridges + cumSegLines;
+    }
+
+    const emptyMarkSpend = !hasSpend ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无消耗记录</text>` : "";
+    const spendSvg = `
+      <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费时间线">
+        ${spendGrid}
+        ${renderGapColumns("spend")}
+        ${barsHtml}
+        ${cumLineHtml}
+        ${emptyMarkSpend}
+        <line x1="0" y1="${pT}" x2="0" y2="${baseY}" class="tl-xhair" data-tl-xhair="spend"/>
+        ${xAxisHtml}
+      </svg>`;
+
+    // Chart 2: Consumption Rate Timeline (broken cleanly across ··· idle gaps)
+    const rateGrid = makeYGrid(maxRate, hasRate, (v) => fmtTlRate(v, tl.metric, tl.token_unit));
+    const gradId = `tl-rg-${tl.metric}-${tl.range_key}`;
+    const dotsHtml = [];
+    let peakCx = null;
+    let peakVal = -1;
+
+    const rateSegmentsHtml = segments.map((seg) => {
+      const rPts = [];
+      const sPts = [];
+      seg.forEach((s) => {
+        const rt = Number(s.b.rate_per_hour || 0);
+        const rs = Number(s.b.rate_smooth || 0);
+        const ry = baseY - (rt / maxRate) * plotH;
+        const sy = baseY - (rs / maxRate) * plotH;
+        rPts.push(`${s.cx.toFixed(1)},${ry.toFixed(1)}`);
+        sPts.push(`${s.cx.toFixed(1)},${sy.toFixed(1)}`);
+        if (rt > peakVal && rt > 0) {
+          peakVal = rt;
+          peakCx = s.cx;
+        }
+        if (rt > 0) {
+          const dotCol = tl.scope === "all" && s.b.dominant_key
+            ? (metaByKey.get(s.b.dominant_key)?.color || primaryCol)
+            : primaryCol;
+          dotsHtml.push(`<circle cx="${s.cx.toFixed(1)}" cy="${ry.toFixed(1)}" r="2.7" fill="${dotCol}" stroke="var(--surface)" stroke-width="1"/>`);
+        }
+      });
+      if (!hasRate) return "";
+      const area = rPts.length >= 2
+        ? `<path d="M ${seg[0].cx.toFixed(1)},${baseY} L ${rPts.join(" L ")} L ${seg[seg.length - 1].cx.toFixed(1)},${baseY} Z" fill="url(#${gradId})"/>`
+        : "";
+      const smoothLine = sPts.length >= 2 ? `<polyline points="${sPts.join(" ")}" class="tl-rate-smooth" stroke="${primaryCol}"/>` : "";
+      const rateLine = rPts.length >= 2 ? `<polyline points="${rPts.join(" ")}" class="tl-rate-line" stroke="${primaryCol}"/>` : "";
+      return area + smoothLine + rateLine;
+    }).join("");
+
+    const avgRate = Number(tl.summary?.avg_rate_per_hour || 0);
+    const avgY = avgRate > 0 ? (baseY - (avgRate / maxRate) * plotH) : null;
+    const avgLineHtml = avgY !== null
+      ? `<line x1="${pL}" y1="${avgY.toFixed(1)}" x2="${W - pR}" y2="${avgY.toFixed(1)}" class="tl-rate-avg"/>`
+      : "";
+
+    const peakMarker = peakCx !== null
+      ? `<circle cx="${peakCx.toFixed(1)}" cy="${(baseY - (peakVal / maxRate) * plotH).toFixed(1)}" r="4.5" fill="none" stroke="var(--warn)" stroke-width="1.6"/>`
+      : "";
+
+    const rateHits = displaySlots.filter((s) => s.type === "bucket").map((s) => (
+      `<rect x="${s.x0.toFixed(1)}" y="${pT}" width="${s.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${s.origIdx}"/>`
+    )).join("");
+
+    const emptyMarkRate = !hasRate ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无速率波动</text>` : "";
+    const rateSvg = `
+      <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费速率时间线">
+        <defs>
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${primaryCol}" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="${primaryCol}" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        ${rateGrid}
+        ${renderGapColumns("rate")}
+        ${avgLineHtml}
+        ${rateSegmentsHtml}
+        ${dotsHtml.join("")}
+        ${peakMarker}
+        ${emptyMarkRate}
+        <line x1="0" y1="${pT}" x2="0" y2="${baseY}" class="tl-xhair" data-tl-xhair="rate"/>
+        ${rateHits}
+        ${xAxisHtml}
+      </svg>`;
+
+    const spendTitle = tl.metric === "quota" ? "额度花费时间线" : "Token 花费时间线";
+    const rateTitle = tl.metric === "quota" ? "额度花费速率时间线" : "Token 花费速率时间线";
+    const totalDisp = fmtTlVal(tl.summary?.total_spend || 0, tl.metric, tl.token_unit);
+    const avgDisp = fmtTlRate(avgRate, tl.metric, tl.token_unit);
+
+    return `
+      <div class="tl-charts-wrap ${S.timelineLoading ? "is-loading" : ""}" id="tl-charts-wrap">
+        <div class="tl-chart-box">
+          <div class="tl-chart-hd">
+            <span class="tl-chart-title">${spendTitle}</span>
+            <span class="tl-chart-legend">
+              <span>柱: 时段花费</span>
+              <span style="color:var(--warn)">┄ 累计 ${esc(totalDisp)}</span>
+            </span>
+          </div>
+          ${spendSvg}
+        </div>
+        <div class="tl-chart-box">
+          <div class="tl-chart-hd">
+            <span class="tl-chart-title">${rateTitle}</span>
+            <span class="tl-chart-legend">
+              <span>实线: 速率(/h)</span>
+              <span>┄ 均速 ${esc(avgDisp)}</span>
+            </span>
+          </div>
+          ${rateSvg}
+        </div>
+      </div>`;
+  }
+
+  function renderTimelineSection(snap, sorted, now, pmap) {
+    if (!sorted.length) return "";
+    if (!S.timelineOpen) {
+      return `
+        <section class="tl-card is-collapsed">
+          <div class="tl-head">
+            <div class="tl-head-left">
+              <span class="tl-title-ico">${ico("chart", 15)}</span>
+              <span class="mx-title">消耗与速率时间线</span>
+              <span class="tl-sub">支持单账号 / 全部账号合并的 Token 花费与速率趋势</span>
+            </div>
+            <div class="tl-head-right">
+              <button type="button" class="tl-toggle-btn" id="btn-tl-toggle">展开时间线 ${ico("chevDown", 12)}</button>
+            </div>
+          </div>
+        </section>`;
+    }
+
+    const tl = S.timelineData;
+    const metaByKey = tl ? buildTlMetaMaps(tl, pmap) : new Map();
+    const curScopeAcct = S.timelineScope !== "all" ? sorted.find((a) => a.email === S.timelineScope) : null;
+    const scopeLabel = S.timelineScope === "all"
+      ? "全部账号合并"
+      : pubName(S.timelineScope, curScopeAcct?.display_name, pmap);
+
+    const scopePills = [
+      `<button type="button" class="tl-scope-pill ${S.timelineScope === "all" ? "active" : ""}" data-tl-scope-idx="-1">
+        <span class="tl-scope-dot" style="background:var(--tl-c1)"></span>
+        <span>全部合并</span>
+      </button>`,
+      ...sorted.map((a, idx) => {
+        const col = metaByKey.get(a.email)?.color || tlColorVar(idx);
+        const nm = pubName(a.email, a.display_name, pmap);
+        return `<button type="button" class="tl-scope-pill ${S.timelineScope === a.email ? "active" : ""}" data-tl-scope-idx="${idx}" data-tip="${esc(nm + " · 仅看该账号时间线")}">
+          <span class="tl-scope-dot" style="background:${col}"></span>
+          <span>${esc(nm)}</span>
+          ${a.is_current ? `<span class="tl-cur-tag">在线</span>` : ""}
+        </button>`;
+      })
+    ].join("");
+
+    const unitSeg = S.timelineMetric === "tokens"
+      ? `<div class="seg" title="Token 口径">
+          ${[["fresh", "有效(In+Out)"], ["total", "含缓存"], ["usd", "等效$"]].map(([id, lbl]) => (
+            `<button type="button" class="${S.timelineTokenUnit === id ? "active" : ""}" data-tl-unit="${id}">${lbl}</button>`
+          )).join("")}
+        </div>`
+      : "";
+
+    let bodyHtml = "";
+    if (S.timelineErr) {
+      bodyHtml = `<div class="tl-empty" style="color:var(--danger)">加载失败：${esc(maskText(S.timelineErr, pmap))}</div>`;
+    } else if (!tl) {
+      bodyHtml = `<div class="tl-empty">正在聚合时间线数据…</div>`;
+    } else {
+      const sm = tl.summary || {};
+      const tt = sm.token_totals || {};
+      const totalSub = tl.metric === "quota"
+        ? `约 ${(Number(sm.total_spend || 0) / 100).toFixed(2)} 个 5h 满池`
+        : tl.token_unit === "usd"
+          ? `Fresh ${fmtTokens(tt.fresh || 0)} · 总 ${fmtTokens(tt.total || 0)}`
+          : `In ${fmtTokens(tt.input || 0)} · Out ${fmtTokens(tt.output || 0)} · ${fmtUsd(tt.usd || 0)}`;
+      const avgSub = `窗口均值 ${fmtTlRate(sm.window_avg_rate_per_hour || 0, tl.metric, tl.token_unit)} · ${fmtTlRatePerMin(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit)}`;
+      const peakSub = sm.peak_at_ms ? fmtAxisTime(sm.peak_at_ms, tl.range_key) : "暂无峰值";
+      const kpi4Lbl = tl.scope === "all" ? (tl.metric === "tokens" ? "最近活跃 / 归因" : "最近活跃速率") : "最近速率 / 占比";
+      const kpi4Val = fmtTlRate(sm.latest_rate_per_hour || 0, tl.metric, tl.token_unit);
+      const kpi4Sub = tl.scope === "all"
+        ? (tl.metric === "tokens" ? `已归因 ${Number(sm.attributed_pct ?? 100).toFixed(1)}% · ${tt.calls || 0}次调用` : `${sm.active_buckets || 0} 个活跃时段`)
+        : `占全部账号 ${Number(sm.scope_share_pct || 0).toFixed(1)}%`;
+
+      const shares = (tl.account_shares || []);
+      let sharesHtml = "";
+      if (tl.scope === "all" && shares.length > 0) {
+        const segs = shares.map((sh) => {
+          const m = metaByKey.get(sh.key);
+          const col = m ? m.color : tlColorVar(sh.color_idx, sh.is_unattributed);
+          const lbl = m ? m.name : pubName(sh.email, sh.display_name, pmap);
+          return `<div class="tl-share-seg" style="width:${Math.max(0.5, sh.pct)}%;background:${col}" data-tip="${esc(lbl + " · " + fmtTlVal(sh.value, tl.metric, tl.token_unit) + " (" + sh.pct + "%)")}"></div>`;
+        }).join("");
+
+        const chips = shares.map((sh) => {
+          const m = metaByKey.get(sh.key);
+          const col = m ? m.color : tlColorVar(sh.color_idx, sh.is_unattributed);
+          const lbl = m ? m.name : pubName(sh.email, sh.display_name, pmap);
+          const aIdx = m ? m.acctIdx : -1;
+          const clickable = !sh.is_unattributed && aIdx >= 0;
+          return `<button type="button" class="tl-share-chip" ${clickable ? `data-tl-scope-idx="${aIdx}" data-tip="${esc("点击展开 " + lbl)}"` : `disabled data-tip="插件采集开启前或未运行期间的对话记录"`}>
+            <span class="tl-scope-dot" style="background:${col}"></span>
+            <span class="tl-share-chip-name">${esc(lbl)}</span>
+            <span>${esc(fmtTlVal(sh.value, tl.metric, tl.token_unit))} (${sh.pct}%)</span>
+          </button>`;
+        }).join("");
+
+        sharesHtml = `
+          <div class="tl-shares">
+            <div class="tl-share-bar">${segs}</div>
+            <div class="tl-share-legend">${chips}</div>
+          </div>`;
+      }
+
+      // Render charts first so S.timelineLayout maps gap/bucket geometry for initial hover readout
+      const chartsHtml = renderTimelineCharts(tl, pmap);
+      bodyHtml = `
+        <div class="tl-kpis">
+          <div class="tl-kpi">
+            <span class="tl-kpi-lbl">${tl.metric === "quota" ? "累计额度消耗" : "累计 Token 花费"}</span>
+            <span class="tl-kpi-val">${esc(fmtTlVal(sm.total_spend || 0, tl.metric, tl.token_unit))}</span>
+            <span class="tl-kpi-sub">${esc(totalSub)}</span>
+          </div>
+          <div class="tl-kpi">
+            <span class="tl-kpi-lbl">活跃平均速率</span>
+            <span class="tl-kpi-val">${esc(fmtTlRate(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit))}</span>
+            <span class="tl-kpi-sub">${esc(avgSub)}</span>
+          </div>
+          <div class="tl-kpi">
+            <span class="tl-kpi-lbl">峰值速率</span>
+            <span class="tl-kpi-val">${esc(fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit))}</span>
+            <span class="tl-kpi-sub">${esc(peakSub)}</span>
+          </div>
+          <div class="tl-kpi">
+            <span class="tl-kpi-lbl">${esc(kpi4Lbl)}</span>
+            <span class="tl-kpi-val">${esc(kpi4Val)}</span>
+            <span class="tl-kpi-sub">${esc(kpi4Sub)}</span>
+          </div>
+        </div>
+        ${sharesHtml}
+        <div class="tl-hover-bar" id="tl-hover-readout">${renderHoverReadoutHtml(tl, S.timelineHoverIdx, pmap, S.timelineHoverGapIdx)}</div>
+        ${chartsHtml}`;
+    }
+
+    return `
+      <section class="tl-card" id="tl-panel">
+        <div class="tl-head">
+          <div class="tl-head-left">
+            <span class="tl-title-ico">${ico("chart", 15)}</span>
+            <span class="mx-title">消耗与速率时间线 · ${esc(scopeLabel)}</span>
+          </div>
+          <div class="tl-head-right">
+            <button type="button" class="tl-toggle-btn" id="btn-tl-toggle">收起 ${ico("chevUp", 12)}</button>
+          </div>
+        </div>
+        <div class="tl-controls">
+          <div class="tl-scope-row">${scopePills}</div>
+          <div class="tl-filters">
+            <div class="seg" title="统计口径">
+              ${[["tokens", "真实 Token"], ["quota", "额度 %"]].map(([id, lbl]) => (
+                `<button type="button" class="${S.timelineMetric === id ? "active" : ""}" data-tl-metric="${id}">${lbl}</button>`
+              )).join("")}
+            </div>
+            ${unitSeg}
+            <div class="seg" title="时间窗口">
+              ${["1h", "6h", "24h", "7d"].map((rk) => (
+                `<button type="button" class="${S.timelineRange === rk ? "active" : ""}" data-tl-range="${rk}">${rk}</button>`
+              )).join("")}
+            </div>
+          </div>
+        </div>
+        ${bodyHtml}
+      </section>`;
+  }
+
+  function syncTimelineHoverDom(idx, gapIdx = -1) {
+    const wrap = document.getElementById("tl-charts-wrap");
+    if (!wrap || !S.timelineData) return;
+    const cxVal = S.timelineLayout?.bucketX?.get(idx);
+
+    wrap.querySelectorAll("[data-tl-xhair]").forEach((line) => {
+      if (idx >= 0 && cxVal !== undefined) {
+        const cx = cxVal.toFixed(1);
+        line.setAttribute("x1", cx);
+        line.setAttribute("x2", cx);
+        line.classList.add("is-on");
+      } else {
+        line.classList.remove("is-on");
+      }
+    });
+
+    wrap.querySelectorAll("[data-tl-col]").forEach((g) => {
+      const ci = Number(g.dataset.tlCol);
+      g.classList.toggle("is-dim", (idx >= 0 && ci !== idx) || gapIdx >= 0);
+    });
+    wrap.querySelectorAll("[data-tl-gap-col]").forEach((g) => {
+      const gi = Number(g.dataset.tlGapCol);
+      g.classList.toggle("is-active", gapIdx >= 0 && gi === gapIdx);
+    });
+  }
+
+  function clearTimelineHoverState() {
+    S.timelineHoverIdx = -1;
+    S.timelineHoverGapIdx = -1;
+  }
+
+  function updateTimelineHover(idx, gapIdx = -1) {
+    if (S.timelineHoverIdx === idx && S.timelineHoverGapIdx === gapIdx) return;
+    S.timelineHoverIdx = idx;
+    S.timelineHoverGapIdx = gapIdx;
+    syncTimelineHoverDom(idx, gapIdx);
+    const readout = document.getElementById("tl-hover-readout");
+    if (!readout || !S.timelineData) return;
+    const pmap = buildPrivacyMap(S.snap);
+    readout.innerHTML = renderHoverReadoutHtml(S.timelineData, idx, pmap, gapIdx);
   }
 
   function renderModals() {
@@ -681,7 +1427,7 @@
               <span class="modal-title">设置备注</span>
               <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
             </div>
-            <div style="font-size:11.5px;color:var(--fg-muted)">${esc(S.aliasModalEmail)}</div>
+            <div style="font-size:11.5px;color:var(--fg-muted);overflow-wrap:anywhere">${esc(S.aliasModalEmail)}</div>
             <input type="text" class="modal-input" id="alias-input" maxlength="32" placeholder="留空恢复默认前缀" value="${esc(S.aliasInput)}"/>
             <div class="modal-actions">
               <button type="button" class="btn" id="btn-modal-close-2">取消</button>
@@ -730,7 +1476,7 @@
            <button type="button" class="focus-hint-btn" data-view-set="all">全部 ${sorted.length} 个 →</button>
          </div>`
       : "";
-    return `<div class="focus-wrap">${cardHtml}${hintHtml}</div>`;
+    return `<div class="focus-wrap">${cardHtml}${hintHtml}${renderTimelineSection(snap, sorted, now, pmap)}</div>`;
   }
 
   function render() {
@@ -749,6 +1495,7 @@
       ? renderFocusBody(snap, sorted, now, pmap)
       : `${renderAvailTimeline(sorted, now, pmap)}
          ${renderUnifiedMatrix(sorted, now, pmap)}
+         ${renderTimelineSection(snap, sorted, now, pmap)}
          ${sorted.length ? `<div class="acct-grid">${sorted.map((acct, i) => renderAccountCard(acct, i, now, pmap)).join("")}</div>` : `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`}`;
 
     root.innerHTML = `
@@ -762,6 +1509,9 @@
       <div id="ag-toast" class="ag-toast" role="status" aria-live="polite"></div>`;
 
     S.flipKey = computeFlipKey(snap, now);
+    if (S.timelineOpen && (S.timelineHoverIdx >= 0 || S.timelineHoverGapIdx >= 0)) {
+      syncTimelineHoverDom(S.timelineHoverIdx, S.timelineHoverGapIdx);
+    }
     convertTitles(root);
     renderModals();
   }
@@ -832,11 +1582,67 @@
     window.addEventListener("scroll", () => hideTip(true), true);
   }
 
+  function saveTimelinePrefs() {
+    app.callServerTool({
+      name: "save_ui_prefs",
+      arguments: {
+        timeline_open: S.timelineOpen,
+        timeline_scope: S.timelineScope,
+        timeline_metric: S.timelineMetric,
+        timeline_token_unit: S.timelineTokenUnit,
+        timeline_range: S.timelineRange
+      }
+    }).catch(() => {});
+  }
+
+  async function fetchTimeline(silent = false) {
+    if (!S.timelineOpen) return;
+    const reqId = ++S.timelineSeq;
+    if (!silent) {
+      S.timelineLoading = true;
+      S.timelineErr = "";
+      if (!S.aliasModalEmail) render();
+    }
+    try {
+      const res = await app.callServerTool({
+        name: "get_usage_timeline",
+        arguments: {
+          scope: S.timelineScope,
+          metric: S.timelineMetric,
+          token_unit: S.timelineTokenUnit,
+          range_key: S.timelineRange
+        }
+      });
+      if (reqId !== S.timelineSeq) return;
+      if (res?.isError) {
+        S.timelineErr = res.content?.[0]?.text || "时间线加载失败";
+      } else if (res?.structuredContent) {
+        S.timelineData = res.structuredContent;
+        S.timelineErr = "";
+        S.timelineLastFetchAt = Date.now();
+        const bLen = S.timelineData.buckets?.length || 0;
+        if (S.timelineHoverIdx >= bLen) S.timelineHoverIdx = -1;
+        S.timelineHoverGapIdx = -1;
+      }
+    } catch (e) {
+      if (reqId !== S.timelineSeq) return;
+      S.timelineErr = String(e?.message || e);
+    } finally {
+      if (reqId === S.timelineSeq) {
+        S.timelineLoading = false;
+        if (!S.aliasModalEmail) render();
+      }
+    }
+  }
+
   function applySnapshot(res) {
     const sc = res?.structuredContent;
     if (!sc) return;
     S.snap = sc;
     syncPrefsFromSnap(sc);
+    if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
+      fetchTimeline(Boolean(S.timelineData));
+    }
   }
 
   async function callTool(name, args = {}) {
@@ -884,6 +1690,9 @@
           S.snap = sc;
           syncPrefsFromSnap(sc);
           if (!S.aliasModalEmail) render();
+        }
+        if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
+          fetchTimeline(Boolean(S.timelineData));
         }
       }
     } catch (e) {
@@ -949,8 +1758,84 @@
         S.syncOkUntil = Date.now() + 2000;
         showToast("已同步实时额度");
         setTimeout(() => render(), 2100);
+        if (S.timelineOpen) fetchTimeline(true);
       }
       render();
+      return;
+    }
+    if (btn.id === "btn-tl-toggle") {
+      S.timelineOpen = !S.timelineOpen;
+      S.timelineDirty = true;
+      clearTimelineHoverState();
+      render();
+      saveTimelinePrefs();
+      if (S.timelineOpen) fetchTimeline(!S.timelineData ? false : true);
+      return;
+    }
+    if (btn.dataset.tlScopeIdx !== undefined) {
+      const idx = Number(btn.dataset.tlScopeIdx);
+      const nextScope = idx < 0 ? "all" : (S.acctList[idx]?.email || "all");
+      if (nextScope !== S.timelineScope || !S.timelineOpen) {
+        S.timelineOpen = true;
+        S.timelineScope = nextScope;
+        S.timelineDirty = true;
+        clearTimelineHoverState();
+        saveTimelinePrefs();
+        fetchTimeline(false);
+      }
+      return;
+    }
+    if (btn.dataset.tlAcctIdx !== undefined) {
+      const target = S.acctList[Number(btn.dataset.tlAcctIdx)];
+      if (!target) return;
+      if (S.timelineOpen && S.timelineScope === target.email && btn.classList.contains("is-tl-act")) {
+        S.timelineOpen = false;
+        S.timelineDirty = true;
+        clearTimelineHoverState();
+        render();
+        saveTimelinePrefs();
+        return;
+      }
+      const changed = !S.timelineOpen || S.timelineScope !== target.email;
+      S.timelineOpen = true;
+      S.timelineScope = target.email;
+      S.timelineDirty = true;
+      clearTimelineHoverState();
+      saveTimelinePrefs();
+      if (changed) {
+        await fetchTimeline(false);
+      }
+      requestAnimationFrame(() => document.getElementById("tl-panel")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+      return;
+    }
+    if (btn.dataset.tlMetric) {
+      if (btn.dataset.tlMetric !== S.timelineMetric) {
+        S.timelineMetric = btn.dataset.tlMetric;
+        S.timelineDirty = true;
+        clearTimelineHoverState();
+        saveTimelinePrefs();
+        fetchTimeline(false);
+      }
+      return;
+    }
+    if (btn.dataset.tlUnit) {
+      if (btn.dataset.tlUnit !== S.timelineTokenUnit) {
+        S.timelineTokenUnit = btn.dataset.tlUnit;
+        S.timelineDirty = true;
+        clearTimelineHoverState();
+        saveTimelinePrefs();
+        fetchTimeline(false);
+      }
+      return;
+    }
+    if (btn.dataset.tlRange) {
+      if (btn.dataset.tlRange !== S.timelineRange) {
+        S.timelineRange = btn.dataset.tlRange;
+        S.timelineDirty = true;
+        clearTimelineHoverState();
+        saveTimelinePrefs();
+        fetchTimeline(false);
+      }
       return;
     }
     if (btn.dataset.pollSet) {
@@ -994,6 +1879,38 @@
         S.confirmDel = idx; render();
         setTimeout(() => { if (S.confirmDel === idx) { S.confirmDel = null; render(); } }, 3000);
       }
+    }
+  });
+
+  root.addEventListener("pointermove", (e) => {
+    const gapHit = e.target?.closest?.("[data-tl-gap]");
+    if (gapHit) {
+      updateTimelineHover(-1, Number(gapHit.dataset.tlGap));
+      return;
+    }
+    const hit = e.target?.closest?.("[data-tl-idx]");
+    if (hit) {
+      updateTimelineHover(Number(hit.dataset.tlIdx), -1);
+    } else if ((S.timelineHoverIdx >= 0 || S.timelineHoverGapIdx >= 0) && !e.target?.closest?.("#tl-charts-wrap")) {
+      updateTimelineHover(-1, -1);
+    }
+  });
+
+  root.addEventListener("pointerleave", () => {
+    if (S.timelineHoverIdx >= 0 || S.timelineHoverGapIdx >= 0) updateTimelineHover(-1, -1);
+  });
+
+  root.addEventListener("click", (e) => {
+    const gapHit = e.target?.closest?.("[data-tl-gap]");
+    if (gapHit) {
+      const gi = Number(gapHit.dataset.tlGap);
+      updateTimelineHover(-1, S.timelineHoverGapIdx === gi ? -1 : gi);
+      return;
+    }
+    const hit = e.target?.closest?.("[data-tl-idx]");
+    if (hit) {
+      const idx = Number(hit.dataset.tlIdx);
+      updateTimelineHover(S.timelineHoverIdx === idx ? -1 : idx, -1);
     }
   });
 

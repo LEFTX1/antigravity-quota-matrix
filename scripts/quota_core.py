@@ -19,6 +19,7 @@ from quota_matrix import (  # noqa: E402
     WEEKLY_LIMIT_THRESHOLD,
     LoggedOutError,
     account_status,
+    build_usage_timeline,
     clean_avatar,
     compute_burn,
     default_state,
@@ -32,6 +33,7 @@ from quota_matrix import (  # noqa: E402
     log_msg,
     normalize_account,
     parse_status,
+    record_active_span,
     record_history,
     remove_account,
     save_state,
@@ -77,6 +79,7 @@ def _apply_record(st: dict[str, Any], parsed: dict[str, Any], now: float) -> Non
             "updated": now,
         }
     record_history(acct, now)
+    record_active_span(st, email, now)
 
 
 def tick(force_refresh: bool = True) -> dict[str, Any]:
@@ -147,6 +150,7 @@ __all__ = [
     "LoggedOutError",
     "WEEKLY_DETECT_THRESHOLD_SEC",
     "WEEKLY_LIMIT_THRESHOLD",
+    "build_usage_timeline",
     "clean_avatar",
     "fetch_user_status",
     "get_data_dir",

@@ -97,6 +97,33 @@ def get_quota_snapshot() -> types.CallToolResult:
 
 
 @mcp.tool(
+    name="get_usage_timeline",
+    title="获取消耗与速率时间线",
+    description="供界面拉取指定账号或全部账号合并的 Token / 额度消耗时间线与消耗速率时间线。",
+    meta=APP_ONLY_META,
+)
+def get_usage_timeline(
+    scope: str = "all",
+    metric: str = "tokens",
+    token_unit: str = "fresh",
+    range_key: str = "24h",
+) -> types.CallToolResult:
+    """Build and return spend & rate timeline series for the expanded timeline drawer."""
+    st = qc.load_state()
+    tl = qc.build_usage_timeline(
+        st,
+        scope=scope,
+        metric=metric,
+        token_unit=token_unit,
+        range_key=range_key,
+    )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"timeline:{tl['scope']}:{tl['metric']}:{tl['range_key']}")],
+        structuredContent=tl,
+    )
+
+
+@mcp.tool(
     name="refresh_quota_now",
     title="立即强刷当前账号额度",
     description="立即从云端强刷当前登录账号的最新 Gemini 5h 与周限额度。",
@@ -112,7 +139,7 @@ def refresh_quota_now() -> types.CallToolResult:
 @mcp.tool(
     name="set_quota_config",
     title="配置轮询与界面偏好",
-    description="调整后台保底轮询间隔（5–600秒）、主题、排序、聚焦/全景视图或隐私脱敏。",
+    description="调整后台保底轮询间隔（5–600秒）、主题、排序、聚焦/全景视图、隐私脱敏及时间线面板偏好。",
     meta=BOTH_META,
 )
 def set_quota_config(
@@ -121,6 +148,11 @@ def set_quota_config(
     sort_mode: str | None = None,
     view_mode: str | None = None,
     privacy_mode: bool | None = None,
+    timeline_open: bool | None = None,
+    timeline_scope: str | None = None,
+    timeline_metric: str | None = None,
+    timeline_token_unit: str | None = None,
+    timeline_range: str | None = None,
 ) -> types.CallToolResult:
     """Persist configuration updates and wake background poller."""
     qc.update_config(
@@ -129,6 +161,11 @@ def set_quota_config(
         sort_mode=sort_mode,
         view_mode=view_mode,
         privacy_mode=privacy_mode,
+        timeline_open=timeline_open,
+        timeline_scope=timeline_scope,
+        timeline_metric=timeline_metric,
+        timeline_token_unit=timeline_token_unit,
+        timeline_range=timeline_range,
     )
     _WAKE.set()
     return _result()
@@ -137,7 +174,7 @@ def set_quota_config(
 @mcp.tool(
     name="save_ui_prefs",
     title="保存界面视觉与排序偏好",
-    description="持久化前端主题模式、视图模式、隐私脱敏与账号排序偏好。",
+    description="持久化前端主题模式、视图模式、隐私脱敏、账号排序与时间线展开偏好。",
     meta=APP_ONLY_META,
 )
 def save_ui_prefs(
@@ -145,6 +182,11 @@ def save_ui_prefs(
     sort_mode: str | None = None,
     view_mode: str | None = None,
     privacy_mode: bool | None = None,
+    timeline_open: bool | None = None,
+    timeline_scope: str | None = None,
+    timeline_metric: str | None = None,
+    timeline_token_unit: str | None = None,
+    timeline_range: str | None = None,
 ) -> types.CallToolResult:
     """Save UI visual preferences triggered directly from toolbar buttons."""
     cfg = qc.update_config(
@@ -152,6 +194,11 @@ def save_ui_prefs(
         sort_mode=sort_mode,
         view_mode=view_mode,
         privacy_mode=privacy_mode,
+        timeline_open=timeline_open,
+        timeline_scope=timeline_scope,
+        timeline_metric=timeline_metric,
+        timeline_token_unit=timeline_token_unit,
+        timeline_range=timeline_range,
     )
     return types.CallToolResult(
         content=[

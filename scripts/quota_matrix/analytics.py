@@ -8,7 +8,10 @@ from .constants import (
     EXHAUSTED_THRESHOLD,
     FULL_THRESHOLD,
     HISTORY_RETENTION_SEC,
+    MAX_ACCOUNT_SPANS,
     MAX_HISTORY_POINTS,
+    SPAN_MERGE_GAP_SEC,
+    TIMELINE_SPAN_RETENTION_SEC,
     WEEKLY_DETECT_THRESHOLD_SEC,
     WEEKLY_LIMIT_THRESHOLD,
     clean_avatar,
@@ -52,6 +55,28 @@ def record_history(acct: dict[str, Any], now: float) -> None:
         cutoff = int(now - HISTORY_RETENTION_SEC)
         if len(hist) > MAX_HISTORY_POINTS or (hist and hist[0].get("ts", 0) < cutoff):
             hist[:] = [pt for pt in hist if pt.get("ts", 0) >= cutoff][-MAX_HISTORY_POINTS:]
+
+
+def record_active_span(st: dict[str, Any], email: str, now: float) -> None:
+    """Record or extend the active-account time span for accurate token log attribution."""
+    if not email:
+        return
+    ts_i = int(now)
+    spans: list[dict[str, Any]] = st.setdefault("spans", [])
+    if spans:
+        last = spans[-1]
+        if last.get("email") == email and ts_i >= int(last.get("start") or 0) and (ts_i - int(last.get("end") or 0)) <= SPAN_MERGE_GAP_SEC:
+            last["end"] = max(int(last.get("end") or ts_i), ts_i)
+        else:
+            if int(last.get("end") or 0) > ts_i:
+                last["end"] = ts_i
+            spans.append({"email": email, "start": ts_i, "end": ts_i})
+    else:
+        spans.append({"email": email, "start": ts_i, "end": ts_i})
+
+    cutoff = ts_i - TIMELINE_SPAN_RETENTION_SEC
+    if len(spans) > MAX_ACCOUNT_SPANS or (spans and int(spans[0].get("end") or 0) < cutoff):
+        spans[:] = [sp for sp in spans if int(sp.get("end") or 0) >= cutoff][-MAX_ACCOUNT_SPANS:]
 
 
 def compute_burn(acct: dict[str, Any], eff_pool: dict[str, Any] | None, now: float) -> dict[str, Any] | None:

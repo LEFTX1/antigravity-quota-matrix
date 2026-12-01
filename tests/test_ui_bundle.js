@@ -22,6 +22,11 @@ assert(scriptMatches.length >= 2, "Expected vendor SDK and app script in ui/app.
 const appJs = scriptMatches[scriptMatches.length - 1][1];
 
 const now = Date.now();
+const tomorrow0304 = new Date(now);
+tomorrow0304.setDate(tomorrow0304.getDate() + 1);
+tomorrow0304.setHours(3, 4, 0, 0);
+const overnightMs = Math.max(now + 2 * 3600 * 1000, tomorrow0304.getTime());
+
 const fixture = {
   now_ms: now,
   connected: true,
@@ -29,12 +34,15 @@ const fixture = {
   error: "",
   last_poll_ms: now - 3000,
   current: "locked_cur@example.com",
-  config: { poll_interval: 30, theme_mode: "dark", sort_mode: "smart", view_mode: "all", privacy_mode: false },
+  config: {
+    poll_interval: 30, theme_mode: "dark", sort_mode: "smart", view_mode: "all", privacy_mode: false,
+    timeline_open: false, timeline_scope: "all", timeline_metric: "tokens", timeline_token_unit: "fresh", timeline_range: "24h"
+  },
   fleet: {
     total_accounts: 4,
     ready_accounts: 2,
     week_locked_accounts: 1,
-    next_reset: { email: "cool_soon@example.com", display_name: "cool_soon", reset_ms: now + 7200 * 1000, is_weekly: false },
+    next_reset: { email: "cool_soon@example.com", display_name: "cool_soon", reset_ms: overnightMs, is_weekly: false },
     recommended_backup: null
   },
   accounts: [
@@ -50,7 +58,7 @@ const fixture = {
       last_seen_ms: now - 3000,
       first_seen_ms: now - 90000,
       weekly_info: { fraction: 0.0, reset_ms: now + 4 * 86400000 + 18 * 3600000, updated_ms: now - 3000 },
-      pools: { gemini: { fraction: 0.76, raw_fraction: 0.76, reset_ms: now + 4 * 3600000, window: "5h", is_refreshed: false, is_weekly_out: true, burn: { rate_per_hour: 0.95, eta_deplete_ms: now + 3000000 } } }
+      pools: { gemini: { fraction: 0.76, raw_fraction: 0.76, reset_ms: overnightMs, window: "5h", is_refreshed: false, is_weekly_out: true, burn: { rate_per_hour: 0.95, eta_deplete_ms: overnightMs } } }
     },
     {
       email: "cool_soon@example.com",
@@ -64,7 +72,7 @@ const fixture = {
       last_seen_ms: now - 120000,
       first_seen_ms: now - 80000,
       weekly_info: { fraction: 0.75, reset_ms: now + 6 * 86400000 + 21 * 3600000, updated_ms: now - 120000 },
-      pools: { gemini: { fraction: 0.0, raw_fraction: 0.0, reset_ms: now + 7200000, window: "5h", is_refreshed: false, is_weekly_out: false, burn: null } }
+      pools: { gemini: { fraction: 0.0, raw_fraction: 0.0, reset_ms: overnightMs, window: "5h", is_refreshed: false, is_weekly_out: false, burn: null } }
     },
     {
       email: "mid_yellow@example.com",
@@ -78,7 +86,7 @@ const fixture = {
       last_seen_ms: now - 200000,
       first_seen_ms: now - 70000,
       weekly_info: { fraction: 0.32, reset_ms: now + 5 * 86400000, updated_ms: now - 200000 },
-      pools: { gemini: { fraction: 0.35, raw_fraction: 0.35, reset_ms: now + 10000000, window: "5h", is_refreshed: false, is_weekly_out: false, burn: { rate_per_hour: 0.25, eta_deplete_ms: now + 5000000 } } }
+      pools: { gemini: { fraction: 0.35, raw_fraction: 0.35, reset_ms: overnightMs, window: "5h", is_refreshed: false, is_weekly_out: false, burn: { rate_per_hour: 0.25, eta_deplete_ms: overnightMs } } }
     },
     {
       email: "high_green@example.com",
@@ -95,6 +103,42 @@ const fixture = {
       pools: { gemini: { fraction: 0.85, raw_fraction: 0.85, reset_ms: now + 12000000, window: "5h", is_refreshed: false, is_weekly_out: false, burn: null } }
     }
   ]
+};
+
+const tlBuckets = [];
+let tlCum = 0;
+for (let i = 0; i < 24; i++) {
+  const tot = i === 1 ? 300000 : (i === 18 || i === 19 ? 500000 : 0);
+  tlCum += tot;
+  tlBuckets.push({
+    start_ms: now - (24 - i) * 3600000,
+    end_ms: now - (23 - i) * 3600000,
+    total: tot,
+    cum: tlCum,
+    rate_per_hour: tot,
+    rate_smooth: tot,
+    calls: tot > 0 ? 4 : 0,
+    input: tot,
+    output: 0,
+    cache: 0,
+    by_account: tot > 0 ? { "mid_yellow@example.com": tot } : {},
+    dominant_key: tot > 0 ? "mid_yellow@example.com" : ""
+  });
+}
+const tlFixture = {
+  now_ms: now,
+  scope: "all",
+  metric: "tokens",
+  token_unit: "fresh",
+  range_key: "24h",
+  accounts_meta: [{ key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1 }],
+  account_shares: [{ key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1, value: tlCum, pct: 100 }],
+  summary: {
+    total_spend: tlCum, avg_rate_per_hour: 400000, window_avg_rate_per_hour: 54000, peak_rate_per_hour: 500000,
+    peak_at_ms: tlBuckets[18].start_ms, latest_rate_per_hour: 500000, active_buckets: 3, attributed_pct: 100, scope_share_pct: 100,
+    token_totals: { calls: 12, input: tlCum, output: 0, fresh: tlCum, total: tlCum, usd: 1.5 }
+  },
+  buckets: tlBuckets
 };
 
 function renderWithState(viewMode, privacyMode, mutateFn) {
@@ -146,7 +190,7 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
           onhostcontextchanged: null,
           connect: async () => {},
           getHostContext: () => ({ theme: "dark" }),
-          callServerTool: async () => ({ structuredContent: snap })
+          callServerTool: async ({ name }) => ({ structuredContent: name === "get_usage_timeline" ? tlFixture : snap })
         };
         return fakeApp;
       }
@@ -159,28 +203,39 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
   vm.createContext(ctx);
   vm.runInContext(appJs, ctx);
   fakeApp.ontoolresult({ structuredContent: snap });
+  if (snap.config.timeline_open) {
+    return new Promise((resolve) => setImmediate(() => resolve(appEl.innerHTML)));
+  }
   return appEl.innerHTML;
 }
 
-const htmlAll = renderWithState("all", false);
-assert(htmlAll.includes("可用时间线"), "Missing availability timeline");
-assert(htmlAll.includes("双额与解锁总览"), "Missing unified matrix");
-assert(htmlAll.includes("is-gap"), "Missing weekly gap connector");
-assert(!htmlAll.includes("76%"), "Week-locked account must zero stale 5h percent");
-assert(!htmlAll.includes("95%/h"), "Week-locked account must suppress burn rate");
-assert(!htmlAll.includes("mx-pin"), "Obsolete bar pin rings should be absent");
-assert(htmlAll.includes("mx-pct ok") && htmlAll.includes("mx-pct warn") && htmlAll.includes("mx-pct danger"), "Missing 3-tier quota classes");
-assert(htmlAll.includes("avail-qtxt ok") && htmlAll.includes("avail-qtxt danger"), "Missing 3-tier timeline labels");
+(async () => {
+  const htmlAll = renderWithState("all", false);
+  assert(htmlAll.includes("可用时间线"), "Missing availability timeline");
+  assert(htmlAll.includes("双额与解锁总览"), "Missing unified matrix");
+  assert(htmlAll.includes("is-gap"), "Missing weekly gap connector");
+  assert(!htmlAll.includes("76%"), "Week-locked account must zero stale 5h percent");
+  assert(!htmlAll.includes("95%/h"), "Week-locked account must suppress burn rate");
+  assert(!htmlAll.includes("mx-pin"), "Obsolete bar pin rings should be absent");
+  assert(!/<span class="mx-subtime">\d{2}\/\d{2}\s+\d{2}:\d{2}<\/span>/.test(htmlAll), "5h overnight reset inside mx-subtime must stay compact HH:MM");
+  assert(htmlAll.includes('<span class="mx-subtime">03:04</span>'), "Missing compact HH:MM overnight subtime in 5h column");
+  assert(htmlAll.includes("mx-pct ok") && htmlAll.includes("mx-pct warn") && htmlAll.includes("mx-pct danger"), "Missing 3-tier quota classes");
+  assert(htmlAll.includes("avail-qtxt ok") && htmlAll.includes("avail-qtxt danger"), "Missing 3-tier timeline labels");
 
-const htmlFocusCool = renderWithState("focus", false, (s) => {
-  s.accounts = s.accounts.filter((a) => a.status !== "ready");
-});
-assert(htmlFocusCool.includes("可切 <strong>cool_soon</strong>"), "Focus hint missing switch clock time");
+  const htmlFocusCool = renderWithState("focus", false, (s) => {
+    s.accounts = s.accounts.filter((a) => a.status !== "ready");
+  });
+  assert(htmlFocusCool.includes("可切 <strong>cool_soon</strong>"), "Focus hint missing switch clock time");
 
-const htmlPriv = renderWithState("all", true);
-["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {
-  assert(!htmlPriv.includes(secret), `Privacy leak detected for: ${secret}`);
-});
-assert(htmlPriv.includes("账号 1") && htmlPriv.includes("账号 2"), "Privacy placeholders missing");
+  const htmlTl = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
+  assert(htmlTl.includes("data-tl-gap=\"0\""), "Idle runs >= 4 must collapse into ··· gap slot");
+  assert(htmlTl.includes("tl-gap-dot"), "Gap ellipsis dots missing in timeline charts");
 
-console.log("UI_BUNDLE_TESTS_OK");
+  const htmlTlPriv = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
+  ["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {
+    assert(!htmlTlPriv.includes(secret), `Privacy leak detected for: ${secret}`);
+  });
+  assert(htmlTlPriv.includes("账号 1") && htmlTlPriv.includes("账号 2"), "Privacy placeholders missing");
+
+  console.log("UI_BUNDLE_TESTS_OK");
+})();

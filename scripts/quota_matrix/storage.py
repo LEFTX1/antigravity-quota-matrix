@@ -15,6 +15,9 @@ from .constants import (
     MAX_LOG_BYTES,
     PLUGIN_ROOT,
     STATE_VERSION,
+    TIMELINE_RANGES,
+    TOKEN_CACHE_FILENAME,
+    TOKEN_CACHE_VERSION,
     TRIM_LOG_BYTES,
     clean_avatar,
     is_gemini_label,
@@ -100,6 +103,7 @@ def default_state() -> dict[str, Any]:
         "version": STATE_VERSION,
         "current": None,
         "accounts": {},
+        "spans": [],
         "config": dict(DEFAULT_CONFIG),
         "connected": False,
         "status_state": "offline",
@@ -149,6 +153,18 @@ def load_state() -> dict[str, Any]:
 
     if not isinstance(st.get("accounts"), dict):
         st["accounts"] = {}
+    raw_spans = st.get("spans")
+    clean_spans: list[dict[str, Any]] = []
+    if isinstance(raw_spans, list):
+        for sp in raw_spans:
+            if not isinstance(sp, dict):
+                continue
+            em = str(sp.get("email") or "").strip()
+            s0 = int(sp.get("start") or 0)
+            s1 = int(sp.get("end") or 0)
+            if em and s0 > 0 and s1 >= s0:
+                clean_spans.append({"email": em, "start": s0, "end": s1})
+    st["spans"] = clean_spans
     st["version"] = STATE_VERSION
     if st.get("status_state") not in ("connected", "switching", "offline"):
         st["status_state"] = "connected" if st.get("connected") else "offline"
@@ -159,13 +175,12 @@ def load_state() -> dict[str, Any]:
     return st
 
 
-def save_state(st: dict[str, Any]) -> None:
-    """Atomically write state.json with brief retry on Windows lock contention."""
-    path = os.path.join(get_data_dir(), "state.json")
+def _atomic_write_json(path: str, payload: Any, indent: int | None = None) -> None:
+    """Atomically write JSON payload with brief retry on Windows lock contention."""
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(st, f, ensure_ascii=False, indent=1)
+            json.dump(payload, f, ensure_ascii=False, indent=indent)
         last_err: PermissionError | None = None
         for _ in range(6):
             try:
@@ -184,6 +199,34 @@ def save_state(st: dict[str, Any]) -> None:
                 pass
 
 
+def save_state(st: dict[str, Any]) -> None:
+    """Atomically write state.json with brief retry on Windows lock contention."""
+    path = os.path.join(get_data_dir(), "state.json")
+    _atomic_write_json(path, st, indent=1)
+
+
+def load_token_cache() -> dict[str, Any]:
+    """Load incremental transcript token bin cache from the active data directory."""
+    path = os.path.join(get_data_dir(), TOKEN_CACHE_FILENAME)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("v") == TOKEN_CACHE_VERSION and isinstance(data.get("files"), dict):
+            return data
+    except Exception:  # noqa: BLE001
+        pass
+    return {"v": TOKEN_CACHE_VERSION, "files": {}}
+
+
+def save_token_cache(cache: dict[str, Any]) -> None:
+    """Atomically persist incremental transcript token bin cache."""
+    path = os.path.join(get_data_dir(), TOKEN_CACHE_FILENAME)
+    try:
+        _atomic_write_json(path, cache, indent=None)
+    except OSError:
+        pass
+
+
 def update_config(**kwargs: Any) -> dict[str, Any]:
     """Validate and persist UI/poller configuration fields."""
     with state_lock():
@@ -199,6 +242,14 @@ def update_config(**kwargs: Any) -> dict[str, Any]:
                 v = str(v) if str(v) in ("smart", "quota", "reset") else "smart"
             elif k == "view_mode":
                 v = str(v) if str(v) in ("focus", "all") else "all"
+            elif k == "timeline_metric":
+                v = str(v) if str(v) in ("tokens", "quota") else "tokens"
+            elif k == "timeline_token_unit":
+                v = str(v) if str(v) in ("fresh", "total", "usd") else "fresh"
+            elif k == "timeline_range":
+                v = str(v) if str(v) in TIMELINE_RANGES else "24h"
+            elif k == "timeline_scope":
+                v = str(v).strip()[:128] or "all"
             elif isinstance(DEFAULT_CONFIG[k], bool):
                 v = bool(v)
             st["config"][k] = v
@@ -211,6 +262,10 @@ def remove_account(email: str) -> bool:
     with state_lock():
         st = load_state()
         removed = st["accounts"].pop(email, None) is not None
+        if st.get("spans"):
+            st["spans"] = [sp for sp in st["spans"] if sp.get("email") != email]
+        if st.get("config", {}).get("timeline_scope") == email:
+            st["config"]["timeline_scope"] = "all"
         save_state(st)
         return removed
 
