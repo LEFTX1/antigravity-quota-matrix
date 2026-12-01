@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "2.2.0";
+  const APP_VERSION = "2.2.1";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -845,16 +845,16 @@
       return `
         <span class="tl-hover-time">${esc(fmtSlotRange(g.startMs, g.endMs, tl.range_key))}</span>
         <div class="tl-hover-metrics">
-          <span>空闲时段已略过</span>
-          <span>共 <strong>${g.count}</strong> 个时段（0 消耗）</span>
+          <span>非线性 X 轴已压缩空闲区间</span>
+          <span>跳过 <strong>${g.count}</strong> 个零消耗时段</span>
         </div>`;
     }
     const buckets = tl?.buckets || [];
     if (idx < 0 || idx >= buckets.length) {
       const hasSkipped = gapsMeta.length > 0;
       const hint = (tl?.metric === "tokens" && tl?.scope === "all" && Number(tl?.summary?.attributed_pct ?? 100) < 99.5)
-        ? `悬停或点击时段查看明细${hasSkipped ? "（··· 为已略过空闲时段）" : ""} · 未归属历史占 ${(100 - Number(tl.summary.attributed_pct || 0)).toFixed(1)}%`
-        : `悬停或点击图表时段查看消耗量、速率与账号占比明细${hasSkipped ? "（··· 为已略过空闲时段）" : ""}`;
+        ? `悬停或点击时段查看明细${hasSkipped ? "（X 轴已非线性压缩长空闲区间 ···）" : ""} · 未归属历史占 ${(100 - Number(tl.summary.attributed_pct || 0)).toFixed(1)}%`
+        : `悬停或点击图表时段查看消耗量、速率与账号占比明细${hasSkipped ? "（X 轴已非线性压缩长空闲区间 ···）" : ""}`;
       return `<span class="tl-hover-hint">${esc(hint)}</span>`;
     }
     const b = buckets[idx];
@@ -912,39 +912,18 @@
       while (i < n && isIdle(buckets[i])) i += 1;
       const rEnd = i - 1;
       const len = rEnd - rStart + 1;
-      const touchesStart = rStart === 0;
-      const touchesEnd = rEnd === n - 1;
 
-      if (len >= 4 && !(touchesStart && touchesEnd)) {
-        if (touchesStart) {
-          slots.push({
-            type: "gap",
-            gapIdx: gapIdx++,
-            count: len - 1,
-            startMs: buckets[rStart].start_ms,
-            endMs: buckets[rEnd - 1].end_ms
-          });
-          slots.push({ type: "bucket", b: buckets[rEnd], origIdx: rEnd });
-        } else if (touchesEnd) {
-          slots.push({ type: "bucket", b: buckets[rStart], origIdx: rStart });
-          slots.push({
-            type: "gap",
-            gapIdx: gapIdx++,
-            count: len - 1,
-            startMs: buckets[rStart + 1].start_ms,
-            endMs: buckets[rEnd].end_ms
-          });
-        } else {
-          slots.push({ type: "bucket", b: buckets[rStart], origIdx: rStart });
-          slots.push({
-            type: "gap",
-            gapIdx: gapIdx++,
-            count: len - 2,
-            startMs: buckets[rStart + 1].start_ms,
-            endMs: buckets[rEnd - 1].end_ms
-          });
-          slots.push({ type: "bucket", b: buckets[rEnd], origIdx: rEnd });
-        }
+      // Preserve anchor buckets at both boundaries of long zero runs so curves stay continuous over non-linear X spans
+      if (len >= 4) {
+        slots.push({ type: "bucket", b: buckets[rStart], origIdx: rStart });
+        slots.push({
+          type: "gap",
+          gapIdx: gapIdx++,
+          count: len - 2,
+          startMs: buckets[rStart + 1].start_ms,
+          endMs: buckets[rEnd - 1].end_ms
+        });
+        slots.push({ type: "bucket", b: buckets[rEnd], origIdx: rEnd });
       } else {
         for (let j = rStart; j <= rEnd; j += 1) {
           slots.push({ type: "bucket", b: buckets[j], origIdx: j });
@@ -952,6 +931,77 @@
       }
     }
     return slots;
+  }
+
+  /** Fritsch-Carlson monotone cubic spline: smooth C1 curve without negative dips or overshoot on warped X axes. */
+  function monotoneCubicSegments(pts, minY, maxY) {
+    const n = pts.length;
+    if (n < 2) return [];
+    const clampY = (y) => Math.max(minY, Math.min(maxY, y));
+    const dx = new Array(n - 1);
+    const delta = new Array(n - 1);
+    for (let i = 0; i < n - 1; i += 1) {
+      const h = Math.max(1e-4, pts[i + 1].x - pts[i].x);
+      dx[i] = h;
+      delta[i] = (pts[i + 1].y - pts[i].y) / h;
+    }
+    const m = new Array(n).fill(0);
+    m[0] = delta[0];
+    m[n - 1] = delta[n - 2];
+    for (let i = 1; i < n - 1; i += 1) {
+      if (delta[i - 1] * delta[i] <= 0) {
+        m[i] = 0;
+      } else {
+        const w1 = 2 * dx[i] + dx[i - 1];
+        const w2 = dx[i] + 2 * dx[i - 1];
+        m[i] = (w1 + w2) / (w1 / delta[i - 1] + w2 / delta[i]);
+      }
+    }
+    for (let i = 0; i < n - 1; i += 1) {
+      if (Math.abs(delta[i]) < 1e-9) {
+        m[i] = 0;
+        m[i + 1] = 0;
+      } else {
+        const a = m[i] / delta[i];
+        const b = m[i + 1] / delta[i];
+        const sq = a * a + b * b;
+        if (sq > 9) {
+          const tau = 3 / Math.sqrt(sq);
+          m[i] = tau * a * delta[i];
+          m[i + 1] = tau * b * delta[i];
+        }
+      }
+    }
+    const segs = [];
+    for (let i = 0; i < n - 1; i += 1) {
+      const h = dx[i];
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      segs.push({
+        c1x: p0.x + h / 3,
+        c1y: clampY(p0.y + (m[i] * h) / 3),
+        c2x: p1.x - h / 3,
+        c2y: clampY(p1.y - (m[i + 1] * h) / 3),
+        x: p1.x,
+        y: p1.y
+      });
+    }
+    return segs;
+  }
+
+  function buildCurveLinePath(pts, minY, maxY) {
+    if (pts.length < 2) return "";
+    const segs = monotoneCubicSegments(pts, minY, maxY);
+    const cmds = segs.map((s) => `C ${s.c1x.toFixed(1)},${s.c1y.toFixed(1)} ${s.c2x.toFixed(1)},${s.c2y.toFixed(1)} ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+    return `M ${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)} ${cmds.join(" ")}`;
+  }
+
+  function buildCurveAreaPath(pts, baseY, minY, maxY) {
+    if (pts.length < 2) return "";
+    const segs = monotoneCubicSegments(pts, minY, maxY);
+    const cmds = segs.map((s) => `C ${s.c1x.toFixed(1)},${s.c1y.toFixed(1)} ${s.c2x.toFixed(1)},${s.c2y.toFixed(1)} ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+    const last = pts[pts.length - 1];
+    return `M ${pts[0].x.toFixed(1)},${baseY.toFixed(1)} L ${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)} ${cmds.join(" ")} L ${last.x.toFixed(1)},${baseY.toFixed(1)} Z`;
   }
 
   function renderTimelineCharts(tl, pmap) {
@@ -971,7 +1021,7 @@
 
     const bucketSlotsCount = displaySlots.filter((s) => s.type === "bucket").length;
     const gapSlotsCount = displaySlots.length - bucketSlotsCount;
-    const gapW = gapSlotsCount ? Math.min(28, (plotW * 0.25) / gapSlotsCount) : 0;
+    const gapW = gapSlotsCount ? Math.min(24, (plotW * 0.16) / gapSlotsCount) : 0;
     const slotW = bucketSlotsCount ? (plotW - gapSlotsCount * gapW) / bucketSlotsCount : plotW;
     const barW = Math.max(3, Math.min(18, slotW * 0.66));
 
@@ -1050,10 +1100,10 @@
     });
 
     const gapAxisDotsHtml = gapsMeta.map((g) => (
-      `<g class="tl-gap-axis">
-        <circle cx="${(g.cx - 4.5).toFixed(1)}" cy="${H - 8.5}" r="1.35"/>
-        <circle cx="${g.cx.toFixed(1)}" cy="${H - 8.5}" r="1.35"/>
-        <circle cx="${(g.cx + 4.5).toFixed(1)}" cy="${H - 8.5}" r="1.35"/>
+      `<g class="tl-gap-axis" data-tl-gap-col="${g.gapIdx}">
+        <circle cx="${(g.cx - 4).toFixed(1)}" cy="${H - 8.5}" r="1.25" class="tl-gap-dot"/>
+        <circle cx="${g.cx.toFixed(1)}" cy="${H - 8.5}" r="1.25" class="tl-gap-dot"/>
+        <circle cx="${(g.cx + 4).toFixed(1)}" cy="${H - 8.5}" r="1.25" class="tl-gap-dot"/>
       </g>`
     )).join("");
 
@@ -1068,36 +1118,20 @@
               <text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="tl-axis-txt">${esc(lbl)}</text>`;
     }).join("");
 
-    const renderGapColumns = (kind) => gapsMeta.map((g) => {
-      const cyMid = pT + plotH * 0.54;
-      return `
-        <g class="tl-gap-col" data-tl-gap-col="${g.gapIdx}">
-          <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-gap-band"/>
-          <line x1="${(g.x0 + 1.5).toFixed(1)}" y1="${pT}" x2="${(g.x0 + 1.5).toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
-          <line x1="${(g.x1 - 1.5).toFixed(1)}" y1="${pT}" x2="${(g.x1 - 1.5).toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
-          <rect x="${(g.cx - 10).toFixed(1)}" y="${(cyMid - 7).toFixed(1)}" width="20" height="14" rx="7" class="tl-gap-pill"/>
-          <circle cx="${(g.cx - 4.5).toFixed(1)}" cy="${cyMid.toFixed(1)}" r="1.5" class="tl-gap-dot"/>
-          <circle cx="${g.cx.toFixed(1)}" cy="${cyMid.toFixed(1)}" r="1.5" class="tl-gap-dot"/>
-          <circle cx="${(g.cx + 4.5).toFixed(1)}" cy="${cyMid.toFixed(1)}" r="1.5" class="tl-gap-dot"/>
-        </g>
-        <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-gap="${g.gapIdx}" data-tl-kind="${kind}"/>`;
-    }).join("");
+    const renderGapColumns = (kind) => gapsMeta.map((g) => (
+      `<g class="tl-gap-col" data-tl-gap-col="${g.gapIdx}">
+         <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-gap-band"/>
+         <line x1="${g.x0.toFixed(1)}" y1="${pT}" x2="${g.x0.toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
+         <line x1="${g.x1.toFixed(1)}" y1="${pT}" x2="${g.x1.toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
+       </g>
+       <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-gap="${g.gapIdx}" data-tl-kind="${kind}"/>`
+    )).join("");
 
-    // Partition display slots into contiguous non-gap segments
-    const segments = [];
-    let curSeg = [];
-    displaySlots.forEach((s) => {
-      if (s.type === "gap") {
-        if (curSeg.length) { segments.push(curSeg); curSeg = []; }
-      } else {
-        curSeg.push(s);
-      }
-    });
-    if (curSeg.length) segments.push(curSeg);
+    const bucketSlots = displaySlots.filter((s) => s.type === "bucket");
 
-    // Chart 1: Stacked Spend Bars + Segmented Cumulative Line across ··· gaps
+    // Chart 1: Stacked Spend Bars + Continuous Smooth Cumulative Curve across non-linear X axis
     const spendGrid = makeYGrid(maxBar, hasSpend, (v) => fmtTlVal(v, tl.metric, tl.token_unit));
-    const barsHtml = displaySlots.filter((s) => s.type === "bucket").map((s) => {
+    const barsHtml = bucketSlots.map((s) => {
       const b = s.b;
       const x = s.cx - barW / 2;
       const tot = Number(b.total || 0);
@@ -1125,23 +1159,12 @@
     }).join("");
 
     let cumLineHtml = "";
-    if (hasSpend) {
-      const cumSegLines = segments.map((seg) => {
-        const pts = seg.map((s) => {
-          const cy = baseY - (Number(s.b.cum || 0) / maxCum) * plotH;
-          return `${s.cx.toFixed(1)},${cy.toFixed(1)}`;
-        });
-        return pts.length >= 2 ? `<polyline points="${pts.join(" ")}" class="tl-cum-line"/>` : "";
-      }).join("");
-      let cumBridges = "";
-      for (let si = 0; si + 1 < segments.length; si += 1) {
-        const sA = segments[si][segments[si].length - 1];
-        const sB = segments[si + 1][0];
-        const yA = (baseY - (Number(sA.b.cum || 0) / maxCum) * plotH).toFixed(1);
-        const yB = (baseY - (Number(sB.b.cum || 0) / maxCum) * plotH).toFixed(1);
-        cumBridges += `<line x1="${sA.cx.toFixed(1)}" y1="${yA}" x2="${sB.cx.toFixed(1)}" y2="${yB}" class="tl-cum-gap"/>`;
-      }
-      cumLineHtml = cumBridges + cumSegLines;
+    if (hasSpend && bucketSlots.length >= 2) {
+      const cumPts = bucketSlots.map((s) => ({
+        x: s.cx,
+        y: baseY - (Number(s.b.cum || 0) / maxCum) * plotH
+      }));
+      cumLineHtml = `<path d="${buildCurveLinePath(cumPts, pT, baseY)}" class="tl-cum-line"/>`;
     }
 
     const emptyMarkSpend = !hasSpend ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无消耗记录</text>` : "";
@@ -1156,42 +1179,41 @@
         ${xAxisHtml}
       </svg>`;
 
-    // Chart 2: Consumption Rate Timeline (broken cleanly across ··· idle gaps)
+    // Chart 2: Continuous Smooth Rate Curve over non-linear compressed X axis
     const rateGrid = makeYGrid(maxRate, hasRate, (v) => fmtTlRate(v, tl.metric, tl.token_unit));
     const gradId = `tl-rg-${tl.metric}-${tl.range_key}`;
     const dotsHtml = [];
+    const ratePts = [];
+    const smoothPts = [];
     let peakCx = null;
     let peakVal = -1;
 
-    const rateSegmentsHtml = segments.map((seg) => {
-      const rPts = [];
-      const sPts = [];
-      seg.forEach((s) => {
-        const rt = Number(s.b.rate_per_hour || 0);
-        const rs = Number(s.b.rate_smooth || 0);
-        const ry = baseY - (rt / maxRate) * plotH;
-        const sy = baseY - (rs / maxRate) * plotH;
-        rPts.push(`${s.cx.toFixed(1)},${ry.toFixed(1)}`);
-        sPts.push(`${s.cx.toFixed(1)},${sy.toFixed(1)}`);
-        if (rt > peakVal && rt > 0) {
-          peakVal = rt;
-          peakCx = s.cx;
-        }
-        if (rt > 0) {
-          const dotCol = tl.scope === "all" && s.b.dominant_key
-            ? (metaByKey.get(s.b.dominant_key)?.color || primaryCol)
-            : primaryCol;
-          dotsHtml.push(`<circle cx="${s.cx.toFixed(1)}" cy="${ry.toFixed(1)}" r="2.7" fill="${dotCol}" stroke="var(--surface)" stroke-width="1"/>`);
-        }
-      });
-      if (!hasRate) return "";
-      const area = rPts.length >= 2
-        ? `<path d="M ${seg[0].cx.toFixed(1)},${baseY} L ${rPts.join(" L ")} L ${seg[seg.length - 1].cx.toFixed(1)},${baseY} Z" fill="url(#${gradId})"/>`
-        : "";
-      const smoothLine = sPts.length >= 2 ? `<polyline points="${sPts.join(" ")}" class="tl-rate-smooth" stroke="${primaryCol}"/>` : "";
-      const rateLine = rPts.length >= 2 ? `<polyline points="${rPts.join(" ")}" class="tl-rate-line" stroke="${primaryCol}"/>` : "";
-      return area + smoothLine + rateLine;
-    }).join("");
+    bucketSlots.forEach((s) => {
+      const rt = Number(s.b.rate_per_hour || 0);
+      const rs = Number(s.b.rate_smooth || 0);
+      const ry = baseY - (rt / maxRate) * plotH;
+      const sy = baseY - (rs / maxRate) * plotH;
+      ratePts.push({ x: s.cx, y: ry });
+      smoothPts.push({ x: s.cx, y: sy });
+      if (rt > peakVal && rt > 0) {
+        peakVal = rt;
+        peakCx = s.cx;
+      }
+      if (rt > 0) {
+        const dotCol = tl.scope === "all" && s.b.dominant_key
+          ? (metaByKey.get(s.b.dominant_key)?.color || primaryCol)
+          : primaryCol;
+        dotsHtml.push(`<circle cx="${s.cx.toFixed(1)}" cy="${ry.toFixed(1)}" r="2.7" fill="${dotCol}" stroke="var(--surface)" stroke-width="1"/>`);
+      }
+    });
+
+    let rateCurvesHtml = "";
+    if (hasRate && ratePts.length >= 2) {
+      const area = `<path d="${buildCurveAreaPath(ratePts, baseY, pT, baseY)}" fill="url(#${gradId})"/>`;
+      const smoothCurve = `<path d="${buildCurveLinePath(smoothPts, pT, baseY)}" class="tl-rate-smooth" stroke="${primaryCol}"/>`;
+      const rateCurve = `<path d="${buildCurveLinePath(ratePts, pT, baseY)}" class="tl-rate-line" stroke="${primaryCol}"/>`;
+      rateCurvesHtml = area + smoothCurve + rateCurve;
+    }
 
     const avgRate = Number(tl.summary?.avg_rate_per_hour || 0);
     const avgY = avgRate > 0 ? (baseY - (avgRate / maxRate) * plotH) : null;
@@ -1203,7 +1225,7 @@
       ? `<circle cx="${peakCx.toFixed(1)}" cy="${(baseY - (peakVal / maxRate) * plotH).toFixed(1)}" r="4.5" fill="none" stroke="var(--warn)" stroke-width="1.6"/>`
       : "";
 
-    const rateHits = displaySlots.filter((s) => s.type === "bucket").map((s) => (
+    const rateHits = bucketSlots.map((s) => (
       `<rect x="${s.x0.toFixed(1)}" y="${pT}" width="${s.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${s.origIdx}"/>`
     )).join("");
 
@@ -1219,7 +1241,7 @@
         ${rateGrid}
         ${renderGapColumns("rate")}
         ${avgLineHtml}
-        ${rateSegmentsHtml}
+        ${rateCurvesHtml}
         ${dotsHtml.join("")}
         ${peakMarker}
         ${emptyMarkRate}
@@ -1240,7 +1262,7 @@
             <span class="tl-chart-title">${spendTitle}</span>
             <span class="tl-chart-legend">
               <span>柱: 时段花费</span>
-              <span style="color:var(--warn)">┄ 累计 ${esc(totalDisp)}</span>
+              <span style="color:var(--warn)">─ 累计 ${esc(totalDisp)}</span>
             </span>
           </div>
           ${spendSvg}
@@ -1249,7 +1271,7 @@
           <div class="tl-chart-hd">
             <span class="tl-chart-title">${rateTitle}</span>
             <span class="tl-chart-legend">
-              <span>实线: 速率(/h)</span>
+              <span>曲线: 速率(/h)</span>
               <span>┄ 均速 ${esc(avgDisp)}</span>
             </span>
           </div>

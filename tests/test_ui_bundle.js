@@ -246,8 +246,12 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   assert(htmlFocusCool.includes("可切 <strong>cool_soon</strong>"), "Focus hint missing switch clock time");
 
   const { html: htmlTl } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
-  assert(htmlTl.includes("data-tl-gap=\"0\""), "Idle runs >= 4 must collapse into ··· gap slot");
-  assert(htmlTl.includes("tl-gap-dot"), "Gap ellipsis dots missing in timeline charts");
+  assert(htmlTl.includes("data-tl-gap=\"0\""), "Idle runs >= 4 must compress into non-linear X gap slot");
+  assert(htmlTl.includes("tl-gap-dot"), "Gap ellipsis dots missing in timeline X-axis");
+  assert(!htmlTl.includes("tl-gap-pill"), "Opaque center gap blocker pill should be removed for continuous curve");
+  assert(/<path d="M [^"]+ C [^"]+" class="tl-cum-line"\/>/.test(htmlTl), "Cumulative curve must render as a continuous cubic Bezier path");
+  assert(/<path d="M [^"]+ C [^"]+" class="tl-rate-line"/.test(htmlTl), "Rate curve must render as a single continuous cubic Bezier path");
+  assert(!htmlTl.includes("tl-cum-gap"), "Segmented bridge lines should not exist in continuous curve mode");
 
   const { html: htmlTlPriv } = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
   ["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {

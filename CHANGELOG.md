@@ -2,6 +2,11 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [2.2.1] - 2026-12-01
+
+### Changed
+- **消耗与速率时间线升级为连续平滑曲线 + 非线性 X 轴**：移除旧版图表中央的黑色打断胶囊块与分段折线，采用过冲抑制的单调三次样条曲线（Monotone Cubic Spline）绘制端到端连续累计曲线、连续速率曲线与面积渐变；长空闲时段仍保留在 X 轴底部 `···` 非线性压缩标注及悬浮明细，兼顾连续视觉趋势与高信息密度。
+
 ## [2.2.0] - 2026-12-01
 
 ### Added
