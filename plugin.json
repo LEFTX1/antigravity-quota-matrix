@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "quota-matrix",
   "displayName": "额度监控",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Google Antigravity 多账号 Gemini 额度极简监控看板（额度监控）：可用时间线、三色额度梯度、5h 与周限自动联动归零、聚焦/全景双视图、生命周期 Hook 同步与一键防录屏脱敏。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

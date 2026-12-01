@@ -3,7 +3,9 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const app = new ExtApps.App({ name: "额度监控", version: "2.1.0" }, {});
+  const APP_VERSION = "2.2.0";
+  const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
+  const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
   const modalRoot = document.getElementById("modal-root");
 
@@ -29,6 +31,12 @@
     settingsOpen: false,
     aliasModalEmail: "",
     aliasInput: "",
+    updateModalOpen: false,
+    updateChecking: false,
+    updateApplying: false,
+    updateInfo: null,
+    updateNotice: "",
+    updateErr: "",
     timelineOpen: false,
     timelineDirty: false,
     timelineScope: "all",
@@ -290,7 +298,10 @@
       eyeOff: '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>',
       chart: '<path d="M3 3v18h18"/><path d="M7 15l4-4 4 3 5-6"/>',
       chevDown: '<polyline points="6 9 12 15 18 9"/>',
-      chevUp: '<polyline points="18 15 12 9 6 15"/>'
+      chevUp: '<polyline points="18 15 12 9 6 15"/>',
+      update: '<circle cx="12" cy="12" r="9"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/>',
+      copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+      external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>'
     };
     return `<svg class="ui-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${map[name] || map.check}</svg>`;
   }
@@ -344,6 +355,22 @@
       + (recName ? ` · 首选 ${recName}` : "");
     const curTheme = resolvedTheme();
     const synced = !S.busy && Date.now() < S.syncOkUntil;
+    const upd = S.updateInfo;
+    const hasNew = Boolean(upd?.has_update && !upd?.restart_required);
+    const restartReq = Boolean(upd?.restart_required);
+    const updCur = upd?.current_version || APP_VERSION;
+    const updLatest = upd?.latest_version || updCur;
+    const updBtnCls = hasNew ? "upd-btn has-new" : restartReq ? "icon-only upd-btn has-restart" : "icon-only upd-btn";
+    const updTip = hasNew
+      ? `发现新版本 v${updLatest}（当前 v${updCur}）· 点击查看`
+      : restartReq
+        ? `已更新至 v${updLatest} · 请重载插件或重启 Antigravity 生效`
+        : `检查更新 · 当前 v${updCur}`;
+    const updInner = hasNew
+      ? `${ico("update", 12)}<span class="new-badge">NEW</span>`
+      : restartReq
+        ? ico("check", 13)
+        : ico("update", 13);
 
     return `
       <header class="topbar">
@@ -364,6 +391,7 @@
             <button type="button" class="seg-btn ico ${curTheme === "dark" ? "active" : ""}" data-theme-set="dark" title="暗炭模式">${ico("moon", 12)}</button>
             <button type="button" class="seg-btn ico ${curTheme === "light" ? "active" : ""}" data-theme-set="light" title="暖白模式">${ico("sun", 12)}</button>
           </div>
+          <button type="button" class="btn ${updBtnCls}${S.updateChecking ? " spinning" : ""}" id="btn-update" title="${esc(updTip)}">${updInner}</button>
           <button type="button" class="btn icon-only ${S.settingsOpen ? "active-toggle" : ""}" id="btn-settings" title="设置">${ico("sliders", 13)}</button>
           <button type="button" class="btn primary icon-only ${S.busy ? "spinning" : ""}" id="btn-refresh" title="立即强刷实时额度" ${S.busy ? "disabled" : ""}>
             ${synced ? ico("check", 13) : ico("refresh", 13)}
@@ -375,6 +403,10 @@
   function renderSettingsPopover(snap) {
     if (!S.settingsOpen) return "";
     const cfg = snap.config || {};
+    const upd = S.updateInfo;
+    const hasNew = Boolean(upd?.has_update && !upd?.restart_required);
+    const curVer = upd?.current_version || APP_VERSION;
+    const latestVer = upd?.latest_version || curVer;
     return `
       <section class="settings-panel">
         <div class="settings-row">
@@ -387,6 +419,17 @@
               ${[["smart", "智能"], ["quota", "余量"], ["reset", "刷新"]].map(([id, lbl]) => `<button type="button" class="${S.sortMode === id ? "active" : ""}" data-sort-mode="${id}">${lbl}</button>`).join("")}
             </div>
           </div>
+        </div>
+        <div class="settings-row settings-divider">
+          <span class="settings-ver-meta">
+            <span>当前版本 v${esc(curVer)}</span>
+            ${hasNew ? `<span class="new-badge">NEW</span><span>发现 v${esc(latestVer)}</span>` : ""}
+          </span>
+          <button type="button" class="btn sm ${hasNew ? "upd-btn has-new" : ""}" id="btn-settings-update">
+            ${ico("update", 12)}
+            <span>${hasNew ? "查看更新" : "检查更新"}</span>
+            ${hasNew ? '<span class="new-badge">NEW</span>' : ""}
+          </button>
         </div>
       </section>`;
   }
@@ -1418,7 +1461,76 @@
     readout.innerHTML = renderHoverReadoutHtml(S.timelineData, idx, pmap, gapIdx);
   }
 
+  function anyModalOpen() {
+    return Boolean(S.aliasModalEmail || S.updateModalOpen);
+  }
+
+  function updateInstallCmd(info) {
+    const isWin = /win/i.test(String(navigator?.platform || navigator?.userAgent || ""));
+    const cmds = info?.commands || {};
+    if (isWin && cmds.windows) return cmds.windows;
+    if (!isWin && cmds.unix) return cmds.unix;
+    return cmds.windows || cmds.agy || `irm ${DEFAULT_REPO_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/install.ps1 | iex`;
+  }
+
+  function renderUpdateModalHtml() {
+    const info = S.updateInfo || {};
+    const curVer = info.current_version || APP_VERSION;
+    const latestVer = info.latest_version || curVer;
+    const hasNew = Boolean(info.has_update && !info.restart_required);
+    const restartReq = Boolean(info.restart_required);
+    const checkedAt = info.checked_at_ms ? fmtAgo(info.checked_at_ms) : (S.updateChecking ? "检查中…" : "尚未检查");
+    const cmdText = updateInstallCmd(info);
+    const errText = S.updateErr || (info.ok === false ? (info.error || "无法连接 GitHub") : "");
+
+    let statusPill = `<span class="upd-ver-chip is-ok">已是最新 v${esc(curVer)}</span>`;
+    if (S.updateChecking) {
+      statusPill = `<span class="upd-ver-chip">正在检查 GitHub…</span>`;
+    } else if (restartReq) {
+      statusPill = `<span class="upd-ver-chip is-ok">已更新 v${esc(latestVer)} · 待重载</span>`;
+    } else if (hasNew) {
+      statusPill = `<span class="upd-ver-chain"><span class="upd-ver-chip">v${esc(curVer)}</span><span>→</span><span class="upd-ver-chip is-new">v${esc(latestVer)}</span><span class="new-badge">NEW</span></span>`;
+    }
+
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-dialog" style="max-width:410px" role="dialog" aria-modal="true" aria-label="插件版本与更新">
+          <div class="modal-head">
+            <span class="modal-title">插件更新</span>
+            <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
+          </div>
+          <div class="upd-hero">
+            <div class="upd-ver-row">
+              <span style="font-size:12px;font-weight:700;color:var(--fg)">额度监控 (quota-matrix)</span>
+              ${statusPill}
+            </div>
+            <div class="upd-meta">
+              <span>上次检查：${esc(checkedAt)}</span>
+              <span>方式：${info.install_mode === "git" ? "Git 仓库" : "插件目录"}</span>
+            </div>
+          </div>
+          ${info.release_notes ? `<pre class="upd-notes">${esc(info.release_notes)}</pre>` : ""}
+          ${(S.updateNotice || restartReq) ? `<div class="upd-notice">${esc(S.updateNotice || `已更新至 v${latestVer}（本地账号数据已保留），请在 Customizations > Installed 中重载插件或重启客户端生效。`)}</div>` : ""}
+          ${errText ? `<div class="banner">${ico("alert", 13)}<span>${esc(errText)}</span></div>` : ""}
+          <div class="upd-cmd" title="终端一键安装/覆盖命令（保留本地数据）">
+            <code>${esc(cmdText)}</code>
+            <button type="button" class="btn sm icon-only" id="btn-upd-copy" title="复制更新命令">${ico("copy", 12)}</button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn sm" id="btn-upd-repo" title="在浏览器打开 GitHub 仓库">${ico("external", 12)}<span>GitHub</span></button>
+            <button type="button" class="btn sm ${S.updateChecking ? "spinning" : ""}" id="btn-upd-check" ${S.updateChecking || S.updateApplying ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.updateChecking ? "检查中" : "检查更新"}</span></button>
+            ${hasNew ? `<button type="button" class="btn sm accent-cta" id="btn-upd-apply" ${S.updateApplying || S.updateChecking ? "disabled" : ""}>${ico("update", 12)}<span>${S.updateApplying ? "更新中…" : "一键更新"}</span></button>` : ""}
+          </div>
+        </div>
+      </div>`;
+  }
+
   function renderModals() {
+    if (S.updateModalOpen) {
+      modalRoot.innerHTML = renderUpdateModalHtml();
+      convertTitles(modalRoot);
+      return;
+    }
     if (S.aliasModalEmail && !S.privacyMode) {
       modalRoot.innerHTML = `
         <div class="modal-backdrop" id="modal-backdrop">
@@ -1630,8 +1742,59 @@
     } finally {
       if (reqId === S.timelineSeq) {
         S.timelineLoading = false;
-        if (!S.aliasModalEmail) render();
+        if (!anyModalOpen()) render();
       }
+    }
+  }
+
+  async function checkPluginUpdate(force = false, silent = false) {
+    if (S.updateChecking) return;
+    S.updateChecking = true;
+    if (!silent) {
+      S.updateErr = "";
+      renderModals();
+    }
+    try {
+      const res = await app.callServerTool({ name: "check_plugin_update", arguments: { force: Boolean(force) } });
+      const sc = res?.structuredContent;
+      if (sc && sc.current_version) {
+        S.updateInfo = sc;
+        S.updateErr = (!silent && sc.ok === false) ? (sc.error || "检查更新失败") : "";
+      }
+    } catch (e) {
+      if (!silent) S.updateErr = String(e?.message || e);
+    } finally {
+      S.updateChecking = false;
+      if (!anyModalOpen()) render();
+      else {
+        renderModals();
+        const updBtn = document.getElementById("btn-update");
+        if (updBtn && S.snap) render();
+      }
+    }
+  }
+
+  async function applyPluginUpdateNow() {
+    if (S.updateApplying) return;
+    S.updateApplying = true;
+    S.updateErr = "";
+    S.updateNotice = "";
+    renderModals();
+    try {
+      const res = await app.callServerTool({ name: "apply_plugin_update", arguments: {} });
+      const sc = res?.structuredContent;
+      if (res?.isError || !sc?.ok) {
+        S.updateErr = sc?.error || res?.content?.[0]?.text || "更新失败，请使用下方命令手动升级";
+      } else {
+        S.updateInfo = { ...(S.updateInfo || {}), ...sc, has_update: false, restart_required: true };
+        S.updateNotice = sc.message || `已更新至 v${sc.updated_version || ""}，请重载插件或重启客户端生效。`;
+        showToast("更新包已写入，请重载插件生效");
+      }
+    } catch (e) {
+      S.updateErr = String(e?.message || e);
+    } finally {
+      S.updateApplying = false;
+      renderModals();
     }
   }
 
@@ -1689,7 +1852,7 @@
           S.lastDigest = dg;
           S.snap = sc;
           syncPrefsFromSnap(sc);
-          if (!S.aliasModalEmail) render();
+          if (!anyModalOpen()) render();
         }
         if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
           fetchTimeline(Boolean(S.timelineData));
@@ -1704,7 +1867,7 @@
   function tickClocks() {
     if (!S.snap) return;
     const now = Date.now();
-    if (!S.aliasModalEmail && computeFlipKey(S.snap, now) !== S.flipKey) {
+    if (!anyModalOpen() && computeFlipKey(S.snap, now) !== S.flipKey) {
       render();
       return;
     }
@@ -1747,6 +1910,15 @@
     if (btn.id === "btn-settings") {
       S.settingsOpen = !S.settingsOpen;
       render();
+      return;
+    }
+    if (btn.id === "btn-update" || btn.id === "btn-settings-update") {
+      S.updateModalOpen = true;
+      S.updateErr = "";
+      renderModals();
+      if (!S.updateInfo || !S.updateInfo.ok) {
+        checkPluginUpdate(true, false);
+      }
       return;
     }
     if (btn.id === "btn-refresh") {
@@ -1915,12 +2087,50 @@
   });
 
   modalRoot.addEventListener("click", async (e) => {
-    if (e.target.id === "modal-backdrop" || e.target.id === "btn-modal-close" || e.target.id === "btn-modal-close-2") {
+    const target = e.target;
+    const btn = target?.closest?.("button");
+    if (target?.id === "modal-backdrop" || btn?.id === "btn-modal-close" || btn?.id === "btn-modal-close-2") {
       S.aliasModalEmail = "";
-      renderModals();
+      S.updateModalOpen = false;
+      render();
       return;
     }
-    if (e.target.id === "btn-alias-save" && S.aliasModalEmail) {
+    if (btn?.id === "btn-upd-check") {
+      await checkPluginUpdate(true, false);
+      return;
+    }
+    if (btn?.id === "btn-upd-apply") {
+      await applyPluginUpdateNow();
+      return;
+    }
+    if (btn?.id === "btn-upd-copy") {
+      const cmd = updateInstallCmd(S.updateInfo);
+      try {
+        await navigator.clipboard.writeText(cmd);
+        showToast("已复制更新命令到剪贴板");
+      } catch {
+        S.updateErr = `请手动复制命令：${cmd}`;
+        renderModals();
+      }
+      return;
+    }
+    if (btn?.id === "btn-upd-repo") {
+      const url = S.updateInfo?.release_url || S.updateInfo?.repo_url || DEFAULT_REPO_URL;
+      try {
+        if (typeof app.openLink === "function" && app.getHostCapabilities?.()?.openLinks) {
+          await app.openLink({ url });
+          return;
+        }
+      } catch {}
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("已复制 GitHub 仓库链接");
+      } catch {
+        showToast(url);
+      }
+      return;
+    }
+    if (btn?.id === "btn-alias-save" && S.aliasModalEmail) {
       const email = S.aliasModalEmail;
       const val = document.getElementById("alias-input")?.value || "";
       S.aliasModalEmail = ""; renderModals();
@@ -1937,9 +2147,10 @@
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && S.aliasModalEmail) {
+    if (e.key === "Escape" && anyModalOpen()) {
       S.aliasModalEmail = "";
-      renderModals();
+      S.updateModalOpen = false;
+      render();
     }
   });
 
@@ -1959,7 +2170,7 @@
   app.ontoolinput = () => {};
   app.ontoolresult = (res) => {
     applySnapshot(res);
-    if (!S.aliasModalEmail) render();
+    if (!anyModalOpen()) render();
   };
   app.onhostcontextchanged = onHostContext;
 
@@ -1970,6 +2181,7 @@
     await app.connect();
     onHostContext(app.getHostContext());
     await pollSnapshot();
+    setTimeout(() => { checkPluginUpdate(false, true).catch(() => {}); }, 450);
     setInterval(pollSnapshot, 3000);
     setInterval(tickClocks, 1000);
   })().catch((e) => {

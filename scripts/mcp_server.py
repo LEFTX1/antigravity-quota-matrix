@@ -246,6 +246,42 @@ def remove_quota_account(email: str) -> types.CallToolResult:
     return _result()
 
 
+@mcp.tool(
+    name="check_plugin_update",
+    title="检查插件版本更新",
+    description="检查 GitHub 仓库是否存在新版本，用于界面展示 NEW 徽标与更新说明。",
+    meta=APP_ONLY_META,
+)
+def check_plugin_update(force: bool = False) -> types.CallToolResult:
+    """Check remote GitHub plugin.json for newer versions."""
+    info = qc.check_plugin_update(force=bool(force))
+    txt = (
+        f"发现新版 v{info.get('latest_version')}（当前 v{info.get('current_version')}）"
+        if info.get("has_update")
+        else f"当前版本 v{info.get('current_version')}"
+    )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=txt)],
+        structuredContent=info,
+    )
+
+
+@mcp.tool(
+    name="apply_plugin_update",
+    title="一键安装插件更新",
+    description="从 GitHub 拉取最新插件文件并安全替换本地插件文件（严格保留 data/ 用户数据）。",
+    meta=APP_ONLY_META,
+)
+def apply_plugin_update() -> types.CallToolResult:
+    """Download and apply the latest plugin version from GitHub while preserving data/."""
+    res = qc.apply_plugin_update()
+    return types.CallToolResult(
+        isError=not bool(res.get("ok")),
+        content=[types.TextContent(type="text", text=str(res.get("message") or res.get("error") or ""))],
+        structuredContent=res,
+    )
+
+
 def _poller() -> None:
     while True:
         wait = 30.0

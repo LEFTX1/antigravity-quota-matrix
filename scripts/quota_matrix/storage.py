@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from contextlib import contextmanager
@@ -37,9 +38,30 @@ _OBSOLETE_ACCOUNT_KEYS = (
 
 
 def get_data_dir() -> str:
-    """Return the runtime data directory, honoring QUOTA_MATRIX_DATA_DIR."""
+    """Return runtime data directory, honoring QUOTA_MATRIX_DATA_DIR then PLUGIN_DATA."""
     env_dir = os.environ.get(DATA_DIR_ENV)
-    target = os.path.abspath(env_dir) if env_dir else os.path.join(PLUGIN_ROOT, "data")
+    if env_dir:
+        target = os.path.abspath(env_dir)
+        os.makedirs(target, exist_ok=True)
+        return target
+
+    plugin_data = os.environ.get("PLUGIN_DATA")
+    if plugin_data:
+        target = os.path.abspath(plugin_data)
+        os.makedirs(target, exist_ok=True)
+        legacy_dir = os.path.join(PLUGIN_ROOT, "data")
+        if os.path.normcase(target) != os.path.normcase(os.path.abspath(legacy_dir)):
+            for fname in ("state.json", TOKEN_CACHE_FILENAME):
+                src = os.path.join(legacy_dir, fname)
+                dst = os.path.join(target, fname)
+                if os.path.isfile(src) and not os.path.exists(dst):
+                    try:
+                        shutil.copy2(src, dst)
+                    except OSError:
+                        pass
+        return target
+
+    target = os.path.join(PLUGIN_ROOT, "data")
     os.makedirs(target, exist_ok=True)
     return target
 

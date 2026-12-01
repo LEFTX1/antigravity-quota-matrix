@@ -141,15 +141,17 @@ const tlFixture = {
   buckets: tlBuckets
 };
 
-function renderWithState(viewMode, privacyMode, mutateFn) {
+function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   const snap = JSON.parse(JSON.stringify(fixture));
   snap.config.view_mode = viewMode;
   snap.config.privacy_mode = privacyMode;
   if (mutateFn) mutateFn(snap);
+  const updateFixture = opts.updateInfo || { ok: true, current_version: "2.2.0", latest_version: "2.2.0", has_update: false };
 
   const elements = new Map();
   const makeEl = (id) => {
     const attrs = new Map();
+    const listeners = {};
     return {
       id,
       innerHTML: "",
@@ -158,7 +160,8 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
       classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
       dataset: {},
       isConnected: true,
-      addEventListener() {},
+      addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+      _trigger(ev, e) { (listeners[ev] || []).forEach((fn) => fn(e)); },
       querySelectorAll() { return []; },
       closest() { return null; },
       setAttribute(k, v) { attrs.set(k, v); },
@@ -167,13 +170,17 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
     };
   };
   const appEl = makeEl("app");
+  const modalEl = makeEl("modal-root");
   elements.set("app", appEl);
-  elements.set("modal-root", makeEl("modal-root"));
+  elements.set("modal-root", modalEl);
 
   let fakeApp = null;
+  const scheduled = [];
   const ctx = {
     console, Date, Math, Number, String, Boolean, Array, Map, Set, JSON, RegExp, Error, Promise,
-    setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    navigator: { platform: "Win32", userAgent: "Win64" },
+    setTimeout: (fn) => { scheduled.push(fn); return scheduled.length; },
+    clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
     requestAnimationFrame: (fn) => fn(),
     document: {
       documentElement: makeEl("html"),
@@ -190,7 +197,10 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
           onhostcontextchanged: null,
           connect: async () => {},
           getHostContext: () => ({ theme: "dark" }),
-          callServerTool: async ({ name }) => ({ structuredContent: name === "get_usage_timeline" ? tlFixture : snap })
+          getHostCapabilities: () => ({ openLinks: true }),
+          callServerTool: async ({ name }) => ({
+            structuredContent: name === "get_usage_timeline" ? tlFixture : name === "check_plugin_update" ? updateFixture : snap
+          })
         };
         return fakeApp;
       }
@@ -203,8 +213,14 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
   vm.createContext(ctx);
   vm.runInContext(appJs, ctx);
   fakeApp.ontoolresult({ structuredContent: snap });
-  if (snap.config.timeline_open) {
-    return new Promise((resolve) => setImmediate(() => resolve(appEl.innerHTML)));
+  if (opts.runTimers) {
+    scheduled.forEach((fn) => { try { fn(); } catch {} });
+  }
+  if (opts.openUpdateModal) {
+    appEl._trigger("click", { target: { closest: () => ({ id: "btn-update", dataset: {} }) } });
+  }
+  if (snap.config.timeline_open || opts.runTimers || opts.openUpdateModal) {
+    return new Promise((resolve) => setImmediate(() => setImmediate(() => resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML }))));
   }
   return appEl.innerHTML;
 }
@@ -214,6 +230,8 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
   assert(htmlAll.includes("可用时间线"), "Missing availability timeline");
   assert(htmlAll.includes("双额与解锁总览"), "Missing unified matrix");
   assert(htmlAll.includes("is-gap"), "Missing weekly gap connector");
+  assert(htmlAll.includes('id="btn-update"'), "Missing check update button in topbar");
+  assert(!htmlAll.includes("new-badge"), "NEW badge must stay hidden when up to date");
   assert(!htmlAll.includes("76%"), "Week-locked account must zero stale 5h percent");
   assert(!htmlAll.includes("95%/h"), "Week-locked account must suppress burn rate");
   assert(!htmlAll.includes("mx-pin"), "Obsolete bar pin rings should be absent");
@@ -227,15 +245,31 @@ function renderWithState(viewMode, privacyMode, mutateFn) {
   });
   assert(htmlFocusCool.includes("可切 <strong>cool_soon</strong>"), "Focus hint missing switch clock time");
 
-  const htmlTl = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
+  const { html: htmlTl } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
   assert(htmlTl.includes("data-tl-gap=\"0\""), "Idle runs >= 4 must collapse into ··· gap slot");
   assert(htmlTl.includes("tl-gap-dot"), "Gap ellipsis dots missing in timeline charts");
 
-  const htmlTlPriv = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
+  const { html: htmlTlPriv } = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
   ["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {
     assert(!htmlTlPriv.includes(secret), `Privacy leak detected for: ${secret}`);
   });
   assert(htmlTlPriv.includes("账号 1") && htmlTlPriv.includes("账号 2"), "Privacy placeholders missing");
+
+  const { html: htmlNew, modalHtml } = await renderWithState("all", false, null, {
+    openUpdateModal: true,
+    updateInfo: {
+      ok: true,
+      current_version: "2.2.0",
+      latest_version: "2.3.0",
+      has_update: true,
+      restart_required: false,
+      release_notes: "- Better badges",
+      commands: { windows: "irm https://example.com/install.ps1 | iex" }
+    }
+  });
+  assert(htmlNew.includes('class="btn upd-btn has-new'), "Topbar update button must elevate when update exists");
+  assert(htmlNew.includes(">NEW</span>"), "Missing crisp NEW badge on topbar update button");
+  assert(modalHtml.includes("v2.3.0") && modalHtml.includes('id="btn-upd-apply"'), "Update modal missing version/apply CTA");
 
   console.log("UI_BUNDLE_TESTS_OK");
 })();

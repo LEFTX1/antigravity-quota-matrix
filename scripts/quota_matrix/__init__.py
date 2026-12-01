@@ -36,6 +36,7 @@ from .storage import (
     update_config,
 )
 from .timeline import build_account_spans, build_usage_timeline
+from .updater import apply_plugin_update, check_plugin_update
 
 __all__ = [
     "DEFAULT_CONFIG",
@@ -45,8 +46,10 @@ __all__ = [
     "WEEKLY_DETECT_THRESHOLD_SEC",
     "WEEKLY_LIMIT_THRESHOLD",
     "account_status",
+    "apply_plugin_update",
     "build_account_spans",
     "build_usage_timeline",
+    "check_plugin_update",
     "clean_avatar",
     "compute_burn",
     "default_state",
