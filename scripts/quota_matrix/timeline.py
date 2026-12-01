@@ -196,24 +196,25 @@ def _extract_quota_deltas(acct: dict[str, Any]) -> list[tuple[int, int, float]]:
 
 
 def _smooth_series(values: list[float]) -> list[float]:
-    """Apply light 3-point triangular smoothing across active timeline buckets."""
+    """Apply Gaussian-weighted smoothing across active timeline buckets while keeping long idle zeros exact."""
     n = len(values)
     if n < 3:
         return [round(v, 4) for v in values]
+    weights = (-2, 0.12), (-1, 0.22), (0, 0.32), (1, 0.22), (2, 0.12)
     out: list[float] = []
     for i in range(n):
-        if values[i] <= 0:
+        single_pause = i > 0 and i + 1 < n and values[i - 1] > 0 and values[i + 1] > 0
+        if values[i] <= 0 and not single_pause:
             out.append(0.0)
             continue
-        w_sum = 0.6 * values[i]
-        w_tot = 0.6
-        if i > 0:
-            w_sum += 0.2 * values[i - 1]
-            w_tot += 0.2
-        if i + 1 < n:
-            w_sum += 0.2 * values[i + 1]
-            w_tot += 0.2
-        out.append(round(w_sum / w_tot, 4))
+        w_sum = 0.0
+        w_tot = 0.0
+        for offset, w in weights:
+            j = i + offset
+            if 0 <= j < n:
+                w_sum += w * values[j]
+                w_tot += w
+        out.append(round(w_sum / w_tot, 4) if w_tot > 0 else 0.0)
     return out
 
 

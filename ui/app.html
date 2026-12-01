@@ -736,23 +736,21 @@ button.ico-act.is-tl-act.active { opacity: 1; color: var(--tl-c1); background: c
   width: 100%; height: auto; display: block; overflow: hidden;
   user-select: none; touch-action: pan-y;
 }
-.tl-grid-line { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.65; }
+.tl-grid-line { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.45; }
+.tl-axis-line { stroke: var(--border-strong); stroke-width: 1; opacity: 0.78; }
+.tl-axis-tick { stroke: var(--border-strong); stroke-width: 1; opacity: 0.72; }
 .tl-axis-txt { font-family: var(--num); font-size: 9.5px; font-weight: 700; fill: var(--fg-dim); }
-.tl-cum-line { fill: none; stroke: var(--warn); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; opacity: 0.92; }
-.tl-rate-avg { stroke: var(--fg-dim); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.85; }
-.tl-rate-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.tl-rate-smooth { fill: none; stroke-width: 1.4; stroke-dasharray: 3 3; stroke-linecap: round; opacity: 0.62; }
-.tl-gap-band { fill: color-mix(in srgb, var(--border) 22%, transparent); transition: fill .12s ease; }
-.tl-gap-col.is-active .tl-gap-band { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
-.tl-gap-edge { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.4; }
-.tl-gap-col.is-active .tl-gap-edge { stroke: var(--accent); opacity: 0.75; }
-.tl-gap-axis { fill: var(--fg-dim); }
-.tl-gap-dot { fill: var(--fg-dim); }
-.tl-gap-axis.is-active .tl-gap-dot { fill: var(--fg); }
+.tl-spend-line { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tl-cum-line { fill: none; stroke: var(--warn); stroke-width: 1.55; stroke-dasharray: 4 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0.86; }
+.tl-rate-avg { stroke: var(--fg-dim); stroke-width: 1.1; stroke-dasharray: 3 4; opacity: 0.72; }
+.tl-rate-line { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tl-rate-smooth { fill: none; stroke-width: 1.35; stroke-dasharray: 3 3; stroke-linecap: round; opacity: 0.58; }
 .tl-xhair { stroke: var(--fg-muted); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0; pointer-events: none; }
 .tl-xhair.is-on { opacity: 0.85; }
-.tl-bar-col { transition: opacity .1s ease; }
-.tl-bar-col.is-dim { opacity: 0.45; }
+.tl-focus-dot { opacity: 0; pointer-events: none; transition: opacity .08s ease; }
+.tl-focus-dot.is-on { opacity: 1; }
+.tl-focus-halo { fill: none; stroke-width: 2; opacity: 0; pointer-events: none; transition: opacity .08s ease; }
+.tl-focus-halo.is-on { opacity: 0.36; }
 .tl-hit { fill: transparent; cursor: crosshair; }
 
 .tl-empty {
@@ -1124,7 +1122,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "2.2.2";
+  const APP_VERSION = "2.3.0";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -1168,7 +1166,6 @@ container holding the app. Specify either width or maxWidth, and either height o
     timelineLoading: false,
     timelineErr: "",
     timelineHoverIdx: -1,
-    timelineHoverGapIdx: -1,
     timelineLayout: null,
     timelineLastFetchAt: 0,
     timelineSeq: 0
@@ -1959,23 +1956,14 @@ container holding the app. Specify either width or maxWidth, and either height o
     return metaByKey;
   }
 
-  function renderHoverReadoutHtml(tl, idx, pmap, gapIdx = -1) {
-    const gapsMeta = S.timelineLayout?.gapsMeta || [];
-    if (gapIdx >= 0 && gapIdx < gapsMeta.length) {
-      const g = gapsMeta[gapIdx];
-      return `
-        <span class="tl-hover-time">${esc(fmtSlotRange(g.startMs, g.endMs, tl.range_key))}</span>
-        <div class="tl-hover-metrics">
-          <span>非线性 X 轴已压缩空闲区间</span>
-          <span>跳过 <strong>${g.count}</strong> 个零消耗时段</span>
-        </div>`;
-    }
+  function renderHoverReadoutHtml(tl, idx, pmap) {
     const buckets = tl?.buckets || [];
     if (idx < 0 || idx >= buckets.length) {
-      const hasSkipped = gapsMeta.length > 0;
+      const hasSkipped = Boolean(S.timelineLayout?.hasSkipped);
+      const jumpNote = hasSkipped ? "（X 轴按活跃节点连续分布，时间刻度按实际跨度跳变）" : "";
       const hint = (tl?.metric === "tokens" && tl?.scope === "all" && Number(tl?.summary?.attributed_pct ?? 100) < 99.5)
-        ? `悬停或点击时段查看明细${hasSkipped ? "（X 轴已非线性压缩长空闲区间 ···）" : ""} · 未归属历史占 ${(100 - Number(tl.summary.attributed_pct || 0)).toFixed(1)}%`
-        : `悬停或点击图表时段查看消耗量、速率与账号占比明细${hasSkipped ? "（X 轴已非线性压缩长空闲区间 ···）" : ""}`;
+        ? `悬停或点击曲线查看明细${jumpNote} · 未归属历史占 ${(100 - Number(tl.summary.attributed_pct || 0)).toFixed(1)}%`
+        : `悬停或点击曲线查看消耗量、速率与账号占比明细${jumpNote}`;
       return `<span class="tl-hover-hint">${esc(hint)}</span>`;
     }
     const b = buckets[idx];
@@ -2011,21 +1999,21 @@ container holding the app. Specify either width or maxWidth, and either height o
       </div>`;
   }
 
-  function buildTimelineDisplaySlots(buckets) {
+  function buildTimelineCurvePoints(buckets) {
     const n = buckets.length;
     const hasActivity = buckets.some((b) => Number(b.total || 0) > 0 || Number(b.rate_per_hour || 0) > 0);
-    if (!hasActivity || n <= 5) {
-      return buckets.map((b, i) => ({ type: "bucket", b, origIdx: i }));
+    if (!hasActivity || n <= 8) {
+      return { pts: buckets.map((b, i) => ({ b, origIdx: i })), hasSkipped: false };
     }
 
     const isIdle = (b) => Number(b.total || 0) <= 0 && Number(b.rate_per_hour || 0) <= 0;
-    const slots = [];
-    let gapIdx = 0;
+    const pts = [];
+    let hasSkipped = false;
     let i = 0;
 
     while (i < n) {
       if (!isIdle(buckets[i])) {
-        slots.push({ type: "bucket", b: buckets[i], origIdx: i });
+        pts.push({ b: buckets[i], origIdx: i });
         i += 1;
         continue;
       }
@@ -2034,24 +2022,59 @@ container holding the app. Specify either width or maxWidth, and either height o
       const rEnd = i - 1;
       const len = rEnd - rStart + 1;
 
-      // Preserve anchor buckets at both boundaries of long zero runs so curves stay continuous over non-linear X spans
-      if (len >= 4) {
-        slots.push({ type: "bucket", b: buckets[rStart], origIdx: rStart });
-        slots.push({
-          type: "gap",
-          gapIdx: gapIdx++,
-          count: len - 2,
-          startMs: buckets[rStart + 1].start_ms,
-          endMs: buckets[rEnd - 1].end_ms
-        });
-        slots.push({ type: "bucket", b: buckets[rEnd], origIdx: rEnd });
+      if (len >= 3) {
+        // Keep only boundary zero anchors so long idle runs compress naturally along an unbroken X-axis
+        pts.push({ b: buckets[rStart], origIdx: rStart });
+        pts.push({ b: buckets[rEnd], origIdx: rEnd });
+        hasSkipped = true;
       } else {
         for (let j = rStart; j <= rEnd; j += 1) {
-          slots.push({ type: "bucket", b: buckets[j], origIdx: j });
+          pts.push({ b: buckets[j], origIdx: j });
         }
       }
     }
-    return slots;
+    return { pts, hasSkipped };
+  }
+
+  function calcNiceAxis(rawMax, isPct = false) {
+    if (!(rawMax > 1e-9)) return { maxVal: 1, ratios: [0] };
+    if (isPct && rawMax <= 100 && rawMax >= 80) {
+      return { maxVal: 100, ratios: [0, 0.25, 0.5, 0.75, 1] };
+    }
+    const target = rawMax * 1.08;
+    const bases = [1, 1.5, 2, 2.5, 3, 4, 5, 8, 10];
+    let bestMax = target;
+    let bestIntervals = 4;
+    let bestDiff = Infinity;
+    for (const intervals of [3, 4]) {
+      const approxStep = target / intervals;
+      const mag = Math.pow(10, Math.floor(Math.log10(Math.max(approxStep, 1e-12))));
+      for (const b of bases) {
+        const step = b * mag;
+        const ceiling = step * intervals;
+        if (ceiling + 1e-9 >= target) {
+          const diff = ceiling - target;
+          if (diff < bestDiff - 1e-12) {
+            bestDiff = diff;
+            bestMax = ceiling;
+            bestIntervals = intervals;
+          }
+          break;
+        }
+      }
+    }
+    const ratios = [];
+    for (let k = 0; k <= bestIntervals; k += 1) ratios.push(k / bestIntervals);
+    return { maxVal: bestMax, ratios };
+  }
+
+  function fmtAxisVal(v, metric, tokenUnit, isRate = false) {
+    if (metric === "tokens" && tokenUnit === "usd") {
+      const n = Number(v || 0);
+      const base = n > 0 && Math.abs(n - Math.round(n)) < 0.005 ? "$" + Math.round(n) : fmtUsd(n);
+      return isRate ? base + "/h" : base;
+    }
+    return isRate ? fmtTlRate(v, metric, tokenUnit) : fmtTlVal(v, metric, tokenUnit);
   }
 
   /** Fritsch-Carlson monotone cubic spline: smooth C1 curve without negative dips or overshoot on warped X axes. */
@@ -2125,6 +2148,31 @@ container holding the app. Specify either width or maxWidth, and either height o
     return `M ${pts[0].x.toFixed(1)},${baseY.toFixed(1)} L ${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)} ${cmds.join(" ")} L ${last.x.toFixed(1)},${baseY.toFixed(1)} Z`;
   }
 
+  function buildHorizontalHueStops(curveNodes, pL, plotW, defaultCol) {
+    if (!curveNodes.length) return `<stop offset="0%" stop-color="${defaultCol}"/>`;
+    const activeCols = curveNodes.map((n) => (n.hasAct ? n.col : null));
+    let lastSeen = activeCols.find((c) => c !== null) || defaultCol;
+    const propagated = activeCols.map((c) => {
+      if (c !== null) lastSeen = c;
+      return lastSeen;
+    });
+    const stops = [];
+    for (let i = 0; i < curveNodes.length; i += 1) {
+      const c = propagated[i];
+      const off = plotW > 0 ? Math.max(0, Math.min(1, (curveNodes[i].cx - pL) / plotW)) : 0;
+      if (!stops.length || stops[stops.length - 1].col !== c || i === curveNodes.length - 1) {
+        if (stops.length && stops[stops.length - 1].col !== c && i > 0) {
+          const prevOff = plotW > 0 ? Math.max(0, Math.min(1, (curveNodes[i - 1].cx - pL) / plotW)) : 0;
+          if (prevOff > stops[stops.length - 1].off + 0.002) {
+            stops.push({ off: prevOff, col: stops[stops.length - 1].col });
+          }
+        }
+        stops.push({ off, col: c });
+      }
+    }
+    return stops.map((s) => `<stop offset="${(s.off * 100).toFixed(1)}%" stop-color="${s.col}"/>`).join("");
+  }
+
   function renderTimelineCharts(tl, pmap) {
     const buckets = tl?.buckets || [];
     if (!buckets.length) {
@@ -2132,247 +2180,229 @@ container holding the app. Specify either width or maxWidth, and either height o
       return `<div class="tl-empty">当前时间窗暂无可展示数据</div>`;
     }
     const metaByKey = buildTlMetaMaps(tl, pmap);
-    const displaySlots = buildTimelineDisplaySlots(buckets);
+    const { pts: kept, hasSkipped } = buildTimelineCurvePoints(buckets);
 
-    const W = 540, H = 160;
-    const pL = 48, pR = 12, pT = 14, pB = 22;
+    const W = 540, H = 164;
+    const pL = 50, pR = 14, pT = 14, pB = 24;
     const plotW = W - pL - pR;
     const plotH = H - pT - pB;
     const baseY = pT + plotH;
 
-    const bucketSlotsCount = displaySlots.filter((s) => s.type === "bucket").length;
-    const gapSlotsCount = displaySlots.length - bucketSlotsCount;
-    const gapW = gapSlotsCount ? Math.min(24, (plotW * 0.16) / gapSlotsCount) : 0;
-    const slotW = bucketSlotsCount ? (plotW - gapSlotsCount * gapW) / bucketSlotsCount : plotW;
-    const barW = Math.max(3, Math.min(18, slotW * 0.66));
-
-    const bucketX = new Map();
-    const gapsMeta = [];
-    let curX = pL;
-    displaySlots.forEach((s) => {
-      const w = s.type === "gap" ? gapW : slotW;
-      const cx = curX + w / 2;
-      s.x0 = curX;
-      s.x1 = curX + w;
-      s.w = w;
-      s.cx = cx;
-      if (s.type === "gap") {
-        gapsMeta.push({ gapIdx: s.gapIdx, x0: s.x0, x1: s.x1, cx, w, count: s.count, startMs: s.startMs, endMs: s.endMs });
-      } else {
-        bucketX.set(s.origIdx, cx);
-      }
-      curX += w;
-    });
-    S.timelineLayout = { bucketX, gapsMeta };
-
     const singleMeta = tl.scope !== "all" ? metaByKey.get(tl.scope) : null;
     const primaryCol = singleMeta ? singleMeta.color : "var(--tl-c1)";
+    const isQuota = tl.metric === "quota";
 
-    const rawMaxBar = Math.max(0, ...buckets.map((b) => Number(b.total || 0)));
+    const rawMaxSpend = Math.max(0, ...buckets.map((b) => Number(b.total || 0)));
     const rawMaxCum = Math.max(0, ...buckets.map((b) => Number(b.cum || 0)));
     const rawMaxRate = Math.max(
       0,
       ...buckets.map((b) => Math.max(Number(b.rate_per_hour || 0), Number(b.rate_smooth || 0))),
       Number(tl.summary?.avg_rate_per_hour || 0)
     );
-    const hasSpend = rawMaxBar > 1e-6;
+    const hasSpend = rawMaxSpend > 1e-6;
     const hasRate = rawMaxRate > 1e-6;
-    const maxBar = hasSpend ? rawMaxBar : 1;
-    const maxCum = rawMaxCum > 1e-6 ? rawMaxCum : 1;
-    const maxRate = hasRate ? rawMaxRate : 1;
+    const spendScale = calcNiceAxis(rawMaxSpend, isQuota);
+    const cumScale = rawMaxCum > 1e-6 ? rawMaxCum * 1.06 : 1;
+    const rateScale = calcNiceAxis(rawMaxRate, isQuota);
+    const maxSpend = spendScale.maxVal;
+    const maxCum = cumScale;
+    const maxRate = rateScale.maxVal;
 
-    // Non-overlapping X-axis time ticks aligned around active segments & ··· idle breaks
-    const bucketDisplay = displaySlots.filter((s) => s.type === "bucket");
-    const candidateIdxs = new Set();
-    if (bucketDisplay.length) {
-      candidateIdxs.add(0);
-      candidateIdxs.add(bucketDisplay.length - 1);
-      if (!gapsMeta.length) {
-        candidateIdxs.add(Math.floor((bucketDisplay.length - 1) * 0.33));
-        candidateIdxs.add(Math.floor((bucketDisplay.length - 1) * 0.66));
-      } else {
-        displaySlots.forEach((s, si) => {
-          if (s.type === "gap") {
-            if (si > 0 && displaySlots[si - 1].type === "bucket") {
-              candidateIdxs.add(bucketDisplay.indexOf(displaySlots[si - 1]));
-            }
-            if (si + 1 < displaySlots.length && displaySlots[si + 1].type === "bucket") {
-              candidateIdxs.add(bucketDisplay.indexOf(displaySlots[si + 1]));
-            }
-          }
-        });
-      }
-    }
-    const sortedCands = [...candidateIdxs].filter((k) => k >= 0).sort((a, b) => a - b);
-    const xTicks = [];
-    sortedCands.forEach((bIdx, pos) => {
-      const s = bucketDisplay[bIdx];
-      const isFirst = pos === 0 && displaySlots[0]?.type === "bucket";
-      const isLast = bIdx === bucketDisplay.length - 1 && displaySlots[displaySlots.length - 1]?.type === "bucket";
-      const anchor = isFirst ? "start" : isLast ? "end" : "middle";
-      const xPos = isFirst ? pL : isLast ? (W - pR) : s.cx;
-      const tooCloseGap = gapsMeta.some((g) => Math.abs(xPos - g.cx) < 20);
-      if (tooCloseGap && !isFirst && !isLast) return;
-      if (xTicks.length && !isLast && (xPos - xTicks[xTicks.length - 1].xPos) < 42) return;
-      if (isLast && xTicks.length && (xPos - xTicks[xTicks.length - 1].xPos) < 38) {
-        if (!xTicks[xTicks.length - 1].isFirst) xTicks.pop();
-      }
-      xTicks.push({ xPos, anchor, label: fmtAxisTime(s.b.start_ms, tl.range_key), isFirst });
-    });
-
-    const gapAxisDotsHtml = gapsMeta.map((g) => (
-      `<g class="tl-gap-axis" data-tl-gap-col="${g.gapIdx}">
-        <circle cx="${(g.cx - 4).toFixed(1)}" cy="${H - 8.5}" r="1.25" class="tl-gap-dot"/>
-        <circle cx="${g.cx.toFixed(1)}" cy="${H - 8.5}" r="1.25" class="tl-gap-dot"/>
-        <circle cx="${(g.cx + 4).toFixed(1)}" cy="${H - 8.5}" r="1.25" class="tl-gap-dot"/>
-      </g>`
-    )).join("");
-
-    const xAxisHtml = xTicks.map((t) => (
-      `<text x="${t.xPos.toFixed(1)}" y="${H - 5}" text-anchor="${t.anchor}" class="tl-axis-txt">${esc(t.label)}</text>`
-    )).join("") + gapAxisDotsHtml;
-
-    const makeYGrid = (maxV, hasData, fmtFn) => (hasData ? [0, 0.5, 1] : [0]).map((r) => {
-      const y = baseY - r * plotH;
-      const lbl = r === 0 ? "0" : fmtFn(maxV * r);
-      return `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" class="tl-grid-line"/>
-              <text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="tl-axis-txt">${esc(lbl)}</text>`;
-    }).join("");
-
-    const renderGapColumns = (kind) => gapsMeta.map((g) => (
-      `<g class="tl-gap-col" data-tl-gap-col="${g.gapIdx}">
-         <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-gap-band"/>
-         <line x1="${g.x0.toFixed(1)}" y1="${pT}" x2="${g.x0.toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
-         <line x1="${g.x1.toFixed(1)}" y1="${pT}" x2="${g.x1.toFixed(1)}" y2="${baseY}" class="tl-gap-edge"/>
-       </g>
-       <rect x="${g.x0.toFixed(1)}" y="${pT}" width="${g.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-gap="${g.gapIdx}" data-tl-kind="${kind}"/>`
-    )).join("");
-
-    const bucketSlots = displaySlots.filter((s) => s.type === "bucket");
-
-    // Chart 1: Stacked Spend Bars + Continuous Smooth Cumulative Curve across non-linear X axis
-    const spendGrid = makeYGrid(maxBar, hasSpend, (v) => fmtTlVal(v, tl.metric, tl.token_unit));
-    const barsHtml = bucketSlots.map((s) => {
-      const b = s.b;
-      const x = s.cx - barW / 2;
+    const M = kept.length;
+    const pointsMap = new Map();
+    const curveNodes = kept.map((item, k) => {
+      const b = item.b;
+      const cx = M === 1 ? (pL + plotW / 2) : (pL + (k / (M - 1)) * plotW);
       const tot = Number(b.total || 0);
-      let segsHtml = "";
-      if (tot > 0) {
-        if (tl.scope === "all" && b.by_account) {
-          const entries = Object.entries(b.by_account)
-            .filter(([, v]) => v > 0)
-            .sort((a, z) => (a[0] === "__unattributed__" ? -1 : z[0] === "__unattributed__" ? 1 : a[0].localeCompare(z[0])));
-          let curY = baseY;
-          for (const [k, v] of entries) {
-            const h = Math.max(1.2, (Number(v) / maxBar) * plotH);
-            const y = Math.max(pT, curY - h);
-            const col = metaByKey.get(k)?.color || "var(--tl-unattr)";
-            segsHtml += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, curY - y).toFixed(1)}" rx="1.5" fill="${col}"/>`;
-            curY = y;
-          }
-        } else {
-          const h = Math.max(1.5, (tot / maxBar) * plotH);
-          segsHtml = `<rect x="${x.toFixed(1)}" y="${(baseY - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.8" fill="${primaryCol}"/>`;
+      const cum = Number(b.cum || 0);
+      const rt = Number(b.rate_per_hour || 0);
+      const rs = Number(b.rate_smooth || 0);
+      const spendY = baseY - Math.min(1, tot / maxSpend) * plotH;
+      const cumY = baseY - Math.min(1, cum / maxCum) * plotH;
+      const rateY = baseY - Math.min(1, rt / maxRate) * plotH;
+      const smoothY = baseY - Math.min(1, rs / maxRate) * plotH;
+      const hasAct = tot > 0 || rt > 0;
+      const col = tl.scope === "all" && b.dominant_key
+        ? (metaByKey.get(b.dominant_key)?.color || primaryCol)
+        : primaryCol;
+      const node = { k, origIdx: item.origIdx, b, cx, spendY, cumY, rateY, smoothY, hasAct, col };
+      pointsMap.set(item.origIdx, node);
+      return node;
+    });
+    S.timelineLayout = { pointsMap, hasSkipped };
+
+    // Natural unbroken X-axis time ticks: always show endpoints + skip boundaries + evenly fill without overlap
+    const candK = new Set();
+    if (M >= 1) {
+      candK.add(0);
+      candK.add(M - 1);
+      for (let k = 0; k < M - 1; k += 1) {
+        if (curveNodes[k + 1].origIdx - curveNodes[k].origIdx > 1) {
+          candK.add(k);
+          candK.add(k + 1);
         }
       }
-      return `<g class="tl-bar-col" data-tl-col="${s.origIdx}">${segsHtml}</g>
-              <rect x="${s.x0.toFixed(1)}" y="${pT}" width="${s.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${s.origIdx}"/>`;
+      const desired = Math.min(6, M);
+      for (let d = 1; d < desired - 1; d += 1) {
+        candK.add(Math.round((d / (desired - 1)) * (M - 1)));
+      }
+    }
+    const minLabelGap = tl.range_key === "7d" ? 76 : 56;
+    const sortedK = [...candK].sort((a, b) => a - b);
+    const xTicks = [];
+    sortedK.forEach((k, pos) => {
+      const node = curveNodes[k];
+      const isFirst = k === 0;
+      const isLast = k === M - 1;
+      const anchor = isFirst ? "start" : isLast ? "end" : "middle";
+      const tickX = node.cx;
+      const textX = isFirst ? pL : isLast ? (W - pR) : node.cx;
+      if (xTicks.length && !isLast && (textX - xTicks[xTicks.length - 1].textX) < minLabelGap) return;
+      if (isLast && xTicks.length && (textX - xTicks[xTicks.length - 1].textX) < minLabelGap * 0.85) {
+        if (!xTicks[xTicks.length - 1].isFirst) xTicks.pop();
+      }
+      xTicks.push({ tickX, textX, anchor, label: fmtAxisTime(node.b.start_ms, tl.range_key), isFirst, pos });
+    });
+
+    const xAxisHtml = `<line x1="${pL}" y1="${baseY.toFixed(1)}" x2="${W - pR}" y2="${baseY.toFixed(1)}" class="tl-axis-line"/>`
+      + xTicks.map((t) => (
+        `<line x1="${t.tickX.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${t.tickX.toFixed(1)}" y2="${(baseY + 3.5).toFixed(1)}" class="tl-axis-tick"/>
+         <text x="${t.textX.toFixed(1)}" y="${H - 5}" text-anchor="${t.anchor}" class="tl-axis-txt">${esc(t.label)}</text>`
+      )).join("");
+
+    const makeYGrid = (scaleObj, hasData, isRateAxis) => {
+      const ratios = hasData ? scaleObj.ratios : [0];
+      return ratios.map((r) => {
+        const y = baseY - r * plotH;
+        const lbl = r === 0 ? "0" : fmtAxisVal(scaleObj.maxVal * r, tl.metric, tl.token_unit, isRateAxis);
+        const lineHtml = r > 0 ? `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" class="tl-grid-line"/>` : "";
+        return `${lineHtml}<text x="${pL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="tl-axis-txt">${esc(lbl)}</text>`;
+      }).join("");
+    };
+
+    const hitsHtml = curveNodes.map((n, k) => {
+      const x0 = k === 0 ? pL : (curveNodes[k - 1].cx + n.cx) / 2;
+      const x1 = k === M - 1 ? (W - pR) : (n.cx + curveNodes[k + 1].cx) / 2;
+      return `<rect x="${x0.toFixed(1)}" y="${pT}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${n.origIdx}"/>`;
     }).join("");
 
-    let cumLineHtml = "";
-    if (hasSpend && bucketSlots.length >= 2) {
-      const cumPts = bucketSlots.map((s) => ({
-        x: s.cx,
-        y: baseY - (Number(s.b.cum || 0) / maxCum) * plotH
-      }));
-      cumLineHtml = `<path d="${buildCurveLinePath(cumPts, pT, baseY)}" class="tl-cum-line"/>`;
+    const uid = `${tl.metric}-${tl.range_key}-${tl.scope === "all" ? "all" : "single"}`.replace(/[^a-zA-Z0-9_-]/g, "");
+    const hueStopsHtml = buildHorizontalHueStops(curveNodes, pL, plotW, primaryCol);
+    const spendStrokeId = `tl-ss-${uid}`;
+    const spendMaskId = `tl-sm-${uid}`;
+    const spendFadeId = `tl-sf-${uid}`;
+    const rateStrokeId = `tl-rs-${uid}`;
+    const rateMaskId = `tl-rm-${uid}`;
+    const rateFadeId = `tl-rf-${uid}`;
+
+    // Chart 1: Smooth Spend Area Curve + Smooth Cumulative Trend Curve
+    const spendGrid = makeYGrid(spendScale, hasSpend, false);
+    const spendPts = curveNodes.map((n) => ({ x: n.cx, y: n.spendY }));
+    const cumPts = curveNodes.map((n) => ({ x: n.cx, y: n.cumY }));
+    let peakSpendNode = null;
+    curveNodes.forEach((n) => {
+      if (Number(n.b.total || 0) > 0 && (!peakSpendNode || Number(n.b.total) > Number(peakSpendNode.b.total))) {
+        peakSpendNode = n;
+      }
+    });
+
+    let spendCurvesHtml = "";
+    if (hasSpend && curveNodes.length >= 2) {
+      const spendArea = buildCurveAreaPath(spendPts, baseY, pT, baseY);
+      const spendLine = buildCurveLinePath(spendPts, pT, baseY);
+      const cumLine = buildCurveLinePath(cumPts, pT, baseY);
+      spendCurvesHtml = `
+        <path d="${spendArea}" fill="url(#${spendStrokeId})" mask="url(#${spendMaskId})"/>
+        <path d="${cumLine}" class="tl-cum-line"/>
+        <path d="${spendLine}" class="tl-spend-line" stroke="url(#${spendStrokeId})"/>`;
     }
+    const peakSpendMarker = peakSpendNode
+      ? `<circle cx="${peakSpendNode.cx.toFixed(1)}" cy="${peakSpendNode.spendY.toFixed(1)}" r="6" fill="none" stroke="${peakSpendNode.col}" stroke-width="1.5" opacity="0.35"/>
+         <circle cx="${peakSpendNode.cx.toFixed(1)}" cy="${peakSpendNode.spendY.toFixed(1)}" r="3.1" fill="${peakSpendNode.col}" stroke="var(--surface)" stroke-width="1.3"/>`
+      : "";
 
     const emptyMarkSpend = !hasSpend ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无消耗记录</text>` : "";
     const spendSvg = `
       <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费时间线">
+        <defs>
+          <linearGradient id="${spendStrokeId}" gradientUnits="userSpaceOnUse" x1="${pL}" y1="0" x2="${W - pR}" y2="0">${hueStopsHtml}</linearGradient>
+          <linearGradient id="${spendFadeId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.36"/>
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+          </linearGradient>
+          <mask id="${spendMaskId}">
+            <rect x="${pL}" y="${pT}" width="${plotW}" height="${plotH}" fill="url(#${spendFadeId})"/>
+          </mask>
+        </defs>
         ${spendGrid}
-        ${renderGapColumns("spend")}
-        ${barsHtml}
-        ${cumLineHtml}
+        ${spendCurvesHtml}
+        ${peakSpendMarker}
         ${emptyMarkSpend}
         <line x1="0" y1="${pT}" x2="0" y2="${baseY}" class="tl-xhair" data-tl-xhair="spend"/>
+        <circle cx="0" cy="0" r="6.5" class="tl-focus-halo" data-tl-focus-halo="spend"/>
+        <circle cx="0" cy="0" r="3.4" stroke="var(--surface)" stroke-width="1.4" class="tl-focus-dot" data-tl-focus="spend"/>
+        <circle cx="0" cy="0" r="2.8" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.2" class="tl-focus-dot" data-tl-focus="cum"/>
+        ${hitsHtml}
         ${xAxisHtml}
       </svg>`;
 
-    // Chart 2: Continuous Smooth Rate Curve over non-linear compressed X axis
-    const rateGrid = makeYGrid(maxRate, hasRate, (v) => fmtTlRate(v, tl.metric, tl.token_unit));
-    const gradId = `tl-rg-${tl.metric}-${tl.range_key}`;
-    const dotsHtml = [];
-    const ratePts = [];
-    const smoothPts = [];
-    let peakCx = null;
-    let peakVal = -1;
-
-    bucketSlots.forEach((s) => {
-      const rt = Number(s.b.rate_per_hour || 0);
-      const rs = Number(s.b.rate_smooth || 0);
-      const ry = baseY - (rt / maxRate) * plotH;
-      const sy = baseY - (rs / maxRate) * plotH;
-      ratePts.push({ x: s.cx, y: ry });
-      smoothPts.push({ x: s.cx, y: sy });
-      if (rt > peakVal && rt > 0) {
-        peakVal = rt;
-        peakCx = s.cx;
-      }
-      if (rt > 0) {
-        const dotCol = tl.scope === "all" && s.b.dominant_key
-          ? (metaByKey.get(s.b.dominant_key)?.color || primaryCol)
-          : primaryCol;
-        dotsHtml.push(`<circle cx="${s.cx.toFixed(1)}" cy="${ry.toFixed(1)}" r="2.7" fill="${dotCol}" stroke="var(--surface)" stroke-width="1"/>`);
+    // Chart 2: Continuous Smooth Rate Curve over natural jumping-label X-axis
+    const rateGrid = makeYGrid(rateScale, hasRate, true);
+    const ratePts = curveNodes.map((n) => ({ x: n.cx, y: n.rateY }));
+    const smoothPts = curveNodes.map((n) => ({ x: n.cx, y: n.smoothY }));
+    let peakRateNode = null;
+    curveNodes.forEach((n) => {
+      if (Number(n.b.rate_per_hour || 0) > 0 && (!peakRateNode || Number(n.b.rate_per_hour) >= Number(peakRateNode.b.rate_per_hour))) {
+        peakRateNode = n;
       }
     });
 
     let rateCurvesHtml = "";
     if (hasRate && ratePts.length >= 2) {
-      const area = `<path d="${buildCurveAreaPath(ratePts, baseY, pT, baseY)}" fill="url(#${gradId})"/>`;
-      const smoothCurve = `<path d="${buildCurveLinePath(smoothPts, pT, baseY)}" class="tl-rate-smooth" stroke="${primaryCol}"/>`;
-      const rateCurve = `<path d="${buildCurveLinePath(ratePts, pT, baseY)}" class="tl-rate-line" stroke="${primaryCol}"/>`;
+      const area = `<path d="${buildCurveAreaPath(ratePts, baseY, pT, baseY)}" fill="url(#${rateStrokeId})" mask="url(#${rateMaskId})"/>`;
+      const smoothCurve = `<path d="${buildCurveLinePath(smoothPts, pT, baseY)}" class="tl-rate-smooth" stroke="url(#${rateStrokeId})"/>`;
+      const rateCurve = `<path d="${buildCurveLinePath(ratePts, pT, baseY)}" class="tl-rate-line" stroke="url(#${rateStrokeId})"/>`;
       rateCurvesHtml = area + smoothCurve + rateCurve;
     }
 
     const avgRate = Number(tl.summary?.avg_rate_per_hour || 0);
-    const avgY = avgRate > 0 ? (baseY - (avgRate / maxRate) * plotH) : null;
+    const avgY = avgRate > 0 ? Math.max(pT, baseY - Math.min(1, avgRate / maxRate) * plotH) : null;
     const avgLineHtml = avgY !== null
       ? `<line x1="${pL}" y1="${avgY.toFixed(1)}" x2="${W - pR}" y2="${avgY.toFixed(1)}" class="tl-rate-avg"/>`
       : "";
 
-    const peakMarker = peakCx !== null
-      ? `<circle cx="${peakCx.toFixed(1)}" cy="${(baseY - (peakVal / maxRate) * plotH).toFixed(1)}" r="4.5" fill="none" stroke="var(--warn)" stroke-width="1.6"/>`
+    const peakMarker = peakRateNode
+      ? `<circle cx="${peakRateNode.cx.toFixed(1)}" cy="${peakRateNode.rateY.toFixed(1)}" r="6.5" fill="none" stroke="var(--warn)" stroke-width="1.5" opacity="0.45"/>
+         <circle cx="${peakRateNode.cx.toFixed(1)}" cy="${peakRateNode.rateY.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`
       : "";
-
-    const rateHits = bucketSlots.map((s) => (
-      `<rect x="${s.x0.toFixed(1)}" y="${pT}" width="${s.w.toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${s.origIdx}"/>`
-    )).join("");
 
     const emptyMarkRate = !hasRate ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无速率波动</text>` : "";
     const rateSvg = `
       <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费速率时间线">
         <defs>
-          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="${primaryCol}" stop-opacity="0.28"/>
-            <stop offset="100%" stop-color="${primaryCol}" stop-opacity="0.02"/>
+          <linearGradient id="${rateStrokeId}" gradientUnits="userSpaceOnUse" x1="${pL}" y1="0" x2="${W - pR}" y2="0">${hueStopsHtml}</linearGradient>
+          <linearGradient id="${rateFadeId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0.02"/>
           </linearGradient>
+          <mask id="${rateMaskId}">
+            <rect x="${pL}" y="${pT}" width="${plotW}" height="${plotH}" fill="url(#${rateFadeId})"/>
+          </mask>
         </defs>
         ${rateGrid}
-        ${renderGapColumns("rate")}
         ${avgLineHtml}
         ${rateCurvesHtml}
-        ${dotsHtml.join("")}
         ${peakMarker}
         ${emptyMarkRate}
         <line x1="0" y1="${pT}" x2="0" y2="${baseY}" class="tl-xhair" data-tl-xhair="rate"/>
-        ${rateHits}
+        <circle cx="0" cy="0" r="6.5" class="tl-focus-halo" data-tl-focus-halo="rate"/>
+        <circle cx="0" cy="0" r="3.4" stroke="var(--surface)" stroke-width="1.4" class="tl-focus-dot" data-tl-focus="rate"/>
+        ${hitsHtml}
         ${xAxisHtml}
       </svg>`;
 
-    const spendTitle = tl.metric === "quota" ? "额度花费时间线" : "Token 花费时间线";
-    const rateTitle = tl.metric === "quota" ? "额度花费速率时间线" : "Token 花费速率时间线";
+    const spendTitle = tl.metric === "quota" ? "额度花费曲线" : "Token 花费曲线";
+    const rateTitle = tl.metric === "quota" ? "额度速率曲线" : "Token 速率曲线";
     const totalDisp = fmtTlVal(tl.summary?.total_spend || 0, tl.metric, tl.token_unit);
     const avgDisp = fmtTlRate(avgRate, tl.metric, tl.token_unit);
 
@@ -2382,8 +2412,8 @@ container holding the app. Specify either width or maxWidth, and either height o
           <div class="tl-chart-hd">
             <span class="tl-chart-title">${spendTitle}</span>
             <span class="tl-chart-legend">
-              <span>柱: 时段花费</span>
-              <span style="color:var(--warn)">─ 累计 ${esc(totalDisp)}</span>
+              <span style="color:${primaryCol}">∿ 时段消耗</span>
+              <span style="color:var(--warn)">┄ 累计 ${esc(totalDisp)}</span>
             </span>
           </div>
           ${spendSvg}
@@ -2392,7 +2422,7 @@ container holding the app. Specify either width or maxWidth, and either height o
           <div class="tl-chart-hd">
             <span class="tl-chart-title">${rateTitle}</span>
             <span class="tl-chart-legend">
-              <span>曲线: 速率(/h)</span>
+              <span style="color:${primaryCol}">∿ 瞬时速率</span>
               <span>┄ 均速 ${esc(avgDisp)}</span>
             </span>
           </div>
@@ -2501,7 +2531,7 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>`;
       }
 
-      // Render charts first so S.timelineLayout maps gap/bucket geometry for initial hover readout
+      // Render charts first so S.timelineLayout maps curve point geometry for initial hover readout
       const chartsHtml = renderTimelineCharts(tl, pmap);
       bodyHtml = `
         <div class="tl-kpis">
@@ -2527,7 +2557,7 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>
         </div>
         ${sharesHtml}
-        <div class="tl-hover-bar" id="tl-hover-readout">${renderHoverReadoutHtml(tl, S.timelineHoverIdx, pmap, S.timelineHoverGapIdx)}</div>
+        <div class="tl-hover-bar" id="tl-hover-readout">${renderHoverReadoutHtml(tl, S.timelineHoverIdx, pmap)}</div>
         ${chartsHtml}`;
     }
 
@@ -2562,14 +2592,14 @@ container holding the app. Specify either width or maxWidth, and either height o
       </section>`;
   }
 
-  function syncTimelineHoverDom(idx, gapIdx = -1) {
+  function syncTimelineHoverDom(idx) {
     const wrap = document.getElementById("tl-charts-wrap");
     if (!wrap || !S.timelineData) return;
-    const cxVal = S.timelineLayout?.bucketX?.get(idx);
+    const node = S.timelineLayout?.pointsMap?.get(idx);
 
     wrap.querySelectorAll("[data-tl-xhair]").forEach((line) => {
-      if (idx >= 0 && cxVal !== undefined) {
-        const cx = cxVal.toFixed(1);
+      if (node) {
+        const cx = node.cx.toFixed(1);
         line.setAttribute("x1", cx);
         line.setAttribute("x2", cx);
         line.classList.add("is-on");
@@ -2578,30 +2608,38 @@ container holding the app. Specify either width or maxWidth, and either height o
       }
     });
 
-    wrap.querySelectorAll("[data-tl-col]").forEach((g) => {
-      const ci = Number(g.dataset.tlCol);
-      g.classList.toggle("is-dim", (idx >= 0 && ci !== idx) || gapIdx >= 0);
-    });
-    wrap.querySelectorAll("[data-tl-gap-col]").forEach((g) => {
-      const gi = Number(g.dataset.tlGapCol);
-      g.classList.toggle("is-active", gapIdx >= 0 && gi === gapIdx);
-    });
+    const moveDot = (sel, cy, fillCol, isHalo = false) => {
+      wrap.querySelectorAll(sel).forEach((el) => {
+        if (node && Number.isFinite(cy)) {
+          el.setAttribute("cx", node.cx.toFixed(1));
+          el.setAttribute("cy", cy.toFixed(1));
+          if (fillCol) el.setAttribute(isHalo ? "stroke" : "fill", fillCol);
+          el.classList.add("is-on");
+        } else {
+          el.classList.remove("is-on");
+        }
+      });
+    };
+
+    moveDot("[data-tl-focus='spend']", node?.spendY, node?.col, false);
+    moveDot("[data-tl-focus-halo='spend']", node?.spendY, node?.col, true);
+    moveDot("[data-tl-focus='cum']", node?.cumY, null, false);
+    moveDot("[data-tl-focus='rate']", node?.rateY, node?.col, false);
+    moveDot("[data-tl-focus-halo='rate']", node?.rateY, node?.col, true);
   }
 
   function clearTimelineHoverState() {
     S.timelineHoverIdx = -1;
-    S.timelineHoverGapIdx = -1;
   }
 
-  function updateTimelineHover(idx, gapIdx = -1) {
-    if (S.timelineHoverIdx === idx && S.timelineHoverGapIdx === gapIdx) return;
+  function updateTimelineHover(idx) {
+    if (S.timelineHoverIdx === idx) return;
     S.timelineHoverIdx = idx;
-    S.timelineHoverGapIdx = gapIdx;
-    syncTimelineHoverDom(idx, gapIdx);
+    syncTimelineHoverDom(idx);
     const readout = document.getElementById("tl-hover-readout");
     if (!readout || !S.timelineData) return;
     const pmap = buildPrivacyMap(S.snap);
-    readout.innerHTML = renderHoverReadoutHtml(S.timelineData, idx, pmap, gapIdx);
+    readout.innerHTML = renderHoverReadoutHtml(S.timelineData, idx, pmap);
   }
 
   function anyModalOpen() {
@@ -3216,34 +3254,23 @@ container holding the app. Specify either width or maxWidth, and either height o
   });
 
   root.addEventListener("pointermove", (e) => {
-    const gapHit = e.target?.closest?.("[data-tl-gap]");
-    if (gapHit) {
-      updateTimelineHover(-1, Number(gapHit.dataset.tlGap));
-      return;
-    }
     const hit = e.target?.closest?.("[data-tl-idx]");
     if (hit) {
-      updateTimelineHover(Number(hit.dataset.tlIdx), -1);
-    } else if ((S.timelineHoverIdx >= 0 || S.timelineHoverGapIdx >= 0) && !e.target?.closest?.("#tl-charts-wrap")) {
-      updateTimelineHover(-1, -1);
+      updateTimelineHover(Number(hit.dataset.tlIdx));
+    } else if (S.timelineHoverIdx >= 0 && !e.target?.closest?.("#tl-charts-wrap")) {
+      updateTimelineHover(-1);
     }
   });
 
   root.addEventListener("pointerleave", () => {
-    if (S.timelineHoverIdx >= 0 || S.timelineHoverGapIdx >= 0) updateTimelineHover(-1, -1);
+    if (S.timelineHoverIdx >= 0) updateTimelineHover(-1);
   });
 
   root.addEventListener("click", (e) => {
-    const gapHit = e.target?.closest?.("[data-tl-gap]");
-    if (gapHit) {
-      const gi = Number(gapHit.dataset.tlGap);
-      updateTimelineHover(-1, S.timelineHoverGapIdx === gi ? -1 : gi);
-      return;
-    }
     const hit = e.target?.closest?.("[data-tl-idx]");
     if (hit) {
       const idx = Number(hit.dataset.tlIdx);
-      updateTimelineHover(S.timelineHoverIdx === idx ? -1 : idx, -1);
+      updateTimelineHover(S.timelineHoverIdx === idx ? -1 : idx);
     }
   });
 

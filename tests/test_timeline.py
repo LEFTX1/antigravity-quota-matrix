@@ -11,9 +11,14 @@ SCRIPTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scr
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from quota_matrix.constants import DATA_DIR_ENV  # noqa: E402
+from quota_matrix.constants import DATA_DIR_ENV, TIMELINE_RANGES  # noqa: E402
 from quota_matrix.storage import default_state  # noqa: E402
-from quota_matrix.timeline import attribute_timestamp, build_account_spans, build_usage_timeline  # noqa: E402
+from quota_matrix.timeline import (  # noqa: E402
+    _smooth_series,
+    attribute_timestamp,
+    build_account_spans,
+    build_usage_timeline,
+)
 from quota_matrix.token_log import calc_step_usd_micros, canonical_model_id  # noqa: E402
 
 
@@ -63,6 +68,20 @@ class TestTimeline(unittest.TestCase):
             tl_t = build_usage_timeline(st, scope="alpha@example.com", metric="tokens", token_unit="fresh", range_key="24h", now=now)
         self.assertEqual(tl_t["summary"]["total_spend"], 1200)
         self.assertEqual(tl_t["summary"]["attributed_pct"], 100.0)
+        self.assertEqual(tl_t["bucket_sec"], TIMELINE_RANGES["24h"][1])
+        self.assertEqual(len(tl_t["buckets"]), TIMELINE_RANGES["24h"][0] // TIMELINE_RANGES["24h"][1])
+
+    def test_high_res_gaussian_smoothing_preserves_long_idle_zeros(self) -> None:
+        self.assertEqual(TIMELINE_RANGES["1h"], (3600, 60))
+        self.assertEqual(TIMELINE_RANGES["24h"], (86400, 600))
+        series = [0.0, 0.0, 0.0, 100.0, 0.0, 120.0, 0.0, 0.0, 0.0]
+        smoothed = _smooth_series(series)
+        # Extended idle runs remain strictly 0, while a brief 1-bucket pause bridges smoothly
+        self.assertEqual(smoothed[0], 0.0)
+        self.assertEqual(smoothed[1], 0.0)
+        self.assertGreater(smoothed[4], 0.0)
+        self.assertEqual(smoothed[7], 0.0)
+        self.assertEqual(smoothed[8], 0.0)
 
 
 if __name__ == "__main__":

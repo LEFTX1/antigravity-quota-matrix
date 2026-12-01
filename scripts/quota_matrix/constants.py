@@ -41,10 +41,10 @@ DEFAULT_APP_DATA_ROOTS: tuple[str, ...] = (
 )
 
 TIMELINE_RANGES: dict[str, tuple[int, int]] = {
-    "1h": (3600, 120),
-    "6h": (6 * 3600, 600),
-    "24h": (86400, 3600),
-    "7d": (7 * 86400, 6 * 3600),
+    "1h": (3600, 60),
+    "6h": (6 * 3600, 300),
+    "24h": (86400, 600),
+    "7d": (7 * 86400, 3600),
 }
 
 # Public API benchmark pricing ($ per 1M tokens: input, cache_read, output)

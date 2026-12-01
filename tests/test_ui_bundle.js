@@ -246,12 +246,15 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   assert(htmlFocusCool.includes("可切 <strong>cool_soon</strong>"), "Focus hint missing switch clock time");
 
   const { html: htmlTl } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
-  assert(htmlTl.includes("data-tl-gap=\"0\""), "Idle runs >= 4 must compress into non-linear X gap slot");
-  assert(htmlTl.includes("tl-gap-dot"), "Gap ellipsis dots missing in timeline X-axis");
-  assert(!htmlTl.includes("tl-gap-pill"), "Opaque center gap blocker pill should be removed for continuous curve");
+  assert(!htmlTl.includes("data-tl-gap"), "Idle gap markers must not appear on unbroken X axis");
+  assert(!htmlTl.includes("tl-gap-dot") && !htmlTl.includes("tl-gap-band"), "Ellipsis dots and gap columns must be completely removed");
+  assert(!htmlTl.includes("tl-bar-col"), "Left spend chart must use smooth area curves instead of rectangular bars");
+  assert(htmlTl.includes('class="tl-axis-line"') && htmlTl.includes('class="tl-axis-tick"'), "Natural unbroken X-axis line and ticks missing");
+  assert(/<path d="M [^"]+ C [^"]+" class="tl-spend-line"/.test(htmlTl), "Spend curve must render as a continuous cubic Bezier path");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-cum-line"\/>/.test(htmlTl), "Cumulative curve must render as a continuous cubic Bezier path");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-rate-line"/.test(htmlTl), "Rate curve must render as a single continuous cubic Bezier path");
-  assert(!htmlTl.includes("tl-cum-gap"), "Segmented bridge lines should not exist in continuous curve mode");
+  assert(htmlTl.includes("时间刻度按实际跨度跳变"), "Hover hint should reflect non-linear jumping X-axis timestamps");
+  assert(htmlTl.includes(">600K<") || htmlTl.includes(">400K<"), "Nice rounded Y-axis step labels missing");
 
   const { html: htmlTlPriv } = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
   ["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {
