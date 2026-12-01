@@ -105,6 +105,41 @@ class TestAnalytics(unittest.TestCase):
         self.assertFalse(snap["fleet"]["next_reset"]["is_weekly"])
         self.assertIn("locked@example.com：5h 0%", summary_text(snap))
 
+    def test_sub_one_percent_5h_is_exhausted_and_low_is_ready(self) -> None:
+        now = 1_800_000_000.0
+        st = default_state()
+        st["current"] = "sub1@example.com"
+        st["connected"] = True
+        st["accounts"]["sub1@example.com"] = {
+            "email": "sub1@example.com",
+            "first_seen": now - 2000,
+            "last_seen": now - 10,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.0066, "reset": now + 3600, "window": "5h", "updated": now - 10}},
+            "weekly_info": {"fraction": 0.75, "reset": now + 5 * 86400, "updated": now - 10},
+        }
+        st["accounts"]["exact1@example.com"] = {
+            "email": "exact1@example.com",
+            "first_seen": now - 1500,
+            "last_seen": now - 20,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.01, "reset": now + 5400, "window": "5h", "updated": now - 20}},
+            "weekly_info": {"fraction": 0.80, "reset": now + 5 * 86400, "updated": now - 20},
+        }
+        st["accounts"]["low15@example.com"] = {
+            "email": "low15@example.com",
+            "first_seen": now - 1000,
+            "last_seen": now - 30,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.15, "reset": now + 7200, "window": "5h", "updated": now - 30}},
+            "weekly_info": {"fraction": 0.85, "reset": now + 5 * 86400, "updated": now - 30},
+        }
+        snap = get_snapshot(st, now=now)
+        by_email = {a["email"]: a for a in snap["accounts"]}
+        self.assertEqual(by_email["sub1@example.com"]["status"], "exhausted")
+        self.assertEqual(by_email["exact1@example.com"]["status"], "exhausted")
+        self.assertEqual(by_email["low15@example.com"]["status"], "low")
+        self.assertIsNone(by_email["sub1@example.com"]["pools"]["gemini"]["burn"])
+        self.assertEqual(snap["fleet"]["ready_accounts"], 1)
+        self.assertEqual(snap["fleet"]["recommended"]["email"], "low15@example.com")
+
 
 if __name__ == "__main__":
     unittest.main()

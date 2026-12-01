@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "2.3.0";
+  const APP_VERSION = "3.0.0";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -47,6 +47,8 @@
     timelineLoading: false,
     timelineErr: "",
     timelineHoverIdx: -1,
+    tlLeftMode: "relay",
+    tlShowWaterline: true,
     timelineLayout: null,
     timelineLastFetchAt: 0,
     timelineSeq: 0
@@ -165,6 +167,7 @@
   }
 
   const WEEKLY_LIMIT_THRESHOLD = 0.05;
+  const EXHAUSTED_THRESHOLD = 0.01;
 
   function quotaTier5h(frac) {
     const f = Number(frac || 0);
@@ -200,7 +203,7 @@
     const done5h = Boolean(!weekLocked && gem && !isWkOnly && (gem.is_refreshed || !gem.reset_ms || gem.reset_ms <= now));
     const frac5h = !gem ? null : weekLocked ? 0 : (isWkOnly ? frac1w : (done5h ? 1 : Number(gem.fraction || 0)));
     const reset5h = (!gem || weekLocked || isWkOnly || done5h) ? 0 : gem.reset_ms;
-    const usableNow = !weekLocked && frac5h !== null && frac5h > 0.005;
+    const usableNow = !weekLocked && frac5h !== null && frac5h > EXHAUSTED_THRESHOLD;
 
     // 统一可用性判定：0=可用(绿)，1=冷却/不可用(红)，2=周限/不可用(红)
     let tier = 2;
@@ -220,7 +223,7 @@
       isWkOnly, done5h, frac5h, reset5h,
       frac1w, reset1w, weekLocked, usableNow,
       tier, verdict, verdictCls,
-      burn: weekLocked ? null : (gem?.burn || null)
+      burn: usableNow ? (gem?.burn || null) : null
     };
   }
 
@@ -696,7 +699,7 @@
     }
 
     let whisper = "";
-    if (!ev.weekLocked && ev.burn && ev.burn.rate_per_hour > 0.005 && !ev.done5h && (ev.frac5h || 0) > 0.01) {
+    if (!ev.weekLocked && ev.burn && ev.burn.rate_per_hour > 0.005 && !ev.done5h && (ev.frac5h || 0) > EXHAUSTED_THRESHOLD) {
       const rate = `${(ev.burn.rate_per_hour * 100).toFixed(0)}%/h`;
       const eta = ev.burn.eta_deplete_ms ? `预计 ${fmtHm(ev.burn.eta_deplete_ms)} 用尽` : "";
       whisper = `<div class="card-whisper"><span>平滑燃速 ${rate}</span><span>${eta}</span></div>`;
@@ -837,6 +840,36 @@
     return metaByKey;
   }
 
+  function fmtDurationSec(sec) {
+    const s = Math.max(0, Math.round(Number(sec || 0)));
+    if (s <= 0) return "0m";
+    if (s < 60) return "<1m";
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+  }
+
+  function lookupBucketQuotaMap(tl, idx) {
+    const wls = tl?.quota_waterlines;
+    if (!wls || idx < 0) return [];
+    const found = [];
+    for (const [em, segs] of Object.entries(wls)) {
+      let bestDist = Infinity;
+      let bestPct = null;
+      for (const seg of segs || []) {
+        for (const pt of seg || []) {
+          const d = Math.abs(Math.round(Number(pt[0])) - idx);
+          if (d <= 1 && d < bestDist) {
+            bestDist = d;
+            bestPct = Number(pt[1]);
+          }
+        }
+      }
+      if (bestPct !== null) found.push({ key: em, pct: bestPct });
+    }
+    return found;
+  }
+
   function renderHoverReadoutHtml(tl, idx, pmap) {
     const buckets = tl?.buckets || [];
     if (idx < 0 || idx >= buckets.length) {
@@ -844,7 +877,7 @@
       const jumpNote = hasSkipped ? "（X 轴按活跃节点连续分布，时间刻度按实际跨度跳变）" : "";
       const hint = (tl?.metric === "tokens" && tl?.scope === "all" && Number(tl?.summary?.attributed_pct ?? 100) < 99.5)
         ? `悬停或点击曲线查看明细${jumpNote} · 未归属历史占 ${(100 - Number(tl.summary.attributed_pct || 0)).toFixed(1)}%`
-        : `悬停或点击曲线查看消耗量、速率与账号占比明细${jumpNote}`;
+        : `悬停或点击曲线查看消耗量、速率、账号接力与 5h 水位明细${jumpNote}`;
       return `<span class="tl-hover-hint">${esc(hint)}</span>`;
     }
     const b = buckets[idx];
@@ -856,7 +889,16 @@
 
     let extra = "";
     if (tl.metric === "tokens" && b.calls > 0) {
-      extra += `<span>${b.calls}次 · In ${fmtTokens(b.input)} / Out ${fmtTokens(b.output)} / Cache ${fmtTokens(b.cache)}</span>`;
+      const usdTag = tl.token_unit !== "usd" && Number(b.usd || 0) > 0 ? ` · ${fmtUsd(b.usd)}` : "";
+      extra += `<span>${b.calls}次 · In ${fmtTokens(b.input)} / Out ${fmtTokens(b.output)} / Cache ${fmtTokens(b.cache)}${usdTag}</span>`;
+    }
+    const wlHits = lookupBucketQuotaMap(tl, idx);
+    if (wlHits.length) {
+      const wlText = wlHits.slice(0, 2).map((w) => {
+        const m = metaByKey.get(w.key);
+        return `${m ? m.name : "账号"} ${w.pct}%`;
+      }).join(" · ");
+      extra += `<span>5h水位 <strong>${esc(wlText)}</strong></span>`;
     }
     if (tl.scope === "all" && b.by_account) {
       const top = Object.entries(b.by_account)
@@ -1061,10 +1103,26 @@
       return `<div class="tl-empty">当前时间窗暂无可展示数据</div>`;
     }
     const metaByKey = buildTlMetaMaps(tl, pmap);
-    const { pts: kept, hasSkipped } = buildTimelineCurvePoints(buckets);
 
-    const W = 540, H = 164;
-    const pL = 50, pR = 14, pT = 14, pB = 24;
+    // Precompute exact per-account cumulative series across all buckets before compressing idle spans
+    const runningByAcct = {};
+    const cumByOrigIdx = buckets.map((b) => {
+      if (b.by_account) {
+        for (const [k, v] of Object.entries(b.by_account)) {
+          runningByAcct[k] = (runningByAcct[k] || 0) + Number(v || 0);
+        }
+      }
+      return { ...runningByAcct };
+    });
+
+    const { pts: kept, hasSkipped } = buildTimelineCurvePoints(buckets);
+    const wlsRaw = tl.quota_waterlines || {};
+    const hasWlData = Object.values(wlsRaw).some((segs) => (segs || []).some((s) => (s || []).length >= 1));
+    const showWl = Boolean(S.tlShowWaterline && hasWlData);
+    const leftMode = S.tlLeftMode === "pulse" ? "pulse" : "relay";
+
+    const W = 540, H = 166;
+    const pL = 50, pR = showWl ? 34 : 14, pT = 14, pB = 24;
     const plotW = W - pL - pR;
     const plotH = H - pT - pB;
     const baseY = pT + plotH;
@@ -1081,13 +1139,19 @@
       Number(tl.summary?.avg_rate_per_hour || 0)
     );
     const hasSpend = rawMaxSpend > 1e-6;
+    const hasCum = rawMaxCum > 1e-6;
     const hasRate = rawMaxRate > 1e-6;
     const spendScale = calcNiceAxis(rawMaxSpend, isQuota);
-    const cumScale = rawMaxCum > 1e-6 ? rawMaxCum * 1.06 : 1;
+    const cumAxis = calcNiceAxis(rawMaxCum, isQuota);
     const rateScale = calcNiceAxis(rawMaxRate, isQuota);
     const maxSpend = spendScale.maxVal;
-    const maxCum = cumScale;
+    const maxCumLeft = leftMode === "relay" ? cumAxis.maxVal : (hasCum ? rawMaxCum * 1.06 : 1);
     const maxRate = rateScale.maxVal;
+
+    const relayAccts = tl.scope === "all"
+      ? (tl.account_shares || []).filter((s) => !s.is_unattributed && Number(s.value || 0) > 0).slice(0, 5)
+      : [];
+    const isMultiRelay = leftMode === "relay" && tl.scope === "all" && relayAccts.length >= 2;
 
     const M = kept.length;
     const pointsMap = new Map();
@@ -1099,18 +1163,44 @@
       const rt = Number(b.rate_per_hour || 0);
       const rs = Number(b.rate_smooth || 0);
       const spendY = baseY - Math.min(1, tot / maxSpend) * plotH;
-      const cumY = baseY - Math.min(1, cum / maxCum) * plotH;
+      const cumY = baseY - Math.min(1, cum / maxCumLeft) * plotH;
       const rateY = baseY - Math.min(1, rt / maxRate) * plotH;
       const smoothY = baseY - Math.min(1, rs / maxRate) * plotH;
       const hasAct = tot > 0 || rt > 0;
       const col = tl.scope === "all" && b.dominant_key
         ? (metaByKey.get(b.dominant_key)?.color || primaryCol)
         : primaryCol;
-      const node = { k, origIdx: item.origIdx, b, cx, spendY, cumY, rateY, smoothY, hasAct, col };
+      const cumByAcct = cumByOrigIdx[item.origIdx] || {};
+      let leftFocusY = leftMode === "relay" ? cumY : spendY;
+      let leftFocusCol = col;
+      if (isMultiRelay && b.dominant_key && cumByAcct[b.dominant_key] !== undefined) {
+        leftFocusY = baseY - Math.min(1, cumByAcct[b.dominant_key] / maxCumLeft) * plotH;
+      }
+      const node = {
+        k, origIdx: item.origIdx, b, cx, spendY, cumY, rateY, smoothY,
+        hasAct, col, cumByAcct, leftFocusY, leftFocusCol
+      };
       pointsMap.set(item.origIdx, node);
       return node;
     });
     S.timelineLayout = { pointsMap, hasSkipped };
+
+    const lookupXByBucket = (bIdx) => {
+      const hit = pointsMap.get(bIdx);
+      if (hit) return hit.cx;
+      if (!M) return pL;
+      if (bIdx <= curveNodes[0].origIdx) return curveNodes[0].cx;
+      if (bIdx >= curveNodes[M - 1].origIdx) return curveNodes[M - 1].cx;
+      for (let i = 0; i < M - 1; i += 1) {
+        const a = curveNodes[i];
+        const z = curveNodes[i + 1];
+        if (bIdx >= a.origIdx && bIdx <= z.origIdx) {
+          const span = Math.max(1, z.origIdx - a.origIdx);
+          return a.cx + ((bIdx - a.origIdx) / span) * (z.cx - a.cx);
+        }
+      }
+      return curveNodes[0].cx;
+    };
 
     // Natural unbroken X-axis time ticks: always show endpoints + skip boundaries + evenly fill without overlap
     const candK = new Set();
@@ -1167,7 +1257,7 @@
       return `<rect x="${x0.toFixed(1)}" y="${pT}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${plotH}" class="tl-hit" data-tl-idx="${n.origIdx}"/>`;
     }).join("");
 
-    const uid = `${tl.metric}-${tl.range_key}-${tl.scope === "all" ? "all" : "single"}`.replace(/[^a-zA-Z0-9_-]/g, "");
+    const uid = `${tl.metric}-${tl.range_key}-${leftMode}-${tl.scope === "all" ? "all" : "single"}`.replace(/[^a-zA-Z0-9_-]/g, "");
     const hueStopsHtml = buildHorizontalHueStops(curveNodes, pL, plotW, primaryCol);
     const spendStrokeId = `tl-ss-${uid}`;
     const spendMaskId = `tl-sm-${uid}`;
@@ -1176,36 +1266,74 @@
     const rateMaskId = `tl-rm-${uid}`;
     const rateFadeId = `tl-rf-${uid}`;
 
-    // Chart 1: Smooth Spend Area Curve + Smooth Cumulative Trend Curve
-    const spendGrid = makeYGrid(spendScale, hasSpend, false);
+    // Chart 1: Multi-Account Relay Cumulative Curves OR Period Spend Pulse Wave
+    const leftScale = leftMode === "relay" ? cumAxis : spendScale;
+    const leftHasData = leftMode === "relay" ? hasCum : hasSpend;
+    const spendGrid = makeYGrid(leftScale, leftHasData, false);
     const spendPts = curveNodes.map((n) => ({ x: n.cx, y: n.spendY }));
     const cumPts = curveNodes.map((n) => ({ x: n.cx, y: n.cumY }));
-    let peakSpendNode = null;
-    curveNodes.forEach((n) => {
-      if (Number(n.b.total || 0) > 0 && (!peakSpendNode || Number(n.b.total) > Number(peakSpendNode.b.total))) {
-        peakSpendNode = n;
-      }
-    });
 
-    let spendCurvesHtml = "";
-    if (hasSpend && curveNodes.length >= 2) {
+    let leftCurvesHtml = "";
+    let leftPeakMarker = "";
+    let leftDefsExtra = "";
+    if (leftMode === "relay") {
+      if (hasCum && curveNodes.length >= 2) {
+        if (isMultiRelay) {
+          const totLine = `<path d="${buildCurveLinePath(cumPts, pT, baseY)}" class="tl-cum-line"/>`;
+          const acctPaths = relayAccts.map((sh, rIdx) => {
+            const m = metaByKey.get(sh.key);
+            const col = m ? m.color : tlColorVar(sh.color_idx);
+            const gId = `tl-rl-${uid}-${rIdx}`;
+            leftDefsExtra += `<linearGradient id="${gId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity="0.18"/><stop offset="100%" stop-color="${col}" stop-opacity="0.01"/></linearGradient>`;
+            const pts = curveNodes.map((n) => ({
+              x: n.cx,
+              y: baseY - Math.min(1, Number(n.cumByAcct[sh.key] || 0) / maxCumLeft) * plotH
+            }));
+            const area = buildCurveAreaPath(pts, baseY, pT, baseY);
+            const line = buildCurveLinePath(pts, pT, baseY);
+            const endPt = pts[pts.length - 1];
+            const endDot = `<circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="2.7" fill="${col}" stroke="var(--surface)" stroke-width="1.2"/>`;
+            return `<path d="${area}" fill="url(#${gId})"/><path d="${line}" class="tl-relay-line" stroke="${col}"/>${endDot}`;
+          }).join("");
+          leftCurvesHtml = acctPaths + totLine;
+        } else {
+          const cGradId = `tl-cg-${uid}`;
+          leftDefsExtra += `<linearGradient id="${cGradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${primaryCol}" stop-opacity="0.30"/><stop offset="100%" stop-color="${primaryCol}" stop-opacity="0.02"/></linearGradient>`;
+          const pulseBg = hasSpend
+            ? `<path d="${buildCurveAreaPath(spendPts, baseY, pT, baseY)}" fill="${primaryCol}" opacity="0.12"/>`
+            : "";
+          const cumArea = `<path d="${buildCurveAreaPath(cumPts, baseY, pT, baseY)}" fill="url(#${cGradId})"/>`;
+          const cumLine = `<path d="${buildCurveLinePath(cumPts, pT, baseY)}" class="tl-spend-line" stroke="${primaryCol}"/>`;
+          const endPt = cumPts[cumPts.length - 1];
+          leftPeakMarker = `<circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.1" fill="${primaryCol}" stroke="var(--surface)" stroke-width="1.3"/>`;
+          leftCurvesHtml = pulseBg + cumArea + cumLine;
+        }
+      }
+    } else if (hasSpend && curveNodes.length >= 2) {
+      let peakSpendNode = null;
+      curveNodes.forEach((n) => {
+        if (Number(n.b.total || 0) > 0 && (!peakSpendNode || Number(n.b.total) > Number(peakSpendNode.b.total))) {
+          peakSpendNode = n;
+        }
+      });
       const spendArea = buildCurveAreaPath(spendPts, baseY, pT, baseY);
       const spendLine = buildCurveLinePath(spendPts, pT, baseY);
       const cumLine = buildCurveLinePath(cumPts, pT, baseY);
-      spendCurvesHtml = `
+      leftCurvesHtml = `
         <path d="${spendArea}" fill="url(#${spendStrokeId})" mask="url(#${spendMaskId})"/>
         <path d="${cumLine}" class="tl-cum-line"/>
         <path d="${spendLine}" class="tl-spend-line" stroke="url(#${spendStrokeId})"/>`;
+      if (peakSpendNode) {
+        leftPeakMarker = `<circle cx="${peakSpendNode.cx.toFixed(1)}" cy="${peakSpendNode.spendY.toFixed(1)}" r="6" fill="none" stroke="${peakSpendNode.col}" stroke-width="1.5" opacity="0.35"/>
+         <circle cx="${peakSpendNode.cx.toFixed(1)}" cy="${peakSpendNode.spendY.toFixed(1)}" r="3.1" fill="${peakSpendNode.col}" stroke="var(--surface)" stroke-width="1.3"/>`;
+      }
     }
-    const peakSpendMarker = peakSpendNode
-      ? `<circle cx="${peakSpendNode.cx.toFixed(1)}" cy="${peakSpendNode.spendY.toFixed(1)}" r="6" fill="none" stroke="${peakSpendNode.col}" stroke-width="1.5" opacity="0.35"/>
-         <circle cx="${peakSpendNode.cx.toFixed(1)}" cy="${peakSpendNode.spendY.toFixed(1)}" r="3.1" fill="${peakSpendNode.col}" stroke="var(--surface)" stroke-width="1.3"/>`
-      : "";
 
-    const emptyMarkSpend = !hasSpend ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无消耗记录</text>` : "";
+    const emptyMarkSpend = !leftHasData ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无消耗记录</text>` : "";
     const spendSvg = `
-      <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费时间线">
+      <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费与接力时间线">
         <defs>
+          ${leftDefsExtra}
           <linearGradient id="${spendStrokeId}" gradientUnits="userSpaceOnUse" x1="${pL}" y1="0" x2="${W - pR}" y2="0">${hueStopsHtml}</linearGradient>
           <linearGradient id="${spendFadeId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#ffffff" stop-opacity="0.36"/>
@@ -1216,8 +1344,8 @@
           </mask>
         </defs>
         ${spendGrid}
-        ${spendCurvesHtml}
-        ${peakSpendMarker}
+        ${leftCurvesHtml}
+        ${leftPeakMarker}
         ${emptyMarkSpend}
         <line x1="0" y1="${pT}" x2="0" y2="${baseY}" class="tl-xhair" data-tl-xhair="spend"/>
         <circle cx="0" cy="0" r="6.5" class="tl-focus-halo" data-tl-focus-halo="spend"/>
@@ -1227,8 +1355,15 @@
         ${xAxisHtml}
       </svg>`;
 
-    // Chart 2: Continuous Smooth Rate Curve over natural jumping-label X-axis
+    // Chart 2: Continuous Smooth Rate Curve + Optional Right-Axis 5h Quota Waterline Overlay
     const rateGrid = makeYGrid(rateScale, hasRate, true);
+    const rightAxisHtml = showWl
+      ? [0, 0.5, 1].map((r) => {
+          const y = baseY - r * plotH;
+          return `<text x="${(W - pR + 5).toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="start" class="tl-axis-txt is-wl">${Math.round(r * 100)}%</text>`;
+        }).join("")
+      : "";
+
     const ratePts = curveNodes.map((n) => ({ x: n.cx, y: n.rateY }));
     const smoothPts = curveNodes.map((n) => ({ x: n.cx, y: n.smoothY }));
     let peakRateNode = null;
@@ -1246,6 +1381,38 @@
       rateCurvesHtml = area + smoothCurve + rateCurve;
     }
 
+    let waterlinesHtml = "";
+    if (showWl) {
+      const wlPaths = [];
+      for (const [em, segs] of Object.entries(wlsRaw)) {
+        const m = metaByKey.get(em);
+        const col = m ? m.color : primaryCol;
+        for (const seg of segs || []) {
+          if (!seg || !seg.length) continue;
+          const mapped = seg.map((pt) => ({
+            x: lookupXByBucket(Math.round(Number(pt[0]))),
+            y: baseY - Math.max(0, Math.min(1, Number(pt[1]) / 100)) * plotH
+          }));
+          const cleanPts = [];
+          mapped.forEach((p, idx) => {
+            if (!cleanPts.length || idx === mapped.length - 1 || Math.abs(p.x - cleanPts[cleanPts.length - 1].x) >= 2) {
+              cleanPts.push(p);
+            }
+          });
+          if (cleanPts.length >= 2) {
+            wlPaths.push(`<path d="${buildCurveLinePath(cleanPts, pT, baseY)}" class="tl-wl-line" stroke="${col}"/>`);
+          }
+          const p0 = cleanPts[0];
+          const p1 = cleanPts[cleanPts.length - 1];
+          wlPaths.push(`<circle cx="${p1.x.toFixed(1)}" cy="${p1.y.toFixed(1)}" r="2.4" fill="${col}" stroke="var(--surface)" stroke-width="1"/>`);
+          if (cleanPts.length >= 2 && Math.abs(p1.x - p0.x) > 8) {
+            wlPaths.push(`<circle cx="${p0.x.toFixed(1)}" cy="${p0.y.toFixed(1)}" r="2" fill="${col}" stroke="var(--surface)" stroke-width="0.9"/>`);
+          }
+        }
+      }
+      waterlinesHtml = wlPaths.join("");
+    }
+
     const avgRate = Number(tl.summary?.avg_rate_per_hour || 0);
     const avgY = avgRate > 0 ? Math.max(pT, baseY - Math.min(1, avgRate / maxRate) * plotH) : null;
     const avgLineHtml = avgY !== null
@@ -1257,9 +1424,9 @@
          <circle cx="${peakRateNode.cx.toFixed(1)}" cy="${peakRateNode.rateY.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`
       : "";
 
-    const emptyMarkRate = !hasRate ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无速率波动</text>` : "";
+    const emptyMarkRate = (!hasRate && !showWl) ? `<text x="${(pL + plotW / 2).toFixed(1)}" y="${(pT + plotH / 2 + 4).toFixed(1)}" text-anchor="middle" class="tl-axis-txt">当前时间窗暂无速率波动</text>` : "";
     const rateSvg = `
-      <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费速率时间线">
+      <svg class="tl-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="花费速率与5h水位时间线">
         <defs>
           <linearGradient id="${rateStrokeId}" gradientUnits="userSpaceOnUse" x1="${pL}" y1="0" x2="${W - pR}" y2="0">${hueStopsHtml}</linearGradient>
           <linearGradient id="${rateFadeId}" x1="0" y1="0" x2="0" y2="1">
@@ -1271,8 +1438,10 @@
           </mask>
         </defs>
         ${rateGrid}
+        ${rightAxisHtml}
         ${avgLineHtml}
         ${rateCurvesHtml}
+        ${waterlinesHtml}
         ${peakMarker}
         ${emptyMarkRate}
         <line x1="0" y1="${pT}" x2="0" y2="${baseY}" class="tl-xhair" data-tl-xhair="rate"/>
@@ -1282,8 +1451,10 @@
         ${xAxisHtml}
       </svg>`;
 
-    const spendTitle = tl.metric === "quota" ? "额度花费曲线" : "Token 花费曲线";
-    const rateTitle = tl.metric === "quota" ? "额度速率曲线" : "Token 速率曲线";
+    const leftTitle = leftMode === "relay"
+      ? (isMultiRelay ? "账号接力与累计曲线" : (tl.metric === "quota" ? "累计额度曲线" : "累计 Token 曲线"))
+      : (tl.metric === "quota" ? "额度花费波峰" : "Token 花费波峰");
+    const rateTitle = tl.metric === "quota" ? "额度速率曲线" : (showWl ? "速率与 5h 水位" : "Token 速率曲线");
     const totalDisp = fmtTlVal(tl.summary?.total_spend || 0, tl.metric, tl.token_unit);
     const avgDisp = fmtTlRate(avgRate, tl.metric, tl.token_unit);
 
@@ -1291,19 +1462,26 @@
       <div class="tl-charts-wrap ${S.timelineLoading ? "is-loading" : ""}" id="tl-charts-wrap">
         <div class="tl-chart-box">
           <div class="tl-chart-hd">
-            <span class="tl-chart-title">${spendTitle}</span>
+            <div class="tl-chart-hd-l">
+              <span class="tl-chart-title">${leftTitle}</span>
+              <span class="tl-mini-seg" title="切换累计接力与单时段波峰视图">
+                <button type="button" class="${leftMode === "relay" ? "active" : ""}" data-tl-lmode="relay">接力累计</button>
+                <button type="button" class="${leftMode === "pulse" ? "active" : ""}" data-tl-lmode="pulse">时段波峰</button>
+              </span>
+            </div>
             <span class="tl-chart-legend">
-              <span style="color:${primaryCol}">∿ 时段消耗</span>
-              <span style="color:var(--warn)">┄ 累计 ${esc(totalDisp)}</span>
+              <span style="color:var(--warn)">${isMultiRelay || leftMode === "pulse" ? "┄" : "∿"} 总累计 ${esc(totalDisp)}</span>
             </span>
           </div>
           ${spendSvg}
         </div>
         <div class="tl-chart-box">
           <div class="tl-chart-hd">
-            <span class="tl-chart-title">${rateTitle}</span>
+            <div class="tl-chart-hd-l">
+              <span class="tl-chart-title">${rateTitle}</span>
+              ${hasWlData ? `<button type="button" class="tl-mini-pill ${showWl ? "active" : ""}" data-tl-wl="1" title="在右轴叠加各账号 5h 剩余额度变化曲线">5h 水位</button>` : ""}
+            </div>
             <span class="tl-chart-legend">
-              <span style="color:${primaryCol}">∿ 瞬时速率</span>
               <span>┄ 均速 ${esc(avgDisp)}</span>
             </span>
           </div>
@@ -1372,15 +1550,35 @@
       const totalSub = tl.metric === "quota"
         ? `约 ${(Number(sm.total_spend || 0) / 100).toFixed(2)} 个 5h 满池`
         : tl.token_unit === "usd"
-          ? `Fresh ${fmtTokens(tt.fresh || 0)} · 总 ${fmtTokens(tt.total || 0)}`
+          ? `Fresh ${fmtTokens(tt.fresh || 0)} · Cache ${fmtTokens(tt.cache || 0)}`
           : `In ${fmtTokens(tt.input || 0)} · Out ${fmtTokens(tt.output || 0)} · ${fmtUsd(tt.usd || 0)}`;
-      const avgSub = `窗口均值 ${fmtTlRate(sm.window_avg_rate_per_hour || 0, tl.metric, tl.token_unit)} · ${fmtTlRatePerMin(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit)}`;
-      const peakSub = sm.peak_at_ms ? fmtAxisTime(sm.peak_at_ms, tl.range_key) : "暂无峰值";
-      const kpi4Lbl = tl.scope === "all" ? (tl.metric === "tokens" ? "最近活跃 / 归因" : "最近活跃速率") : "最近速率 / 占比";
-      const kpi4Val = fmtTlRate(sm.latest_rate_per_hour || 0, tl.metric, tl.token_unit);
-      const kpi4Sub = tl.scope === "all"
-        ? (tl.metric === "tokens" ? `已归因 ${Number(sm.attributed_pct ?? 100).toFixed(1)}% · ${tt.calls || 0}次调用` : `${sm.active_buckets || 0} 个活跃时段`)
+      const avgSub = `峰值 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)}${sm.peak_at_ms ? " (" + fmtAxisTime(sm.peak_at_ms, tl.range_key) + ")" : ""} · ${fmtTlRatePerMin(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit)}`;
+      const activeDurStr = fmtDurationSec(sm.active_duration_sec || 0);
+
+      let kpi3Lbl = "峰值速率";
+      let kpi3Val = fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit);
+      let kpi3Sub = `${sm.peak_at_ms ? fmtAxisTime(sm.peak_at_ms, tl.range_key) : "暂无峰值"} · 活跃 ${activeDurStr}`;
+      if (tl.metric === "tokens" && Number(sm.tokens_per_full_cycle || 0) > 0) {
+        kpi3Lbl = "5h 满额耐烧效能";
+        kpi3Val = fmtTlVal(sm.tokens_per_full_cycle, tl.metric, tl.token_unit) + "/轮";
+        kpi3Sub = `本窗耗 5h ${Number(sm.quota_spent_5h_pct || 0).toFixed(1)}% · 接力 ${sm.account_handoffs || 0} 次`;
+      } else if (Number(sm.quota_spent_5h_pct || 0) > 0 && tl.metric === "tokens") {
+        kpi3Lbl = "5h 额度耗用与接力";
+        kpi3Val = `${Number(sm.quota_spent_5h_pct).toFixed(1)}%`;
+        kpi3Sub = `接力 ${sm.account_handoffs || 0} 次 · 活跃 ${activeDurStr}`;
+      }
+
+      let kpi4Lbl = tl.scope === "all" ? "最近活跃 / 归因" : "最近速率 / 占比";
+      let kpi4Val = fmtTlRate(sm.latest_rate_per_hour || 0, tl.metric, tl.token_unit);
+      let kpi4Sub = tl.scope === "all"
+        ? `已归因 ${Number(sm.attributed_pct ?? 100).toFixed(1)}% · ${sm.active_buckets || 0} 段`
         : `占全部账号 ${Number(sm.scope_share_pct || 0).toFixed(1)}%`;
+      if (tl.metric === "tokens" && Number(tt.calls || 0) > 0) {
+        const hitPct = Number(sm.cache_hit_pct || 0);
+        kpi4Lbl = hitPct > 0 ? "缓存命中 & 调用效率" : "活跃与调用结构";
+        kpi4Val = hitPct > 0 ? `Cache ${hitPct.toFixed(1)}%` : `${tt.calls} 次`;
+        kpi4Sub = `均 ${fmtTokens(sm.avg_tokens_per_call || 0)}/次 · 活跃 ${activeDurStr} · 归因 ${Number(sm.attributed_pct ?? 100).toFixed(0)}%`;
+      }
 
       const shares = (tl.account_shares || []);
       let sharesHtml = "";
@@ -1412,6 +1610,32 @@
           </div>`;
       }
 
+      // Concise 1-line analytical conclusion bar summarizing who led, relay efficiency, and cache leverage
+      let insightHtml = "";
+      if (Number(sm.total_spend || 0) > 0) {
+        const realShares = shares.filter((sh) => !sh.is_unattributed && Number(sh.value || 0) > 0);
+        const topSh = realShares[0];
+        const leadName = topSh ? (metaByKey.get(topSh.key)?.name || pubName(topSh.email, topSh.display_name, pmap)) : "";
+        const leadText = tl.scope === "all" && topSh
+          ? `主力 ${leadName} 贡献 ${topSh.pct}%${sm.account_handoffs > 0 ? ` · 共接力 ${sm.account_handoffs} 次` : ""}`
+          : `${scopeLabel} · 活跃 ${activeDurStr}${tl.scope !== "all" ? `（占全部 ${Number(sm.scope_share_pct || 0).toFixed(1)}%）` : ""}`;
+        const insightChips = [];
+        if (tl.metric === "tokens" && Number(sm.tokens_per_full_cycle || 0) > 0) {
+          insightChips.push(`<span class="tl-insight-chip">100% 5h 额度 ≈ <strong>${esc(fmtTlVal(sm.tokens_per_full_cycle, tl.metric, tl.token_unit))}</strong></span>`);
+        }
+        if (tl.metric === "tokens" && Number(tt.fresh || 0) > 0) {
+          insightChips.push(`<span class="tl-insight-chip">输出比 <strong>${Number(sm.output_ratio_pct || 0).toFixed(1)}%</strong></span>`);
+        }
+        if (Number(tt.calls || 0) > 0) {
+          insightChips.push(`<span class="tl-insight-chip">调用 <strong>${tt.calls}</strong> 次</span>`);
+        }
+        insightHtml = `
+          <div class="tl-insight-bar">
+            <span class="tl-insight-lead"><span class="tl-insight-dot"></span><span>${esc(leadText)}</span></span>
+            ${insightChips.length ? `<div class="tl-insight-chips">${insightChips.join("")}</div>` : ""}
+          </div>`;
+      }
+
       // Render charts first so S.timelineLayout maps curve point geometry for initial hover readout
       const chartsHtml = renderTimelineCharts(tl, pmap);
       bodyHtml = `
@@ -1427,9 +1651,9 @@
             <span class="tl-kpi-sub">${esc(avgSub)}</span>
           </div>
           <div class="tl-kpi">
-            <span class="tl-kpi-lbl">峰值速率</span>
-            <span class="tl-kpi-val">${esc(fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit))}</span>
-            <span class="tl-kpi-sub">${esc(peakSub)}</span>
+            <span class="tl-kpi-lbl">${esc(kpi3Lbl)}</span>
+            <span class="tl-kpi-val">${esc(kpi3Val)}</span>
+            <span class="tl-kpi-sub">${esc(kpi3Sub)}</span>
           </div>
           <div class="tl-kpi">
             <span class="tl-kpi-lbl">${esc(kpi4Lbl)}</span>
@@ -1438,6 +1662,7 @@
           </div>
         </div>
         ${sharesHtml}
+        ${insightHtml}
         <div class="tl-hover-bar" id="tl-hover-readout">${renderHoverReadoutHtml(tl, S.timelineHoverIdx, pmap)}</div>
         ${chartsHtml}`;
     }
@@ -1502,8 +1727,8 @@
       });
     };
 
-    moveDot("[data-tl-focus='spend']", node?.spendY, node?.col, false);
-    moveDot("[data-tl-focus-halo='spend']", node?.spendY, node?.col, true);
+    moveDot("[data-tl-focus='spend']", node?.leftFocusY, node?.leftFocusCol || node?.col, false);
+    moveDot("[data-tl-focus-halo='spend']", node?.leftFocusY, node?.leftFocusCol || node?.col, true);
     moveDot("[data-tl-focus='cum']", node?.cumY, null, false);
     moveDot("[data-tl-focus='rate']", node?.rateY, node?.col, false);
     moveDot("[data-tl-focus-halo='rate']", node?.rateY, node?.col, true);
@@ -2088,6 +2313,18 @@
         saveTimelinePrefs();
         fetchTimeline(false);
       }
+      return;
+    }
+    if (btn.dataset.tlLmode) {
+      if (btn.dataset.tlLmode !== S.tlLeftMode) {
+        S.tlLeftMode = btn.dataset.tlLmode;
+        render();
+      }
+      return;
+    }
+    if (btn.dataset.tlWl) {
+      S.tlShowWaterline = !S.tlShowWaterline;
+      render();
       return;
     }
     if (btn.dataset.pollSet) {

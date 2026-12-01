@@ -70,6 +70,14 @@ class TestTimeline(unittest.TestCase):
         self.assertEqual(tl_t["summary"]["attributed_pct"], 100.0)
         self.assertEqual(tl_t["bucket_sec"], TIMELINE_RANGES["24h"][1])
         self.assertEqual(len(tl_t["buckets"]), TIMELINE_RANGES["24h"][0] // TIMELINE_RANGES["24h"][1])
+        self.assertAlmostEqual(float(tl_t["summary"]["quota_spent_5h_pct"]), 60.0, places=1)
+        self.assertAlmostEqual(float(tl_t["summary"]["tokens_per_full_cycle"]), 2000.0, places=0)
+        self.assertGreater(float(tl_t["summary"]["cache_hit_pct"]), 0.0)
+        self.assertIn("alpha@example.com", tl_t["quota_waterlines"])
+        wl_segs = tl_t["quota_waterlines"]["alpha@example.com"]
+        self.assertEqual(len(wl_segs), 1)
+        self.assertAlmostEqual(wl_segs[0][0][1], 100.0, places=1)
+        self.assertAlmostEqual(wl_segs[0][-1][1], 40.0, places=1)
 
     def test_high_res_gaussian_smoothing_preserves_long_idle_zeros(self) -> None:
         self.assertEqual(TIMELINE_RANGES["1h"], (3600, 60))

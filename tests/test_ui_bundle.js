@@ -107,8 +107,15 @@ const fixture = {
 
 const tlBuckets = [];
 let tlCum = 0;
+let midTot = 0;
+let highTot = 0;
 for (let i = 0; i < 24; i++) {
-  const tot = i === 1 ? 300000 : (i === 18 || i === 19 ? 500000 : 0);
+  const isMid = i === 1 || i === 18 || i === 19;
+  const isHigh = i === 20 || i === 21;
+  const tot = i === 1 ? 300000 : (i === 18 || i === 19 ? 500000 : (isHigh ? 450000 : 0));
+  const dom = isMid ? "mid_yellow@example.com" : (isHigh ? "high_green@example.com" : "");
+  if (isMid) midTot += tot;
+  if (isHigh) highTot += tot;
   tlCum += tot;
   tlBuckets.push({
     start_ms: now - (24 - i) * 3600000,
@@ -118,11 +125,11 @@ for (let i = 0; i < 24; i++) {
     rate_per_hour: tot,
     rate_smooth: tot,
     calls: tot > 0 ? 4 : 0,
-    input: tot,
-    output: 0,
-    cache: 0,
-    by_account: tot > 0 ? { "mid_yellow@example.com": tot } : {},
-    dominant_key: tot > 0 ? "mid_yellow@example.com" : ""
+    input: Math.round(tot * 0.9),
+    output: Math.round(tot * 0.1),
+    cache: tot * 4,
+    by_account: dom ? { [dom]: tot } : {},
+    dominant_key: dom
   });
 }
 const tlFixture = {
@@ -131,12 +138,24 @@ const tlFixture = {
   metric: "tokens",
   token_unit: "fresh",
   range_key: "24h",
-  accounts_meta: [{ key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1 }],
-  account_shares: [{ key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1, value: tlCum, pct: 100 }],
+  accounts_meta: [
+    { key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1 },
+    { key: "high_green@example.com", email: "high_green@example.com", display_name: "high_green", color_idx: 2 }
+  ],
+  account_shares: [
+    { key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1, value: midTot, pct: Number((midTot / tlCum * 100).toFixed(1)) },
+    { key: "high_green@example.com", email: "high_green@example.com", display_name: "high_green", color_idx: 2, value: highTot, pct: Number((highTot / tlCum * 100).toFixed(1)) }
+  ],
+  quota_waterlines: {
+    "mid_yellow@example.com": [[[18, 95], [19, 40]]],
+    "high_green@example.com": [[[20, 100], [21, 55]]]
+  },
   summary: {
-    total_spend: tlCum, avg_rate_per_hour: 400000, window_avg_rate_per_hour: 54000, peak_rate_per_hour: 500000,
-    peak_at_ms: tlBuckets[18].start_ms, latest_rate_per_hour: 500000, active_buckets: 3, attributed_pct: 100, scope_share_pct: 100,
-    token_totals: { calls: 12, input: tlCum, output: 0, fresh: tlCum, total: tlCum, usd: 1.5 }
+    total_spend: tlCum, avg_rate_per_hour: 440000, window_avg_rate_per_hour: 91600, peak_rate_per_hour: 500000,
+    peak_at_ms: tlBuckets[18].start_ms, latest_rate_per_hour: 450000, active_buckets: 5, active_duration_sec: 18000,
+    attributed_pct: 100, scope_share_pct: 100, account_handoffs: 1, quota_spent_5h_pct: 100, tokens_per_full_cycle: tlCum,
+    cache_hit_pct: 81.6, output_ratio_pct: 10.0, avg_tokens_per_call: 110000,
+    token_totals: { calls: 20, input: Math.round(tlCum * 0.9), output: Math.round(tlCum * 0.1), cache: tlCum * 4, fresh: tlCum, total: tlCum * 5, usd: 4.5 }
   },
   buckets: tlBuckets
 };
@@ -245,16 +264,29 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   });
   assert(htmlFocusCool.includes("可切 <strong>cool_soon</strong>"), "Focus hint missing switch clock time");
 
+  const htmlSub1 = renderWithState("all", false, (s) => {
+    s.accounts[1].pools.gemini.fraction = 0.0066;
+    s.accounts[1].pools.gemini.raw_fraction = 0.0066;
+    s.accounts[1].pools.gemini.burn = { rate_per_hour: 0.45, eta_deplete_ms: overnightMs };
+  });
+  assert(htmlSub1.includes("✓ 现在 2 个可用"), "Sub-1% 5h account must not be counted as usable in timeline");
+  assert(htmlSub1.includes("&lt;1%"), "Sub-1% 5h account must still display <1%");
+  assert((htmlSub1.match(/立即可用/g) || []).length === 2, "Only the 2 truly ready accounts may render as 立即可用");
+  assert(!htmlSub1.includes("45%/h"), "Sub-1% 5h account must suppress burn whisper");
+  assert(htmlSub1.includes("· 5h 冷却"), "Sub-1% 5h account card must show 5h 冷却");
+
   const { html: htmlTl } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
   assert(!htmlTl.includes("data-tl-gap"), "Idle gap markers must not appear on unbroken X axis");
   assert(!htmlTl.includes("tl-gap-dot") && !htmlTl.includes("tl-gap-band"), "Ellipsis dots and gap columns must be completely removed");
-  assert(!htmlTl.includes("tl-bar-col"), "Left spend chart must use smooth area curves instead of rectangular bars");
+  assert(!htmlTl.includes("tl-bar-col"), "Left chart must use smooth area curves instead of rectangular bars");
   assert(htmlTl.includes('class="tl-axis-line"') && htmlTl.includes('class="tl-axis-tick"'), "Natural unbroken X-axis line and ticks missing");
-  assert(/<path d="M [^"]+ C [^"]+" class="tl-spend-line"/.test(htmlTl), "Spend curve must render as a continuous cubic Bezier path");
+  assert(/<path d="M [^"]+ C [^"]+" class="tl-relay-line"/.test(htmlTl), "Multi-account relay cumulative curves missing");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-cum-line"\/>/.test(htmlTl), "Cumulative curve must render as a continuous cubic Bezier path");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-rate-line"/.test(htmlTl), "Rate curve must render as a single continuous cubic Bezier path");
+  assert(/<path d="M [^"]+ C [^"]+" class="tl-wl-line"/.test(htmlTl) && htmlTl.includes("100%"), "5h quota waterline overlay & right % axis missing");
+  assert(htmlTl.includes("tl-insight-bar") && htmlTl.includes("Cache 81.6%") && htmlTl.includes("5h 满额耐烧效能"), "Enriched insight strip and endurance/cache KPIs missing");
   assert(htmlTl.includes("时间刻度按实际跨度跳变"), "Hover hint should reflect non-linear jumping X-axis timestamps");
-  assert(htmlTl.includes(">600K<") || htmlTl.includes(">400K<"), "Nice rounded Y-axis step labels missing");
+  assert(htmlTl.includes(">600K/h<") || htmlTl.includes(">200K/h<"), "Nice rounded Y-axis step labels missing");
 
   const { html: htmlTlPriv } = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
   ["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {

@@ -218,6 +218,112 @@ def _smooth_series(values: list[float]) -> list[float]:
     return out
 
 
+def _spread_quota_delta_buckets(
+    t0: int,
+    t1: int,
+    pct_spent: float,
+    start_ts: int,
+    end_ts: int,
+    bucket_sec: int,
+    n_buckets: int,
+) -> list[tuple[int, float]]:
+    """Distribute one monotonic quota consumption span across overlapping buckets."""
+    if t1 <= start_ts or t0 >= end_ts or pct_spent <= 0:
+        return []
+    span_dur = max(1, t1 - t0)
+    if span_dur > 7200:
+        b_idx = (t1 - start_ts) // bucket_sec
+        return [(b_idx, pct_spent)] if 0 <= b_idx < n_buckets else []
+
+    out: list[tuple[int, float]] = []
+    first_b = max(0, (t0 - start_ts) // bucket_sec)
+    last_b = min(n_buckets - 1, (t1 - start_ts) // bucket_sec)
+    for b_idx in range(first_b, last_b + 1):
+        bs = start_ts + b_idx * bucket_sec
+        be = bs + bucket_sec
+        ov = max(0, min(t1, be) - max(t0, bs))
+        if ov > 0:
+            out.append((b_idx, pct_spent * (ov / span_dur)))
+    return out
+
+
+def _build_quota_waterlines(
+    accounts: dict[str, Any],
+    target_emails: list[str],
+    start_ts: int,
+    end_ts: int,
+    cur_ts: float,
+    bucket_sec: int,
+    n_buckets: int,
+) -> dict[str, list[list[list[float]]]]:
+    """Build split-on-reset 5h remaining quota (%) trajectories aligned to bucket indices."""
+    out: dict[str, list[list[list[float]]]] = {}
+    upper_ts = min(end_ts, int(cur_ts))
+
+    for em in target_emails:
+        acct = accounts.get(em) or {}
+        pts = list(_clean_quota_history(acct.get("history") or []))
+        fams = acct.get("families") or {}
+        last_seen = int(acct.get("last_seen") or 0)
+        if fams and start_ts <= last_seen <= upper_ts:
+            fracs = [float(f.get("fraction", 0.0)) for f in fams.values()]
+            resets = [int(f.get("reset", 0) or 0) for f in fams.values() if f.get("reset")]
+            is_wk = any(f.get("window") == "weekly" for f in fams.values())
+            if fracs and (not pts or last_seen - pts[-1][0] > 60):
+                pts.append((last_seen, min(fracs), min(resets) if resets else 0, "weekly" if is_wk else "5h"))
+
+        window_pts = [(t, g, gr, gw) for t, g, gr, gw in pts if (start_ts - 7200) <= t <= upper_ts]
+        if not window_pts:
+            continue
+
+        # Split raw samples into continuous same-cycle segments before interpolating buckets
+        raw_segs: list[list[tuple[int, float, int]]] = []
+        for t, g, gr, gw in window_pts:
+            pct = 0.0 if gw == "weekly" else round(max(0.0, min(100.0, g * 100.0)), 1)
+            if not raw_segs:
+                raw_segs.append([(t, pct, gr)])
+                continue
+            prev_t, prev_pct, prev_gr = raw_segs[-1][-1]
+            disconnected = (t - prev_t) > 7200
+            reset_shifted = prev_gr > 0 and gr > 0 and abs(gr - prev_gr) > 180
+            reset_bounced = pct > prev_pct + 15.0
+            if disconnected or reset_shifted or reset_bounced:
+                raw_segs.append([(t, pct, gr)])
+            else:
+                raw_segs[-1].append((t, pct, gr))
+
+        clean_segs: list[list[list[float]]] = []
+        for seg in raw_segs:
+            in_win = [(t, pct) for t, pct, _ in seg if start_ts <= t <= upper_ts]
+            if not in_win:
+                continue
+            bucket_vals: dict[int, float] = {}
+            last_b: int | None = None
+            last_v: float | None = None
+            for t, pct, _ in seg:
+                b_idx = (t - start_ts) // bucket_sec
+                if b_idx < 0:
+                    last_b, last_v = 0, pct
+                    continue
+                if b_idx >= n_buckets:
+                    continue
+                if last_b is not None and last_v is not None and b_idx > last_b + 1:
+                    span_b = b_idx - last_b
+                    for k in range(1, span_b):
+                        interp_b = last_b + k
+                        if 0 <= interp_b < n_buckets and interp_b not in bucket_vals:
+                            bucket_vals[interp_b] = round(last_v + (pct - last_v) * (k / span_b), 1)
+                bucket_vals[b_idx] = pct
+                last_b, last_v = b_idx, pct
+            ordered = [[float(idx), float(val)] for idx, val in sorted(bucket_vals.items())]
+            if ordered:
+                clean_segs.append(ordered)
+
+        if clean_segs:
+            out[em] = clean_segs
+    return out
+
+
 def _token_bin_value(calls: int, in_t: int, ca_t: int, out_t: int, usd_micros: int, unit: str) -> float:
     if unit == "total":
         return float(in_t + ca_t + out_t)
@@ -280,6 +386,7 @@ def build_usage_timeline(
     b_usd_micros = [0] * n_buckets
     fleet_acct_totals: dict[str, float] = {}
 
+    quota_spent_in_scope = 0.0
     if metric == "tokens":
         spans = build_account_spans(st)
         bins = load_minute_bins(min_ts=start_ts - 60)
@@ -305,38 +412,23 @@ def build_usage_timeline(
                 b_ca[b_idx] += ca_t
                 b_out[b_idx] += out_t
                 b_usd_micros[b_idx] += usd_m
+
+        target_quota_emails = ordered_emails if scope == "all" else ([scope] if scope in accounts else [])
+        for em in target_quota_emails:
+            for t0, t1, pct_spent in _extract_quota_deltas(accounts[em]):
+                for _, part in _spread_quota_delta_buckets(t0, t1, pct_spent, start_ts, end_ts, bucket_sec, n_buckets):
+                    quota_spent_in_scope += part
     else:
         for em in ordered_emails:
             acct = accounts[em]
             for t0, t1, pct_spent in _extract_quota_deltas(acct):
-                if t1 <= start_ts or t0 >= end_ts:
-                    continue
-                span_dur = max(1, t1 - t0)
-                if span_dur > 7200:
-                    # Huge offline gap: place at endpoint bucket to avoid smearing rate across hours
-                    b_idx = (t1 - start_ts) // bucket_sec
-                    if 0 <= b_idx < n_buckets:
-                        b_fleet_total[b_idx] += pct_spent
-                        fleet_acct_totals[em] = fleet_acct_totals.get(em, 0.0) + pct_spent
-                        if scope == "all" or em == scope:
-                            b_total[b_idx] += pct_spent
-                            b_by_acct[b_idx][em] = b_by_acct[b_idx].get(em, 0.0) + pct_spent
-                    continue
-
-                first_b = max(0, (t0 - start_ts) // bucket_sec)
-                last_b = min(n_buckets - 1, (t1 - start_ts) // bucket_sec)
-                for b_idx in range(first_b, last_b + 1):
-                    bs = start_ts + b_idx * bucket_sec
-                    be = bs + bucket_sec
-                    ov = max(0, min(t1, be) - max(t0, bs))
-                    if ov <= 0:
-                        continue
-                    part = pct_spent * (ov / span_dur)
+                for b_idx, part in _spread_quota_delta_buckets(t0, t1, pct_spent, start_ts, end_ts, bucket_sec, n_buckets):
                     b_fleet_total[b_idx] += part
                     fleet_acct_totals[em] = fleet_acct_totals.get(em, 0.0) + part
                     if scope == "all" or em == scope:
                         b_total[b_idx] += part
                         b_by_acct[b_idx][em] = b_by_acct[b_idx].get(em, 0.0) + part
+                        quota_spent_in_scope += part
 
     # Effective duration per bucket (current partial bucket uses elapsed seconds >= 60s)
     eff_secs: list[float] = []
@@ -435,10 +527,37 @@ def build_usage_timeline(
             }
         )
 
+    tot_calls = sum(b_calls)
     tot_in = sum(b_in)
     tot_ca = sum(b_ca)
     tot_out = sum(b_out)
     tot_usd = sum(b_usd_micros) / 1_000_000.0
+
+    handoffs = 0
+    prev_dom = ""
+    for row in buckets_out:
+        dk = str(row.get("dominant_key") or "")
+        if dk and dk != UNATTRIBUTED_KEY:
+            if prev_dom and dk != prev_dom:
+                handoffs += 1
+            prev_dom = dk
+
+    target_wl_emails = ordered_emails if scope == "all" else ([scope] if scope in accounts else [])
+    quota_waterlines = _build_quota_waterlines(
+        accounts,
+        target_wl_emails,
+        start_ts,
+        end_ts,
+        cur_ts,
+        bucket_sec,
+        n_buckets,
+    )
+    q_spent_pct = round(quota_spent_in_scope, 1)
+    per_cycle = (
+        round(total_spend / (quota_spent_in_scope / 100.0), 2 if round_nd != 0 else 0)
+        if (metric == "tokens" and quota_spent_in_scope >= 3.0 and total_spend > 0)
+        else 0.0
+    )
 
     return {
         "now_ms": int(cur_ts * 1000),
@@ -453,6 +572,7 @@ def build_usage_timeline(
         "value_unit": "usd" if (metric == "tokens" and token_unit == "usd") else ("pct" if metric == "quota" else "tokens"),
         "accounts_meta": accounts_meta,
         "account_shares": account_shares,
+        "quota_waterlines": quota_waterlines,
         "summary": {
             "total_spend": int(round(total_spend)) if round_nd == 0 else round(total_spend, round_nd),
             "fleet_total": int(round(fleet_sum)) if round_nd == 0 else round(fleet_sum, round_nd),
@@ -462,10 +582,17 @@ def build_usage_timeline(
             "peak_at_ms": peak_at_ms,
             "latest_rate_per_hour": round(latest_rate, 2) if round_nd != 0 else round(latest_rate, 1),
             "active_buckets": active_buckets,
+            "active_duration_sec": int(round(active_sec_sum)),
             "attributed_pct": round((attributed_sum / fleet_sum * 100.0) if fleet_sum > 0 else 100.0, 1),
             "scope_share_pct": round((total_spend / fleet_sum * 100.0) if fleet_sum > 0 else 0.0, 1),
+            "account_handoffs": handoffs,
+            "quota_spent_5h_pct": q_spent_pct,
+            "tokens_per_full_cycle": per_cycle,
+            "cache_hit_pct": round((tot_ca / (tot_in + tot_ca) * 100.0), 1) if (metric == "tokens" and (tot_in + tot_ca) > 0) else 0.0,
+            "output_ratio_pct": round((tot_out / (tot_in + tot_out) * 100.0), 1) if (metric == "tokens" and (tot_in + tot_out) > 0) else 0.0,
+            "avg_tokens_per_call": round(((tot_in + tot_out) / tot_calls), 1) if (metric == "tokens" and tot_calls > 0) else 0.0,
             "token_totals": {
-                "calls": sum(b_calls),
+                "calls": tot_calls,
                 "input": tot_in,
                 "cache": tot_ca,
                 "output": tot_out,

@@ -117,7 +117,7 @@ def compute_burn(acct: dict[str, Any], eff_pool: dict[str, Any] | None, now: flo
                 rate_per_hour = min(0.95, df / (dt_sec / 3600.0))
 
     eta_ms = None
-    if rate_per_hour > EXHAUSTED_THRESHOLD and frac > 0.01:
+    if rate_per_hour > 0.005 and frac > EXHAUSTED_THRESHOLD:
         eta_ms = int((now + (frac / rate_per_hour) * 3600.0) * 1000)
 
     return {
@@ -272,7 +272,7 @@ def get_snapshot(st: dict[str, Any] | None = None, now: float | None = None) -> 
         acct_snap["dispatch_score"] = round(dispatch_score(acct_snap), 1)
         accounts.append(acct_snap)
 
-    ready_count = sum(1 for a in accounts if a["status"] in ("ready", "refreshed", "weekly_limit"))
+    ready_count = sum(1 for a in accounts if a["status"] not in ("week_locked", "exhausted", "unknown"))
     week_locked_count = sum(1 for a in accounts if a["status"] == "week_locked")
     gem_accts = [a for a in accounts if "gemini" in a["pools"]]
     gem_cap = sum(0.0 if a["status"] == "week_locked" else float(a["pools"]["gemini"]["fraction"]) for a in gem_accts)
