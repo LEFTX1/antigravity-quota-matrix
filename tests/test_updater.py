@@ -137,6 +137,36 @@ class TestUpdater(unittest.TestCase):
         resolved = storage.get_data_dir()
         self.assertEqual(os.path.abspath(resolved), os.path.abspath(pdata))
 
+    def test_extract_changelog_preserves_full_section_and_force_refreshes(self) -> None:
+        long_changelog = "\n".join(
+            [
+                "## [3.1.1] - 2026-12-01",
+                "",
+                "### Changed",
+                "- **第一项更新**：" + ("详细说明" * 90),
+                "- **第二项完整更新**：完整保留末尾句子。",
+            ]
+        )
+        notes = updater.extract_changelog_section(long_changelog, "3.1.1")
+        self.assertIn("### Changed", notes)
+        self.assertTrue(notes.endswith("完整保留末尾句子。"))
+
+        plugin_dir = os.path.join(self._tmp.name, "plugin_force")
+        os.makedirs(plugin_dir, exist_ok=True)
+        with open(os.path.join(plugin_dir, "plugin.json"), "w", encoding="utf-8") as f:
+            json.dump({"name": "quota-matrix", "version": "3.1.1"}, f)
+
+        def fake_fetch(url: str, _timeout: float) -> str:
+            if "plugin.json" in url:
+                return json.dumps({"name": "quota-matrix", "version": "3.1.1"})
+            if "CHANGELOG.md" in url:
+                return long_changelog
+            raise FileNotFoundError(url)
+
+        res = updater.check_plugin_update(force=True, plugin_root=plugin_dir, fetch_text=fake_fetch)
+        self.assertEqual(res.get("changelog_v"), 2)
+        self.assertIn("第二项完整更新", res["release_notes"])
+
 
 if __name__ == "__main__":
     unittest.main()

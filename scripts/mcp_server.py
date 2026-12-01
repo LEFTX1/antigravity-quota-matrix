@@ -103,7 +103,7 @@ def get_quota_snapshot() -> types.CallToolResult:
 @mcp.tool(
     name="get_usage_timeline",
     title="获取消耗与速率时间线",
-    description="供界面拉取指定账号或全部账号合并的 Token / 额度消耗时间线与消耗速率时间线。",
+    description="供界面拉取指定账号或全部账号合并的实际/理论 Token 曲线、消耗速率及 5h 水位时间线。",
     meta=APP_ONLY_META,
 )
 def get_usage_timeline(
@@ -111,6 +111,7 @@ def get_usage_timeline(
     metric: str = "tokens",
     token_unit: str = "fresh",
     range_key: str = "24h",
+    granularity: str = "auto",
 ) -> types.CallToolResult:
     """Build and return spend & rate timeline series for the expanded timeline drawer."""
     st = qc.load_state()
@@ -120,10 +121,96 @@ def get_usage_timeline(
         metric=metric,
         token_unit=token_unit,
         range_key=range_key,
+        granularity=granularity,
     )
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=f"timeline:{tl['scope']}:{tl['metric']}:{tl['range_key']}")],
         structuredContent=tl,
+    )
+
+
+@mcp.tool(
+    name="get_account_daily_breakdown",
+    title="获取账号每日消耗明细",
+    description="供界面拉取全船队合并与每个账号可展开的每日 Token 消耗、理论曲线对比与缓存浪费明细。",
+    meta=APP_ONLY_META,
+)
+def get_account_daily_breakdown(
+    days: int = 14,
+    scope: str = "all",
+) -> types.CallToolResult:
+    """Build per-account expandable daily breakdown and unattributed conversation list."""
+    st = qc.load_state()
+    mat = qc.build_account_daily_matrix(st, days=days, scope=scope)
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"daily:{mat['days']}d:{len(mat['accounts'])}accts")],
+        structuredContent=mat,
+    )
+
+
+@mcp.tool(
+    name="get_cache_gap_report",
+    title="获取缓存异常差距榜",
+    description="供界面拉取实际消耗与理论缓存命中曲线差距最大的对话任务排行榜及根因归类。",
+    meta=APP_ONLY_META,
+)
+def get_cache_gap_report(
+    scope: str = "all",
+    range_key: str = "7d",
+    cause_filter: str = "all",
+    limit: int = 25,
+) -> types.CallToolResult:
+    """Build ranked top-gap conversation report for cache waste investigation."""
+    st = qc.load_state()
+    rep = qc.build_gap_leaderboard(
+        st,
+        scope=scope,
+        range_key=range_key,
+        cause_filter=cause_filter,
+        limit=limit,
+    )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"gaps:{rep['scope']}:{len(rep['conversations'])}")],
+        structuredContent=rep,
+    )
+
+
+@mcp.tool(
+    name="get_conversation_gap_detail",
+    title="获取单对话缓存取证与Prompt明细",
+    description="供界面拉取单个对话任务每步实际vs理论走势及涉及的用户 <USER_REQUEST> Prompt。",
+    meta=APP_ONLY_META,
+)
+def get_conversation_gap_detail(cid: str) -> types.CallToolResult:
+    """Return step-level forensic trace and <USER_REQUEST> prompts for one conversation."""
+    st = qc.load_state()
+    detail = qc.build_conversation_gap_detail(cid, st=st)
+    if not detail.get("found"):
+        return types.CallToolResult(
+            isError=True,
+            content=[types.TextContent(type="text", text=f"找不到对话记录：{cid}")],
+        )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"conv:{cid[:8]}:{len(detail.get('steps') or [])}steps")],
+        structuredContent=detail,
+    )
+
+
+@mcp.tool(
+    name="set_conversation_account",
+    title="补认历史对话归属账号",
+    description="将一个或多个历史对话（包括未归属对话）绑定到指定账号或清除手动绑定。",
+    meta=APP_ONLY_META,
+)
+def set_conversation_account(cids: list[str], email: str) -> types.CallToolResult:
+    """Assign manual account overrides for one or more conversation IDs."""
+    try:
+        res = qc.set_conversation_account(cids, email)
+    except Exception as exc:  # noqa: BLE001
+        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"已更新 {res['updated']} 个对话的账号归属")],
+        structuredContent=res,
     )
 
 
@@ -143,7 +230,7 @@ def refresh_quota_now() -> types.CallToolResult:
 @mcp.tool(
     name="set_quota_config",
     title="配置轮询与界面偏好",
-    description="调整后台保底轮询间隔（5–600秒）、主题、排序、聚焦/全景视图、隐私脱敏及时间线面板偏好。",
+    description="调整轮询间隔（5–600秒）、主题、排序、视图、隐私脱敏、计价口径及缓存诊断阈值等偏好。",
     meta=BOTH_META,
 )
 def set_quota_config(
@@ -157,6 +244,11 @@ def set_quota_config(
     timeline_metric: str | None = None,
     timeline_token_unit: str | None = None,
     timeline_range: str | None = None,
+    timeline_granularity: str | None = None,
+    timeline_subtab: str | None = None,
+    timeline_show_theo: bool | None = None,
+    pricing_mode: str | None = None,
+    cache_ttl_sec: int | None = None,
 ) -> types.CallToolResult:
     """Persist configuration updates and wake background poller."""
     qc.update_config(
@@ -170,6 +262,11 @@ def set_quota_config(
         timeline_metric=timeline_metric,
         timeline_token_unit=timeline_token_unit,
         timeline_range=timeline_range,
+        timeline_granularity=timeline_granularity,
+        timeline_subtab=timeline_subtab,
+        timeline_show_theo=timeline_show_theo,
+        pricing_mode=pricing_mode,
+        cache_ttl_sec=cache_ttl_sec,
     )
     _WAKE.set()
     return _result()
@@ -178,7 +275,7 @@ def set_quota_config(
 @mcp.tool(
     name="save_ui_prefs",
     title="保存界面视觉与排序偏好",
-    description="持久化前端主题模式、视图模式、隐私脱敏、账号排序与时间线展开偏好。",
+    description="持久化前端主题模式、视图模式、隐私脱敏、时间线与缓存对照诊断偏好。",
     meta=APP_ONLY_META,
 )
 def save_ui_prefs(
@@ -191,6 +288,11 @@ def save_ui_prefs(
     timeline_metric: str | None = None,
     timeline_token_unit: str | None = None,
     timeline_range: str | None = None,
+    timeline_granularity: str | None = None,
+    timeline_subtab: str | None = None,
+    timeline_show_theo: bool | None = None,
+    pricing_mode: str | None = None,
+    cache_ttl_sec: int | None = None,
 ) -> types.CallToolResult:
     """Save UI visual preferences triggered directly from toolbar buttons."""
     cfg = qc.update_config(
@@ -203,6 +305,11 @@ def save_ui_prefs(
         timeline_metric=timeline_metric,
         timeline_token_unit=timeline_token_unit,
         timeline_range=timeline_range,
+        timeline_granularity=timeline_granularity,
+        timeline_subtab=timeline_subtab,
+        timeline_show_theo=timeline_show_theo,
+        pricing_mode=pricing_mode,
+        cache_ttl_sec=cache_ttl_sec,
     )
     return types.CallToolResult(
         content=[

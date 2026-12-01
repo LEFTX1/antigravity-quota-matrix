@@ -11,8 +11,11 @@ from datetime import datetime
 from typing import Any, Iterator
 
 from .constants import (
+    CACHE_TTL_HARD_SEC,
+    CACHE_TTL_WARN_SEC,
     DATA_DIR_ENV,
     DEFAULT_CONFIG,
+    MAX_CONV_ACCOUNTS,
     MAX_LOG_BYTES,
     PLUGIN_ROOT,
     STATE_VERSION,
@@ -126,6 +129,8 @@ def default_state() -> dict[str, Any]:
         "current": None,
         "accounts": {},
         "spans": [],
+        "conv_accounts": {},
+        "conv_account_overrides": {},
         "config": dict(DEFAULT_CONFIG),
         "connected": False,
         "status_state": "offline",
@@ -155,6 +160,45 @@ def normalize_account(acct: dict[str, Any]) -> None:
             acct["families"].pop(fam_key, None)
 
 
+def _sanitize_config_value(key: str, val: Any) -> Any:
+    """Validate and normalize a single configuration field against DEFAULT_CONFIG."""
+    if val is None or key not in DEFAULT_CONFIG:
+        return DEFAULT_CONFIG[key]
+    if key == "poll_interval":
+        try:
+            return max(5, min(600, int(val)))
+        except (TypeError, ValueError):
+            return DEFAULT_CONFIG[key]
+    if key == "theme_mode":
+        return str(val) if str(val) in ("auto", "dark", "light") else "auto"
+    if key == "sort_mode":
+        return str(val) if str(val) in ("smart", "quota", "reset") else "smart"
+    if key == "view_mode":
+        return str(val) if str(val) in ("focus", "all") else "all"
+    if key == "timeline_metric":
+        return str(val) if str(val) in ("tokens", "quota") else "tokens"
+    if key == "timeline_token_unit":
+        return str(val) if str(val) in ("fresh", "total", "usd") else "fresh"
+    if key == "timeline_range":
+        return str(val) if str(val) in TIMELINE_RANGES else "24h"
+    if key == "timeline_scope":
+        return str(val).strip()[:128] or "all"
+    if key == "timeline_granularity":
+        return str(val) if str(val) in ("auto", "bucket", "day") else "auto"
+    if key == "timeline_subtab":
+        return str(val) if str(val) in ("curves", "daily", "gaps") else "curves"
+    if key == "pricing_mode":
+        return str(val) if str(val) in ("auto", "promo", "standard") else "auto"
+    if key == "cache_ttl_sec":
+        try:
+            return max(CACHE_TTL_WARN_SEC, min(CACHE_TTL_HARD_SEC, int(val)))
+        except (TypeError, ValueError):
+            return CACHE_TTL_HARD_SEC
+    if isinstance(DEFAULT_CONFIG[key], bool):
+        return bool(val)
+    return val
+
+
 def load_state() -> dict[str, Any]:
     """Read and normalize state.json from the data directory."""
     path = os.path.join(get_data_dir(), "state.json")
@@ -171,7 +215,7 @@ def load_state() -> dict[str, Any]:
         st.setdefault(k, v)
 
     raw_cfg = st.get("config") if isinstance(st.get("config"), dict) else {}
-    st["config"] = {k: raw_cfg.get(k, DEFAULT_CONFIG[k]) for k in DEFAULT_CONFIG}
+    st["config"] = {k: _sanitize_config_value(k, raw_cfg.get(k, DEFAULT_CONFIG[k])) for k in DEFAULT_CONFIG}
 
     if not isinstance(st.get("accounts"), dict):
         st["accounts"] = {}
@@ -187,6 +231,40 @@ def load_state() -> dict[str, Any]:
             if em and s0 > 0 and s1 >= s0:
                 clean_spans.append({"email": em, "start": s0, "end": s1})
     st["spans"] = clean_spans
+
+    clean_conv: dict[str, list[list[Any]]] = {}
+    raw_conv = st.get("conv_accounts")
+    if isinstance(raw_conv, dict):
+        for cid, segs in list(raw_conv.items())[-MAX_CONV_ACCOUNTS:]:
+            cid_s = str(cid or "").strip()
+            if not cid_s or not isinstance(segs, list):
+                continue
+            valid_segs: list[list[Any]] = []
+            for seg in segs:
+                if not isinstance(seg, (list, tuple)) or len(seg) < 3:
+                    continue
+                try:
+                    s0 = int(seg[0] or 0)
+                    s1 = int(seg[1] or 0)
+                except (TypeError, ValueError):
+                    continue
+                em = str(seg[2] or "").strip()
+                if em and s0 > 0 and s1 >= s0:
+                    valid_segs.append([s0, s1, em])
+            if valid_segs:
+                clean_conv[cid_s] = valid_segs
+    st["conv_accounts"] = clean_conv
+
+    clean_ovr: dict[str, str] = {}
+    raw_ovr = st.get("conv_account_overrides")
+    if isinstance(raw_ovr, dict):
+        for cid, em in raw_ovr.items():
+            cid_s = str(cid or "").strip()
+            em_s = str(em or "").strip()
+            if cid_s and em_s:
+                clean_ovr[cid_s] = em_s
+    st["conv_account_overrides"] = clean_ovr
+
     st["version"] = STATE_VERSION
     if st.get("status_state") not in ("connected", "switching", "offline"):
         st["status_state"] = "connected" if st.get("connected") else "offline"
@@ -256,40 +334,58 @@ def update_config(**kwargs: Any) -> dict[str, Any]:
         for k, v in kwargs.items():
             if v is None or k not in DEFAULT_CONFIG:
                 continue
-            if k == "poll_interval":
-                v = max(5, min(600, int(v)))
-            elif k == "theme_mode":
-                v = str(v) if str(v) in ("auto", "dark", "light") else "auto"
-            elif k == "sort_mode":
-                v = str(v) if str(v) in ("smart", "quota", "reset") else "smart"
-            elif k == "view_mode":
-                v = str(v) if str(v) in ("focus", "all") else "all"
-            elif k == "timeline_metric":
-                v = str(v) if str(v) in ("tokens", "quota") else "tokens"
-            elif k == "timeline_token_unit":
-                v = str(v) if str(v) in ("fresh", "total", "usd") else "fresh"
-            elif k == "timeline_range":
-                v = str(v) if str(v) in TIMELINE_RANGES else "24h"
-            elif k == "timeline_scope":
-                v = str(v).strip()[:128] or "all"
-            elif isinstance(DEFAULT_CONFIG[k], bool):
-                v = bool(v)
-            st["config"][k] = v
+            st["config"][k] = _sanitize_config_value(k, v)
         save_state(st)
         return st["config"]
 
 
 def remove_account(email: str) -> bool:
-    """Delete a stored account record from state.json."""
+    """Delete a stored account record and clean attribution references from state.json."""
     with state_lock():
         st = load_state()
         removed = st["accounts"].pop(email, None) is not None
         if st.get("spans"):
             st["spans"] = [sp for sp in st["spans"] if sp.get("email") != email]
+        conv_map = st.get("conv_accounts")
+        if isinstance(conv_map, dict) and conv_map:
+            for cid in list(conv_map.keys()):
+                kept = [seg for seg in conv_map[cid] if seg[2] != email]
+                if kept:
+                    conv_map[cid] = kept
+                else:
+                    conv_map.pop(cid, None)
+        ovr = st.get("conv_account_overrides")
+        if isinstance(ovr, dict) and ovr:
+            for cid in [k for k, v in ovr.items() if v == email]:
+                ovr.pop(cid, None)
         if st.get("config", {}).get("timeline_scope") == email:
             st["config"]["timeline_scope"] = "all"
         save_state(st)
         return removed
+
+
+def set_conversation_account(cids: list[str] | str, email: str) -> dict[str, Any]:
+    """Manually bind or clear explicit account overrides for one or more conversation IDs."""
+    cid_list = [cids] if isinstance(cids, str) else list(cids or [])
+    clean_cids = [str(c or "").strip() for c in cid_list if str(c or "").strip()]
+    target_email = str(email or "").strip()
+    clear = target_email in ("", "__clear__", "__unattributed__")
+
+    with state_lock():
+        st = load_state()
+        if not clear and target_email not in (st.get("accounts") or {}):
+            raise RuntimeError("找不到该账号记录")
+        ovr = st.setdefault("conv_account_overrides", {})
+        updated = 0
+        for cid in clean_cids:
+            if clear:
+                if ovr.pop(cid, None) is not None:
+                    updated += 1
+            else:
+                ovr[cid] = target_email
+                updated += 1
+        save_state(st)
+        return {"updated": updated, "email": "" if clear else target_email, "cids": clean_cids}
 
 
 def set_account_meta(

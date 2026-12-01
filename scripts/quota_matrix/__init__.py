@@ -8,6 +8,7 @@ from .analytics import (
     effective_pool,
     get_snapshot,
     record_active_span,
+    record_conv_account_span,
     record_history,
     summary_text,
 )
@@ -32,10 +33,17 @@ from .storage import (
     save_state,
     save_token_cache,
     set_account_meta,
+    set_conversation_account,
     state_lock,
     update_config,
 )
-from .timeline import build_account_spans, build_usage_timeline
+from .timeline import (
+    build_account_daily_matrix,
+    build_account_spans,
+    build_conversation_gap_detail,
+    build_gap_leaderboard,
+    build_usage_timeline,
+)
 from .updater import apply_plugin_update, check_plugin_update
 
 __all__ = [
@@ -47,7 +55,10 @@ __all__ = [
     "WEEKLY_LIMIT_THRESHOLD",
     "account_status",
     "apply_plugin_update",
+    "build_account_daily_matrix",
     "build_account_spans",
+    "build_conversation_gap_detail",
+    "build_gap_leaderboard",
     "build_usage_timeline",
     "check_plugin_update",
     "clean_avatar",
@@ -65,11 +76,13 @@ __all__ = [
     "normalize_account",
     "parse_status",
     "record_active_span",
+    "record_conv_account_span",
     "record_history",
     "remove_account",
     "save_state",
     "save_token_cache",
     "set_account_meta",
+    "set_conversation_account",
     "state_lock",
     "summary_text",
     "update_config",

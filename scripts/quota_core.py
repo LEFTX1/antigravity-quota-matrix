@@ -20,6 +20,9 @@ from quota_matrix import (  # noqa: E402
     LoggedOutError,
     account_status,
     apply_plugin_update,
+    build_account_daily_matrix,
+    build_conversation_gap_detail,
+    build_gap_leaderboard,
     build_usage_timeline,
     check_plugin_update,
     clean_avatar,
@@ -36,10 +39,12 @@ from quota_matrix import (  # noqa: E402
     normalize_account,
     parse_status,
     record_active_span,
+    record_conv_account_span,
     record_history,
     remove_account,
     save_state,
     set_account_meta,
+    set_conversation_account,
     state_lock,
     summary_text,
     update_config,
@@ -54,7 +59,7 @@ _effective_pool = effective_pool
 _normalize_account = normalize_account
 
 
-def _apply_record(st: dict[str, Any], parsed: dict[str, Any], now: float) -> None:
+def _apply_record(st: dict[str, Any], parsed: dict[str, Any], now: float, conv_id: str = "") -> None:
     email = parsed["email"]
     acct = st["accounts"].get(email)
     if acct is None:
@@ -82,9 +87,29 @@ def _apply_record(st: dict[str, Any], parsed: dict[str, Any], now: float) -> Non
         }
     record_history(acct, now)
     record_active_span(st, email, now)
+    if conv_id:
+        record_conv_account_span(st, conv_id, email, now)
 
 
-def tick(force_refresh: bool = True) -> dict[str, Any]:
+def _bind_hook_conv_fast(st: dict[str, Any], conv_id: str, now: float) -> None:
+    """Bind a conversation ID to the currently active account if not recently recorded."""
+    email = str(st.get("current") or "").strip()
+    if not conv_id or not email:
+        return
+    segs = (st.get("conv_accounts") or {}).get(conv_id) or []
+    ts_i = int(now)
+    if segs and segs[-1][2] == email and (ts_i - int(segs[-1][1])) <= 120:
+        return
+    with state_lock():
+        locked_st = load_state()
+        cur = str(locked_st.get("current") or "").strip()
+        if not cur:
+            return
+        record_conv_account_span(locked_st, conv_id, cur, now)
+        save_state(locked_st)
+
+
+def tick(force_refresh: bool = True, conv_id: str = "") -> dict[str, Any]:
     """Poll the local Language Server once and persist updated quota state."""
     parsed: dict[str, Any] | None = None
     fetch_err: Exception | None = None
@@ -98,7 +123,7 @@ def tick(force_refresh: bool = True) -> dict[str, Any]:
         st = load_state()
         now = time.time()
         if parsed is not None:
-            _apply_record(st, parsed, now)
+            _apply_record(st, parsed, now, conv_id=conv_id)
             st["connected"] = True
             st["status_state"] = "connected"
             st["consecutive_errors"] = 0
@@ -129,15 +154,38 @@ def run_hook() -> None:
 
     ev = str(payload.get("hookEventName") or "")
     inv_num = int(payload.get("invocationNum") or 0)
+    conv_id = str(
+        payload.get("conversationId")
+        or payload.get("conversation_id")
+        or payload.get("trajectoryId")
+        or payload.get("trajectory_id")
+        or ""
+    ).strip()
     try:
-        last_poll = float(load_state().get("last_poll") or 0.0)
-        elapsed = time.time() - last_poll
         if ev == "PreInvocation":
-            # 仅首次输入且超过 2s 间隔做轻量本地缓存检测（~4ms），后续轮次零阻塞跳过
-            if inv_num <= 1 and elapsed >= 2.0:
-                tick(force_refresh=False)
-        elif elapsed >= 1.5:
-            tick(force_refresh=True)
+            # 仅首次输入做轻量本地状态检测与对话绑定，后续工具轮次零阻塞跳过
+            if inv_num <= 1:
+                st = load_state()
+                now = time.time()
+                elapsed = now - float(st.get("last_poll") or 0.0)
+                if elapsed >= 2.0:
+                    if conv_id:
+                        tick(force_refresh=False, conv_id=conv_id)
+                    else:
+                        tick(force_refresh=False)
+                elif conv_id:
+                    _bind_hook_conv_fast(st, conv_id, now)
+        else:
+            st = load_state()
+            now = time.time()
+            elapsed = now - float(st.get("last_poll") or 0.0)
+            if elapsed >= 1.5:
+                if conv_id:
+                    tick(force_refresh=True, conv_id=conv_id)
+                else:
+                    tick(force_refresh=True)
+            elif conv_id:
+                _bind_hook_conv_fast(st, conv_id, now)
     except Exception as exc:  # noqa: BLE001
         log_msg(f"hook error ({ev or 'unknown'}): {exc}")
 
@@ -153,6 +201,9 @@ __all__ = [
     "WEEKLY_DETECT_THRESHOLD_SEC",
     "WEEKLY_LIMIT_THRESHOLD",
     "apply_plugin_update",
+    "build_account_daily_matrix",
+    "build_conversation_gap_detail",
+    "build_gap_leaderboard",
     "build_usage_timeline",
     "check_plugin_update",
     "clean_avatar",
@@ -167,6 +218,7 @@ __all__ = [
     "run_hook",
     "save_state",
     "set_account_meta",
+    "set_conversation_account",
     "state_lock",
     "summary_text",
     "tick",

@@ -238,6 +238,13 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   if (opts.openUpdateModal) {
     appEl._trigger("click", { target: { closest: () => ({ id: "btn-update", dataset: {} }) } });
   }
+  const clickDs = opts.clickDataset || (opts.relayLanes ? { tlRstyle: "lanes" } : null);
+  if (clickDs) {
+    return new Promise((resolve) => setImmediate(() => setImmediate(() => {
+      appEl._trigger("click", { target: { closest: (sel) => (sel === "button" ? { dataset: clickDs } : null) } });
+      resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML });
+    })));
+  }
   if (snap.config.timeline_open || opts.runTimers || opts.openUpdateModal) {
     return new Promise((resolve) => setImmediate(() => setImmediate(() => resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML }))));
   }
@@ -281,12 +288,138 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   assert(!htmlTl.includes("tl-bar-col"), "Left chart must use smooth area curves instead of rectangular bars");
   assert(htmlTl.includes('class="tl-axis-line"') && htmlTl.includes('class="tl-axis-tick"'), "Natural unbroken X-axis line and ticks missing");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-relay-line"/.test(htmlTl), "Multi-account relay cumulative curves missing");
-  assert(/<path d="M [^"]+ C [^"]+" class="tl-cum-line"\/>/.test(htmlTl), "Cumulative curve must render as a continuous cubic Bezier path");
+  assert(htmlTl.includes('class="tl-relay-band"') && htmlTl.includes('class="tl-baton-seg"'), "Segmented relay bands and baton strip missing");
+  assert(htmlTl.includes('class="tl-handoff-cut"') && htmlTl.includes('class="tl-relay-seq"') && htmlTl.includes('class="tl-leg-pill"'), "Handoff cuts and relay sequence pills missing");
+  assert(htmlTl.includes("1次交接"), "Relay handoff count indicator missing");
+  assert(/<path d="M [^"]+ C [^"]+" class="tl-cum-line/.test(htmlTl), "Cumulative curve must render as a continuous cubic Bezier path");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-rate-line"/.test(htmlTl), "Rate curve must render as a single continuous cubic Bezier path");
   assert(/<path d="M [^"]+ C [^"]+" class="tl-wl-line"/.test(htmlTl) && htmlTl.includes("100%"), "5h quota waterline overlay & right % axis missing");
-  assert(htmlTl.includes("tl-insight-bar") && htmlTl.includes("Cache 81.6%") && htmlTl.includes("5h 满额耐烧效能"), "Enriched insight strip and endurance/cache KPIs missing");
-  assert(htmlTl.includes("时间刻度按实际跨度跳变"), "Hover hint should reflect non-linear jumping X-axis timestamps");
+  assert(htmlTl.includes("消耗与缓存诊断") && htmlTl.includes("Cache 81.6%"), "Diagnostics panel title and cache KPI missing");
   assert(htmlTl.includes(">600K/h<") || htmlTl.includes(">200K/h<"), "Nice rounded Y-axis step labels missing");
+
+  const { html: htmlLanes } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { relayLanes: true });
+  assert(htmlLanes.includes("账号接力泳道") && htmlLanes.includes('class="tl-lane-bg"') && htmlLanes.includes('class="tl-lane-lbl"'), "Swimlane view failed to render account lanes");
+
+  // Mid-bucket transition test: shared bucket where high_green overtakes mid_yellow mid-bucket
+  const splitBuckets = tlBuckets.map((b) => ({ ...b, by_account: { ...(b.by_account || {}) } }));
+  splitBuckets[19] = {
+    ...splitBuckets[19],
+    total: 500000,
+    by_account: { "mid_yellow@example.com": 200000, "high_green@example.com": 300000 },
+    dominant_key: "high_green@example.com"
+  };
+  const splitTl = {
+    ...tlFixture,
+    account_shares: [
+      { key: "mid_yellow@example.com", email: "mid_yellow@example.com", display_name: "mid_yellow", color_idx: 1, value: 1000000, pct: 45.5 },
+      { key: "high_green@example.com", email: "high_green@example.com", display_name: "high_green", color_idx: 2, value: 1200000, pct: 54.5 }
+    ],
+    buckets: splitBuckets
+  };
+  const origBuckets = tlFixture.buckets;
+  const origShares = tlFixture.account_shares;
+  tlFixture.buckets = splitTl.buckets;
+  tlFixture.account_shares = splitTl.account_shares;
+  const { html: htmlSplit } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
+  tlFixture.buckets = origBuckets;
+  tlFixture.account_shares = origShares;
+  const splitVals = (htmlSplit.match(/tl-leg-val[^>]*>[^<]+</g) || []).join(",");
+  assert(
+    htmlSplit.includes("+700K") && htmlSplit.includes("+1.2M") && !htmlSplit.includes("+500K"),
+    `Mid-bucket handoff staircase mismatch: pills=[${splitVals}]`
+  );
+
+  // Per-session independent K-line + dual staggered dashed curves + divergence markers/details test
+  let theoCumRun = 0;
+  const segTheoBuckets = tlBuckets.map((b, i) => {
+    const theoStep = i === 1 ? 150000 : Number(b.total || 0);
+    theoCumRun += theoStep;
+    const isDiv = i === 1;
+    return {
+      ...b,
+      theo_total: theoStep,
+      theo_cum: theoCumRun,
+      waste: Math.max(0, Number(b.total || 0) - theoStep),
+      waste_tokens: isDiv ? 150000 : 0,
+      waste_usd: isDiv ? 0.14 : 0,
+      miss_events: isDiv ? 1 : 0,
+      top_cause: isDiv ? "cold_reload" : "",
+      causes: isDiv ? [{ cause: "cold_reload", label: "历史窗口整段冷重装", events: 1, waste_tokens: 150000, waste_usd: 0.14, pct: 100 }] : [],
+      diag_notes: isDiv ? ["同窗 2 个对话 ≤5m 内同时 ca=0（未换号，疑似改了全局规则/前缀）"] : [],
+      anomalies: isDiv ? [{
+        cid: "conv-secret-1",
+        title: "SecretAlpha 拼豆调试",
+        account_key: "mid_yellow@example.com",
+        ts_ms: b.start_ms + 120000,
+        cause: "cold_reload",
+        label: "历史窗口整段冷重装",
+        waste_tokens: 150000,
+        waste_usd: 0.14,
+        dt_sec: 225,
+        prev_ctx: 174000,
+        in_t: 179000,
+        ca_t: 0,
+        mult: 12.5,
+        step_idx: 114,
+        model: "gemini-4-hydrogen",
+        prev_model: "gemini-4-hydrogen",
+        switch_from: "",
+        switch_to: "",
+        prompt: "排查 SecretAlpha 的缓存异常"
+      }] : [],
+      theo_rate_per_hour: theoStep,
+      theo_rate_smooth: theoStep
+    };
+  });
+  const origTlSummary = tlFixture.summary;
+  tlFixture.buckets = segTheoBuckets;
+  tlFixture.summary = {
+    ...origTlSummary,
+    theo_total: theoCumRun,
+    waste_total: tlCum - theoCumRun,
+    miss_events: 1,
+    theo_avg_rate_per_hour: 410000,
+    // Intentionally put cache_evict alphabetically first to prove KPI sorts by waste_tokens
+    causes: {
+      cache_evict: { label: "服务端高频缓存驱逐", events: 0, waste_tokens: 5, waste_usd: 0, pct: 1.7 },
+      cold_reload: { label: "历史窗口整段冷重装", events: 1, waste_tokens: 150000, waste_usd: 0.14, pct: 98.3 }
+    }
+  };
+  const { html: htmlTheoSeg } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
+  assert(htmlTheoSeg.includes("分段花费：实际 vs 理论"), "Default segmented actual-vs-theo title missing");
+  assert(htmlTheoSeg.includes("分段对照") && htmlTheoSeg.includes("全段归一化") && htmlTheoSeg.includes('data-tl-seg="0"') && htmlTheoSeg.includes('data-tl-seg="1"'), "Segmented capsule index bar missing");
+  assert(htmlTheoSeg.includes(">100%<") && htmlTheoSeg.includes(">50%<") && htmlTheoSeg.includes('class="tl-seg-reset"') && htmlTheoSeg.includes('class="tl-norm-tag"'), "Normalized 0-100% single-chart view with divider missing");
+  assert(htmlTheoSeg.includes('class="tl-spend-line is-theo-dash"'), "Actual spend curve must use staggered dashed class in theo mode");
+  assert(htmlTheoSeg.includes('class="tl-rate-line is-theo-dash"'), "Actual rate curve must use staggered dashed class in rate comparison mode");
+  assert(htmlTheoSeg.includes("50%") && htmlTheoSeg.includes("100%"), "Normalized segment fit indicators missing");
+  assert(!htmlTheoSeg.includes("主要浪费原因") && htmlTheoSeg.includes('class="tl-kpis is-3"'), "Top-right waste cause KPI card must be removed in tokens view");
+  assert(htmlTheoSeg.includes('class="tl-anom-mark') && htmlTheoSeg.includes('class="tl-anom-bar"') && htmlTheoSeg.includes("偏离标记 (1)"), "Chart divergence markers and marker bar missing");
+  assert(!/class="tl-anom-mark[^"]*"[^>]*data-tip=/.test(htmlTheoSeg), "Chart divergence marks must not emit floating data-tip popups");
+  assert(!htmlTheoSeg.includes('class="tl-anom-drawer"'), "Divergence detail drawer must remain collapsed until clicked");
+
+  const { html: htmlAnomOpen } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlAnom: "1" } });
+  assert(htmlAnomOpen.includes('class="tl-anom-drawer"') && htmlAnomOpen.includes("SecretAlpha 拼豆调试"), "Clicking divergence marker must expand detail card with conversation title");
+  assert(htmlAnomOpen.includes("冷重装 · 3m45s") && htmlAnomOpen.includes("174K→179K (ca=0)"), "Expanded detail card must display concise cause+duration and context flow");
+  assert(htmlAnomOpen.includes("排查 SecretAlpha 的缓存异常"), "Expanded detail card must display triggering prompt");
+
+  // Also test switch_from/switch_to rendering and privacy masking
+  segTheoBuckets[1].anomalies[0].switch_from = "mid_yellow@example.com";
+  segTheoBuckets[1].anomalies[0].switch_to = "high_green@example.com";
+  const { html: htmlSwOpen } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlAnom: "1" } });
+  assert(htmlSwOpen.includes("换号 mid_y…→high_…"), "Switch anomaly should label switched accounts");
+
+  const { html: htmlAnomPriv } = await renderWithState("all", true, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlAnom: "1" } });
+  assert(!htmlAnomPriv.includes("SecretAlpha") && !htmlAnomPriv.includes("mid_yellow") && !htmlAnomPriv.includes("high_green"), "Privacy mode must mask titles, prompts, and switched account names inside divergence detail drawer");
+  assert(htmlAnomPriv.includes("换号重装 · 3m45s"), "Privacy mode switch label fallback missing");
+
+  const { html: htmlTheoZoom2 } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlSeg: "1" } });
+  assert(htmlTheoZoom2.includes("第2段：实际 vs 理论") && htmlTheoZoom2.includes(">2.4M<") && htmlTheoZoom2.includes('class="tl-seg-rate-spot"'), "Clicking segment pill must zoom left chart to single-segment absolute Y-axis and highlight rate window");
+
+  const { html: htmlTheoCum } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlTstyle: "cum" } });
+  assert(htmlTheoCum.includes("累计花费：实际 vs 理论"), "Toggling to cumulative view must update title");
+  assert(htmlTheoCum.includes('class="tl-spend-line is-theo-dash"'), "Cumulative view must preserve staggered dashed lines");
+  tlFixture.buckets = origBuckets;
+  tlFixture.summary = origTlSummary;
 
   const { html: htmlTlPriv } = await renderWithState("all", true, (s) => { s.config.timeline_open = true; });
   ["locked_cur", "SecretAlpha", "cool_soon", "mid_yellow", "high_green", "@example.com"].forEach((secret) => {
@@ -302,13 +435,25 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
       latest_version: "2.3.0",
       has_update: true,
       restart_required: false,
-      release_notes: "- Better badges",
+      release_notes: "### Added\n- **Better badges **:\n  - Nested `scripts/quota_matrix/{updater,timeline,analytics}.py` & <script>bad</script> [docs](README.md)",
       commands: { windows: "irm https://example.com/install.ps1 | iex" }
     }
   });
   assert(htmlNew.includes('class="btn upd-btn has-new'), "Topbar update button must elevate when update exists");
   assert(htmlNew.includes(">NEW</span>"), "Missing crisp NEW badge on topbar update button");
   assert(modalHtml.includes("v2.3.0") && modalHtml.includes('id="btn-upd-apply"'), "Update modal missing version/apply CTA");
+  assert(!modalHtml.includes('<pre class="upd-notes">') && modalHtml.includes('<div class="upd-notes">'), "Changelog must render as formatted HTML container, not raw <pre>");
+  assert(modalHtml.includes('class="upd-md-h upd-md-h3 is-added"') && modalHtml.includes("<strong>Better badges</strong>"), "Changelog heading/bold markdown failed");
+  assert(modalHtml.includes("<code>scripts/<wbr>") && !modalHtml.includes("<script>bad</script>"), "Changelog inline code wrapping or XSS escaping failed");
+  assert(modalHtml.includes('data-upd-link="https://github.com/LEFTX1/antigravity-quota-matrix/blob/main/README.md"'), "Changelog relative link resolution failed");
+
+  const builtCssHtml = require("fs").readFileSync(require("path").join(__dirname, "..", "ui", "app.html"), "utf8");
+  assert(builtCssHtml.includes("scrollbar-gutter: stable"), "Bundle CSS must reserve scrollbar-gutter: stable");
+  assert(
+    builtCssHtml.includes("height: 30px; min-height: 30px; max-height: 30px;") &&
+    /\.tl-hover-bar\s*\{[^}]*flex-wrap:\s*nowrap/s.test(builtCssHtml),
+    "Hover readout bar must have fixed single-line height and nowrap to prevent chart jitter"
+  );
 
   console.log("UI_BUNDLE_TESTS_OK");
 })();

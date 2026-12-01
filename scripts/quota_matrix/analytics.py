@@ -5,10 +5,12 @@ import time
 from typing import Any
 
 from .constants import (
+    CONV_SPAN_RETENTION_SEC,
     EXHAUSTED_THRESHOLD,
     FULL_THRESHOLD,
     HISTORY_RETENTION_SEC,
     MAX_ACCOUNT_SPANS,
+    MAX_CONV_ACCOUNTS,
     MAX_HISTORY_POINTS,
     SPAN_MERGE_GAP_SEC,
     TIMELINE_SPAN_RETENTION_SEC,
@@ -77,6 +79,37 @@ def record_active_span(st: dict[str, Any], email: str, now: float) -> None:
     cutoff = ts_i - TIMELINE_SPAN_RETENTION_SEC
     if len(spans) > MAX_ACCOUNT_SPANS or (spans and int(spans[0].get("end") or 0) < cutoff):
         spans[:] = [sp for sp in spans if int(sp.get("end") or 0) >= cutoff][-MAX_ACCOUNT_SPANS:]
+
+
+def record_conv_account_span(st: dict[str, Any], cid: str, email: str, now: float) -> None:
+    """Record or extend per-conversation active account ownership spans from hook payloads."""
+    cid_s = str(cid or "").strip()
+    em = str(email or "").strip()
+    if not cid_s or not em:
+        return
+    ts_i = int(now)
+    conv_map: dict[str, list[list[Any]]] = st.setdefault("conv_accounts", {})
+    segs = conv_map.setdefault(cid_s, [])
+    if segs:
+        last = segs[-1]
+        if last[2] == em and ts_i >= int(last[0]) and (ts_i - int(last[1])) <= SPAN_MERGE_GAP_SEC:
+            last[1] = max(int(last[1]), ts_i)
+        else:
+            if int(last[1]) > ts_i:
+                last[1] = ts_i
+            segs.append([ts_i, ts_i, em])
+    else:
+        segs.append([ts_i, ts_i, em])
+
+    cutoff = ts_i - CONV_SPAN_RETENTION_SEC
+    segs[:] = [s for s in segs if int(s[1]) >= cutoff][-40:]
+    if not segs:
+        conv_map.pop(cid_s, None)
+
+    if len(conv_map) > MAX_CONV_ACCOUNTS:
+        ordered = sorted(conv_map.items(), key=lambda kv: int(kv[1][-1][1]) if kv[1] else 0)
+        for drop_cid, _ in ordered[: len(conv_map) - MAX_CONV_ACCOUNTS]:
+            conv_map.pop(drop_cid, None)
 
 
 def compute_burn(acct: dict[str, Any], eff_pool: dict[str, Any] | None, now: float) -> dict[str, Any] | None:

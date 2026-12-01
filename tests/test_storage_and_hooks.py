@@ -41,23 +41,38 @@ class TestStorageAndHooks(unittest.TestCase):
             sort_mode="quota",
             view_mode="focus",
             privacy_mode=True,
+            timeline_granularity="day",
+            timeline_subtab="gaps",
+            timeline_show_theo=False,
+            pricing_mode="standard",
+            cache_ttl_sec=120,
         )
         self.assertEqual(cfg["poll_interval"], 5)
         self.assertEqual(cfg["theme_mode"], "auto")
         self.assertEqual(cfg["sort_mode"], "quota")
         self.assertEqual(cfg["view_mode"], "focus")
         self.assertTrue(cfg["privacy_mode"])
+        self.assertEqual(cfg["timeline_granularity"], "day")
+        self.assertEqual(cfg["timeline_subtab"], "gaps")
+        self.assertFalse(cfg["timeline_show_theo"])
+        self.assertEqual(cfg["pricing_mode"], "standard")
+        self.assertEqual(cfg["cache_ttl_sec"], 300)
 
     def test_account_meta_and_remove(self) -> None:
         with qc.state_lock():
             st = qc.load_state()
             st["accounts"]["member@example.com"] = {"email": "member@example.com", "families": {}}
+            st["conv_accounts"]["cid_1"] = [[1000, 1010, "member@example.com"]]
+            st["conv_account_overrides"]["cid_2"] = "member@example.com"
             qc.save_state(st)
 
         updated = qc.set_account_meta("member@example.com", alias="Work Primary", pinned=True)
         self.assertEqual(updated["accounts"]["member@example.com"]["alias"], "Work Primary")
         self.assertTrue(updated["accounts"]["member@example.com"]["pinned"])
         self.assertTrue(qc.remove_account("member@example.com"))
+        after_rm = qc.load_state()
+        self.assertEqual(after_rm["conv_accounts"], {})
+        self.assertEqual(after_rm["conv_account_overrides"], {})
         self.assertFalse(qc.remove_account("missing@example.com"))
 
     def test_hooks_preinvocation_debounce_and_stop_decision(self) -> None:
