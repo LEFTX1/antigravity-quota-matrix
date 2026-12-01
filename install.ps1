@@ -48,6 +48,34 @@ try {
 
     Write-Host "    Installed plugin files to: $TargetDir" -ForegroundColor Green
 
+    $Refreshed = $false
+    try {
+        $LsAddr = $env:ANTIGRAVITY_LS_ADDRESS
+        $LsCsrf = $env:ANTIGRAVITY_CSRF_TOKEN
+        if (-not $LsAddr -or -not $LsCsrf) {
+            foreach ($sub in @("antigravity", "antigravity-ide")) {
+                $dDir = Join-Path $env:USERPROFILE ".gemini\$sub\daemon"
+                if (Test-Path $dDir) {
+                    $latest = Get-ChildItem $dDir -Filter "*.json" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                    if ($latest) {
+                        $dInfo = Get-Content $latest.FullName -Raw | ConvertFrom-Json
+                        if ($dInfo.httpPort -and $dInfo.csrfToken -and (Get-Process -Id ([int]$dInfo.pid) -ErrorAction SilentlyContinue)) {
+                            $LsAddr = "127.0.0.1:$($dInfo.httpPort)"
+                            $LsCsrf = "$($dInfo.csrfToken)"
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        if ($LsAddr -and $LsCsrf) {
+            $LsAddr = $LsAddr -replace '^localhost:', '127.0.0.1:'
+            Invoke-RestMethod -Uri "http://$LsAddr/exa.language_server_pb.LanguageServerService/RefreshMcpServers" -Method Post -Headers @{ "Content-Type" = "application/json"; "x-codeium-csrf-token" = $LsCsrf } -Body '{"serverName":"quota-matrix_tracker"}' -TimeoutSec 3 | Out-Null
+            $Refreshed = $true
+            Write-Host "    Triggered Antigravity MCP hot-reload (quota-matrix_tracker)." -ForegroundColor Green
+        }
+    } catch {}
+
     $PyCmd = Get-Command python -ErrorAction SilentlyContinue
     if (-not $PyCmd) {
         $PyCmd = Get-Command python3 -ErrorAction SilentlyContinue
@@ -77,7 +105,11 @@ try {
 
     Write-Host ""
     Write-Host "Done! Next steps / 下一步：" -ForegroundColor Cyan
-    Write-Host "  1. Restart Antigravity (or reload plugins in Customizations > Installed)."
+    if ($Refreshed) {
+        Write-Host "  1. MCP server reloaded automatically; reopen '额度监控' panel if it is currently open."
+    } else {
+        Write-Host "  1. Restart Antigravity (or reload plugins in Customizations > Installed)."
+    }
     Write-Host "  2. Ask Gemini: '打开额度监控' or click '额度监控' in the sidebar / aux pane."
     Write-Host "  3. Local data (if any) in $TargetDir\data was preserved."
 }

@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "2.2.1";
+  const APP_VERSION = "2.2.2";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -1769,6 +1769,14 @@
     }
   }
 
+  function formatUpdateToolError(err) {
+    const msg = String(err?.message || err || "");
+    if (/not found on mcp server|permission_denied|unknown tool/i.test(msg)) {
+      return "后台 MCP 服务仍为旧版本（尚未加载新版工具），请在 Customizations > Installed 中重载插件或重启 Antigravity 后重试。";
+    }
+    return msg;
+  }
+
   async function checkPluginUpdate(force = false, silent = false) {
     if (S.updateChecking) return;
     S.updateChecking = true;
@@ -1784,7 +1792,7 @@
         S.updateErr = (!silent && sc.ok === false) ? (sc.error || "检查更新失败") : "";
       }
     } catch (e) {
-      if (!silent) S.updateErr = String(e?.message || e);
+      if (!silent) S.updateErr = formatUpdateToolError(e);
     } finally {
       S.updateChecking = false;
       if (!anyModalOpen()) render();
@@ -1810,10 +1818,10 @@
       } else {
         S.updateInfo = { ...(S.updateInfo || {}), ...sc, has_update: false, restart_required: true };
         S.updateNotice = sc.message || `已更新至 v${sc.updated_version || ""}，请重载插件或重启客户端生效。`;
-        showToast("更新包已写入，请重载插件生效");
+        showToast(sc.auto_reloaded ? "已更新并自动重载 MCP，请重开面板" : "更新包已写入，请重载插件生效");
       }
     } catch (e) {
-      S.updateErr = String(e?.message || e);
+      S.updateErr = formatUpdateToolError(e);
     } finally {
       S.updateApplying = false;
       renderModals();
@@ -1824,6 +1832,16 @@
     const sc = res?.structuredContent;
     if (!sc) return;
     S.snap = sc;
+    if (sc.server_version && sc.server_version !== APP_VERSION && !S.updateInfo) {
+      S.updateInfo = {
+        ok: true,
+        current_version: sc.server_version,
+        latest_version: APP_VERSION,
+        has_update: false,
+        restart_required: true,
+        pending_restart_version: APP_VERSION,
+      };
+    }
     syncPrefsFromSnap(sc);
     if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
       fetchTimeline(Boolean(S.timelineData));

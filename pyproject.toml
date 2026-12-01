@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "antigravity-quota-matrix"
-version = "2.2.1"
+version = "2.2.2"
 description = "Minimalist Gemini 5h/weekly quota monitor and availability timeline MCP App for Google Antigravity."
 readme = "README.md"
 license = { file = "LICENSE" }

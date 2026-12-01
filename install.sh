@@ -47,6 +47,15 @@ done
 
 echo "    Installed plugin files to: ${TARGET_DIR}"
 
+REFRESHED=0
+if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ] && command -v curl >/dev/null 2>&1; then
+  LS_ADDR="${ANTIGRAVITY_LS_ADDRESS/localhost:/127.0.0.1:}"
+  if curl -sf --max-time 3 -H "Content-Type: application/json" -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" -d '{"serverName":"quota-matrix_tracker"}' "http://${LS_ADDR}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1; then
+    REFRESHED=1
+    echo "    Triggered Antigravity MCP hot-reload (quota-matrix_tracker)."
+  fi
+fi
+
 PY_BIN=""
 if command -v python3 >/dev/null 2>&1; then
   PY_BIN="python3"
@@ -69,6 +78,10 @@ fi
 
 echo ""
 echo "Done! Next steps / 下一步："
-echo "  1. Restart Antigravity (or reload plugins in Customizations > Installed)."
+if [ "${REFRESHED}" -eq 1 ]; then
+  echo "  1. MCP server reloaded automatically; reopen '额度监控' panel if it is currently open."
+else
+  echo "  1. Restart Antigravity (or reload plugins in Customizations > Installed)."
+fi
 echo "  2. Ask Gemini: '打开额度监控' or open '额度监控' from the sidebar."
 echo "  3. Existing local data in ${TARGET_DIR}/data (if any) was preserved."

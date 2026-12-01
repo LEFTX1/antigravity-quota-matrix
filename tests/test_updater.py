@@ -89,8 +89,13 @@ class TestUpdater(unittest.TestCase):
                 zf.writestr("antigravity-quota-matrix-main/scripts/quota_core.py", "# v2.3.0\n")
                 zf.writestr("antigravity-quota-matrix-main/ui/app.html", "<html>v2.3.0</html>")
 
-        res = updater.apply_plugin_update(plugin_root=plugin_dir, download_file=fake_download)
+        res = updater.apply_plugin_update(
+            plugin_root=plugin_dir,
+            download_file=fake_download,
+            refresh_fn=lambda name, _d: name == updater.MCP_SERVER_NAME,
+        )
         self.assertTrue(res["ok"])
+        self.assertTrue(res["auto_reloaded"])
         self.assertEqual(res["updated_version"], "2.3.0")
         self.assertTrue(res["restart_required"])
         with open(os.path.join(plugin_dir, "data", "state.json"), "r", encoding="utf-8") as f:
@@ -100,6 +105,23 @@ class TestUpdater(unittest.TestCase):
         after = updater.check_plugin_update(force=False, plugin_root=plugin_dir)
         self.assertFalse(after["has_update"])
         self.assertTrue(after["restart_required"])
+
+        # Simulated restarted MCP server process (different PID) clears restart_required
+        cache_path = os.path.join(self.data_dir, updater.UPDATE_CACHE_FILENAME)
+        with open(cache_path, "r", encoding="utf-8") as f:
+            cached = json.load(f)
+        cached["applied_by_pid"] = os.getpid() + 99999
+        with open(cache_path, "w", encoding="utf-8") as f:
+            json.dump(cached, f)
+
+        restarted = updater.check_plugin_update(force=False, plugin_root=plugin_dir)
+        self.assertFalse(restarted["restart_required"])
+
+        # External on-disk update while server boot version is older flags restart_required
+        stale = updater.check_plugin_update(force=False, plugin_root=plugin_dir, boot_version="2.2.0")
+        self.assertTrue(stale["restart_required"])
+        self.assertEqual(stale["current_version"], "2.2.0")
+        self.assertEqual(stale["pending_restart_version"], "2.3.0")
 
         # Zip-slip path traversal must fail safely
         bad_zip = os.path.join(self._tmp.name, "bad.zip")

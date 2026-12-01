@@ -16,9 +16,11 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import quota_core as qc  # noqa: E402
+from quota_matrix import updater as qm_updater  # noqa: E402
 
 UI_HTML_PATH = os.environ.get("QUOTA_MATRIX_HTML") or os.path.join(PLUGIN_ROOT, "ui", "app.html")
 APP_URI = "ui://quota-matrix/app.html"
+SERVER_VERSION = str(qm_updater.BOOT_VERSION or qm_updater.read_local_manifest(PLUGIN_ROOT).get("version") or "").strip()
 
 PANE_META: dict[str, Any] = {
     "ui": {"resourceUri": APP_URI},
@@ -38,6 +40,8 @@ _WAKE = threading.Event()
 
 def _result(st: dict[str, Any] | None = None) -> types.CallToolResult:
     snap = qc.get_snapshot(st)
+    if SERVER_VERSION:
+        snap["server_version"] = SERVER_VERSION
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=qc.summary_text(snap))],
         structuredContent=snap,

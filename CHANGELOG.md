@@ -2,6 +2,12 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [2.2.2] - 2026-12-01
+
+### Fixed
+- **更新后自动热重载 MCP Server**：`apply_plugin_update` 与 `install.ps1` / `install.sh` 在更新插件后自动触发 Antigravity Language Server 的 `RefreshMcpServers`，避免旧进程驻留导致 `tool "check_plugin_update" not found` 等报错。
+- **进程级重载状态追踪**：通过 `applied_by_pid` 与启动版本 `BOOT_VERSION` / `server_version` 校验，重启后自动清理过期的 `待重载` 缓存标记，并在后端未重载时展示清晰友好的中文指引。
+
 ## [2.2.1] - 2026-12-01
 
 ### Changed
