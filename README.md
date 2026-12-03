@@ -144,6 +144,12 @@ node tests/test_ui_bundle.js
 
 ---
 
+## ⭐ Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=LEFTX1/antigravity-quota-matrix&type=Date)](https://www.star-history.com/#LEFTX1/antigravity-quota-matrix&Date)
+
+---
+
 ## License
 
 [MIT](./LICENSE)
