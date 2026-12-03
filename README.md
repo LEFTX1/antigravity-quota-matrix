@@ -4,29 +4,72 @@
 
 # Antigravity 额度监控 (Quota Monitor)
 
-> **面向 Google Antigravity 的极简 Gemini 多账号额度监控与可用时间线看板（MCP App）**
+> **面向 Google Antigravity 的极简 Gemini 多账号额度监控、可用时间线与缓存浪费诊断看板（MCP App）**
 >
-> Available-at Time Rail · 3-Tier Gradient (`Green / Yellow / Red`) · Weekly-Lock 5h Sync (`<= 5%`) · Focus / Overview Views · Lean Lifecycle Hooks · Privacy Masking
+> Available-at Time Rail · 3-Tier Gradient (`Green / Yellow / Red`) · Weekly-Lock 5h Sync (`<= 5%`) · Actual vs Theoretical Cache Dual-Curves · Prompt Forensics · Privacy Masking
 
 </div>
 
 ---
 
+## 实机界面预览 · Visual Preview
+
+<p align="center">
+  <img src="docs/preview-overview.png" alt="Antigravity Quota Monitor Overview Dashboard" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/preview-timeline.png" alt="Actual vs Theoretical Cache Dual-Curves & 5h Waterline" width="100%" /><br />
+      <sub><strong>📈 实际 vs 理论缓存双曲线 &amp; 5h 额度水位</strong><br />剥离切模型/超 5m TTL 浪费 · 账号接力分段归一化对照</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/preview-cache-diag.png" alt="Anomaly Conversation & Prompt Forensics" width="100%" /><br />
+      <sub><strong>🔍 缓存异常对话排行 &amp; Prompt 逐轮取证</strong><br />定位掉缓存根因 · 展开步骤走势与触发 Prompt</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/preview-focus-privacy.png" alt="Focus Light View and Privacy Masking Mode" width="100%" /><br />
+      <sub><strong>🌗 窄栏聚焦（暖白主题） &amp; 一键防录屏隐私脱敏</strong><br />侧边栏紧凑聚焦当前/推荐接力号 · 脱敏模式彻底隐藏邮箱与头像</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 一键安装 / Install
 
-### Windows (PowerShell)
+### 方式一（推荐）：一句话让 AI 自动安装 · One-Prompt AI Install
+
+> 打开 **Google Antigravity**（或 Claude Code / Gemini CLI / Cursor）对话框，**直接把下面这句话发给 AI**，无需手动敲任何终端命令，AI 会自动帮你拉取仓库、安装依赖并重载打开看板：
+
+```text
+请帮我安装 Google Antigravity 插件 https://github.com/LEFTX1/antigravity-quota-matrix ，装完后重载插件并帮我打开「额度监控」面板。
+```
+
+**English Prompt:**
+
+```text
+Please install the Google Antigravity plugin from https://github.com/LEFTX1/antigravity-quota-matrix, reload it, and open the Quota Monitor panel.
+```
+
+### 方式二：命令行极速安装 / CLI Install
+
+#### Windows (PowerShell)
 
 ```powershell
 irm https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/install.ps1 | iex
 ```
 
-### macOS / Linux (Bash)
+#### macOS / Linux (Bash)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/install.sh | bash
 ```
 
-### Antigravity CLI (`agy`)
+#### Antigravity CLI (`agy`)
 
 ```bash
 agy plugin install https://github.com/LEFTX1/antigravity-quota-matrix
@@ -43,11 +86,14 @@ python -m pip install -r requirements.txt
 - **双额三色梯度与周限联动**：
   - 额度充裕度统一采用 **绿（>=50%） / 黄（中等余量） / 红（紧张或 <=5% 周限）** 三档；可用状态采用 **绿（可用）/ 红（不可用）**。
   - 与官方 *Models & Usage* 行为一致：当周限剩余 `<= 5%`（或 `0%`）时，自动将对应账号的 `5h` 余量同步归 `0%` 并抑制燃速预测，消除过期残留读数干扰。
+- **实际 vs 理论缓存双曲线 & 5h 额度水位（v3.0–v3.1）**：
+  - 按步骤识别自然上下文增长与重置，剥离非任务负担导致的额外重算浪费（`实际 == 理论 + 浪费`），自动归因 `model_switch`（切模型）、`idle_ttl_300s`（闲置过期）、`boundary_cut`、`cold_reload` 与 `cache_evict` 五类缓存异常。
+  - 支持「账号接力累计」「时段波峰」「5h 额度剩余水位线」与「账号每日明细 / 异常对话 Prompt 取证」多视角切换。
 - **聚焦 | 全景 双视图 & 平滑燃速**：
   - **聚焦模式**：突出当前登录账号与最快可切换账号时间点，适合狭长侧边栏；
-  - **全景模式**：同屏查看「可用时间线」「双额与解锁总览」与账号详情卡片；内置滑动窗口燃速估算（`%/h` + ETA，避免冷启动虚高尖刺）。
-- **轻量生命周期同步**：通过 `SessionStart`、`PreInvocation`（仅首轮做轻量本地检测）与 `Stop` Hook 即时拉取状态，并由后台可配置保底轮询（`10s / 30s / 1m / 3m`）兜底。
-- **一键防录屏脱敏**：开启右上角隐私开关后，完整遮挡所有面板（时间线、总览、卡片、弹窗提示与错误横幅）中的真实邮箱、别名与头像，DOM 中不残留真实账户标识。
+  - **全景模式**：同屏查看「可用时间线」「双额与解锁总览」「消耗与缓存诊断」与账号详情卡片；内置滑动窗口燃速估算（`%/h` + ETA，避免冷启动虚高尖刺）。
+- **轻量生命周期同步 & 内置版本更新**：通过 `SessionStart`、`PreInvocation` 与 `Stop` Hook 即时拉取状态，并由后台保底轮询兜底；顶栏支持静默检测 GitHub 新版与一键更新热重载。
+- **一键防录屏脱敏**：开启右上角隐私开关后，完整遮挡所有面板（时间线、总览、卡片、异常 Prompt 与错误横幅）中的真实邮箱、别名与头像，DOM 中不残留真实账户标识。
 
 ---
 
@@ -56,9 +102,9 @@ python -m pip install -r requirements.txt
 ```text
 antigravity-quota-matrix/
 ├── assets/logo.svg            # 插件图标
-├── docs/                      # 赞助二维码资源
+├── docs/                      # 预览截图与赞助二维码资源
 ├── scripts/
-│   ├── quota_matrix/          # 核心领域包（constants / storage / ls_client / analytics / timeline / token_log）
+│   ├── quota_matrix/          # 核心领域包（constants / storage / ls_client / analytics / timeline / token_log / cache_diag / updater）
 │   ├── quota_core.py          # 公共入口门面、Tick 与 Hook CLI（--hook）
 │   ├── mcp_server.py          # FastMCP Server 与后台保底轮询
 │   └── build_ui.py            # 单文件前端打包器（支持 --check 一致性校验）
@@ -67,7 +113,7 @@ antigravity-quota-matrix/
 ├── ui/
 │   ├── vendor/ext-apps-sdk.js # MCP Ext-Apps SDK
 │   ├── styles.css             # 极简暗炭 / 暖白双主题响应式样式
-│   ├── app.js                 # 前端状态机与无框架视图渲染（含空闲时段 ··· 折叠）
+│   ├── app.js                 # 前端状态机与无框架视图渲染
 │   └── app.html               # 由 build_ui.py 生成的单文件产物
 ├── CONTRIBUTING.md            # 代码风格、模块边界与提交流程规范
 ├── hooks.json                 # Antigravity 生命周期 Hook 声明
@@ -89,7 +135,9 @@ antigravity-quota-matrix/
 | `set_account_meta` | Model + App | 设置账号自定义备注（`alias`）或置顶（`pinned`） |
 | `remove_quota_account` | App | 移除非当前账号的历史记录（不影响账号本身） |
 | `get_quota_snapshot` | App | 供前端轮询获取全部账号实时快照与平滑燃速（内置 15s 云端节流） |
-| `get_usage_timeline` | App | 拉取单账号或合并视角的 Token / 额度消耗时间线与消耗速率时间线 |
+| `get_usage_timeline` | App | 拉取单账号或合并视角的实际/理论 Token 曲线、消耗速率及 5h 水位线 |
+| `get_account_daily_breakdown` | App | 拉取可展开的账号每日消耗明细与未归属历史认领列表 |
+| `get_cache_gap_report` | App | 拉取缓存浪费差距最大的异常对话排行与步骤 Prompt 取证 |
 | `save_ui_prefs` | App | 持久化主题、排序、视图、脱敏与消耗时间线筛选偏好 |
 
 ---
