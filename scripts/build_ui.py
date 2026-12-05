@@ -3,16 +3,27 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
+import urllib.parse
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.dirname(SCRIPT_DIR)
 UI_DIR = os.path.join(PLUGIN_ROOT, "ui")
 
+LOGO_PATH = os.path.join(PLUGIN_ROOT, "assets", "logo.svg")
 CSS_PATH = os.path.join(UI_DIR, "styles.css")
 SDK_PATH = os.path.join(UI_DIR, "vendor", "ext-apps-sdk.js")
 APP_JS_PATH = os.path.join(UI_DIR, "app.js")
 OUT_HTML_PATH = os.path.join(UI_DIR, "app.html")
+
+
+def _favicon_link() -> str:
+    if not os.path.exists(LOGO_PATH):
+        return ""
+    raw = _read_nonempty(LOGO_PATH)
+    compact = re.sub(r"\s+", " ", re.sub(r">\s+<", "><", raw).strip())
+    return f'  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{urllib.parse.quote(compact, safe="")}" />\n'
 
 
 def _read_nonempty(path: str) -> str:
@@ -30,6 +41,7 @@ def render_html() -> str:
     css = _read_nonempty(CSS_PATH)
     sdk = _read_nonempty(SDK_PATH)
     app_js = _read_nonempty(APP_JS_PATH)
+    favicon = _favicon_link()
     return (
         "<!doctype html>\n"
         '<html lang="zh-CN" data-theme="dark">\n'
@@ -37,6 +49,7 @@ def render_html() -> str:
         '  <meta charset="utf-8" />\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
         "  <title>额度监控</title>\n"
+        f"{favicon}"
         "  <style>\n"
         f"{css}\n"
         "  </style>\n"
