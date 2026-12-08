@@ -13,3 +13,7 @@ __pycache__/
 # OS & editor clutter
 .DS_Store
 Thumbs.db
+
+# Rust build output & local native binaries
+/target/
+/bin/

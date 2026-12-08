@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "tracker": {
-      "command": "python",
-      "args": ["${PLUGIN_ROOT}/scripts/mcp_server.py"]
+      "command": "bin/quota-matrix.exe",
+      "args": ["--mcp"]
     }
   }
 }

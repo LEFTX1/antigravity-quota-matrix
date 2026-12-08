@@ -1,0 +1,133 @@
+use regex::Regex;
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+pub const DATA_DIR_ENV: &str = "QUOTA_MATRIX_DATA_DIR";
+pub const TRANSCRIPT_ROOTS_ENV: &str = "QUOTA_MATRIX_TRANSCRIPT_ROOTS";
+
+pub const POLL_FAIL_THRESHOLD: usize = 4;
+pub const RECOMMEND_FLOOR: f64 = 0.20;
+pub const WEEKLY_LIMIT_FRACTION: f64 = 0.05;
+pub const EXHAUSTED_THRESHOLD: f64 = 0.01;
+
+pub const BURN_HORIZON_SEC: f64 = 1800.0;
+pub const BURN_MIN_SPAN_SEC: f64 = 180.0;
+pub const BURN_MAX_RATE: f64 = 0.95;
+
+pub const SPAN_MERGE_GAP_SEC: i64 = 360;
+pub const SPAN_HEARTBEAT_SEC: i64 = 25;
+pub const ACTIVE_HEARTBEAT_SEC: f64 = 1800.0;
+pub const MAX_SPANS: usize = 4000;
+
+pub const STATE_VERSION: i64 = 6;
+pub const TOKEN_CACHE_VERSION: i64 = 2;
+
+pub const PROMO_PRICING_CUTOFF_DATE: &str = "2026-12-01";
+
+pub fn level_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*\((?:high|medium|low|fast|thinking|pro|flash)\)\s*$").unwrap()
+    })
+}
+
+pub fn avatar_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$").unwrap()
+    })
+}
+
+pub fn gemini_label_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\b(?:gemini|orchestrator)\b").unwrap())
+}
+
+pub fn is_gemini_label(label: &str) -> bool {
+    gemini_label_re().is_match(label.trim())
+}
+
+pub fn normalize_label(label: &str) -> String {
+    level_re().replace(label.trim(), "").trim().to_string()
+}
+
+pub fn timeline_range_spec(range_key: &str) -> (&'static str, i64, i64) {
+    match range_key {
+        "1h" => ("1h", 3600, 60),
+        "6h" => ("6h", 21600, 300),
+        "7d" => ("7d", 604800, 3600),
+        "14d" => ("14d", 1_209_600, 21600),
+        "30d" => ("30d", 2_592_000, 43200),
+        _ => ("24h", 86400, 600),
+    }
+}
+
+pub const DEFAULT_PRICING_PER_M: (f64, f64, f64) = (1.50, 0.20, 8.00);
+
+pub fn model_pricing_per_m(canon_id: &str, pricing_mode: &str) -> (f64, f64, f64) {
+    if pricing_mode == "standard" {
+        match canon_id {
+            "gemini-4-carbon" => return (4.00, 0.20, 20.00),
+            "gemini-4-argon" => return (0.80, 0.08, 4.00),
+            _ => {}
+        }
+    }
+    match canon_id {
+        "claude-opus-5-5" | "claude-opus-4-6" | "claude-opus-4-5" | "claude-4-opus" => {
+            (15.00, 1.50, 75.00)
+        }
+        "claude-sonnet-5-5" | "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-4-sonnet" => {
+            (3.00, 0.30, 15.00)
+        }
+        "gemini-4-hydrogen" | "gemini-2.5-pro" => (1.25, 0.31, 10.00),
+        "gemini-4-neon" => (2.00, 0.20, 12.00),
+        "orchestrator-neon" => (4.00, 0.20, 20.00),
+        "gemini-4-carbon" => (2.00, 0.20, 12.00),
+        "gemini-4-argon" | "gemini-3.8-flash" | "gemini-flash-worker-agy" | "gemini-2.5-flash" => {
+            (0.30, 0.075, 2.50)
+        }
+        _ => DEFAULT_PRICING_PER_M,
+    }
+}
+
+pub fn default_config() -> Value {
+    json!({
+        "poll_interval": 30,
+        "theme_mode": "auto",
+        "sort_mode": "smart",
+        "view_mode": "all",
+        "privacy_mode": false,
+        "timeline_open": false,
+        "timeline_scope": "all",
+        "timeline_metric": "tokens",
+        "timeline_token_unit": "total",
+        "timeline_range": "24h",
+        "timeline_granularity": "auto",
+        "timeline_subtab": "curves",
+        "timeline_show_theo": true,
+        "pricing_mode": "auto",
+        "cache_ttl_sec": 3600
+    })
+}
+
+pub fn valid_choice(val: &str, allowed: &[&str], default: &str) -> String {
+    if allowed.contains(&val) {
+        val.to_string()
+    } else {
+        default.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_gemini_and_normalize_label() {
+        assert!(is_gemini_label("Gemini 3.0 Flash"));
+        assert!(is_gemini_label("orchestrator-fast"));
+        assert!(!is_gemini_label("Claude Opus"));
+        assert_eq!(normalize_label("Gemini 3.0 Pro (High)"), "Gemini 3.0 Pro");
+        assert_eq!(normalize_label("Gemini 4 Hydrogen"), "Gemini 4 Hydrogen");
+    }
+}

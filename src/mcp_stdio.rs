@@ -1,0 +1,748 @@
+use crate::analytics::{get_snapshot, summary_text};
+use crate::core::{apply_record, process_hook_event, tick};
+use crate::reset_audit::{propagate_reset_to_all, research_quota_reset, revert_reset_propagation};
+use crate::storage::{
+    load_state, load_state_arc, log_msg, plugin_root, remove_account, save_notify_port,
+    set_account_meta, set_conversation_account, update_config,
+};
+use crate::timeline::{
+    build_account_daily_matrix, build_conversation_gap_detail, build_gap_leaderboard,
+    build_usage_timeline,
+};
+use crate::updater::{apply_plugin_update, check_plugin_update};
+use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::net::UdpSocket;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+const APP_URI: &str = "ui://quota-matrix/app.html";
+const PROTOCOL_VERSION: &str = "2025-11-25";
+
+pub(crate) struct SharedState {
+    server_version: String,
+    wake_pair: (Mutex<bool>, Condvar),
+    hook_events: Mutex<VecDeque<Value>>,
+    stop: AtomicBool,
+    udp_port: AtomicU16,
+    ui_html_cache: Mutex<Option<(SystemTime, String)>>,
+}
+
+impl SharedState {
+    fn new(server_version: String) -> Arc<Self> {
+        Arc::new(Self {
+            server_version,
+            wake_pair: (Mutex::new(false), Condvar::new()),
+            hook_events: Mutex::new(VecDeque::with_capacity(64)),
+            stop: AtomicBool::new(false),
+            udp_port: AtomicU16::new(0),
+            ui_html_cache: Mutex::new(None),
+        })
+    }
+
+    fn wake_udp(&self) {
+        let port = self.udp_port.load(Ordering::Relaxed);
+        if port > 0 {
+            if let Ok(s) = UdpSocket::bind("127.0.0.1:0") {
+                let _ = s.send_to(b"", ("127.0.0.1", port));
+            }
+        }
+    }
+
+    fn read_ui_html_cached(&self) -> Result<String, String> {
+        let html_path = plugin_root().join("ui").join("app.html");
+        let mtime = fs::metadata(&html_path)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        if let Ok(g) = self.ui_html_cache.lock() {
+            if let Some((mt, ref cached)) = *g {
+                if mt == mtime {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+        let html = fs::read_to_string(&html_path)
+            .map_err(|e| format!("Failed reading {}: {e}", html_path.display()))?;
+        if let Ok(mut g) = self.ui_html_cache.lock() {
+            *g = Some((mtime, html.clone()));
+        }
+        Ok(html)
+    }
+
+    fn wake(&self) {
+        let (lock, cvar) = &self.wake_pair;
+        if let Ok(mut w) = lock.lock() {
+            *w = true;
+            cvar.notify_all();
+        }
+    }
+
+    fn wait_wake(&self, timeout: Duration) {
+        let (lock, cvar) = &self.wake_pair;
+        if let Ok(g) = lock.lock() {
+            let (mut g, _) = cvar.wait_timeout_while(g, timeout, |w| !*w).unwrap();
+            *g = false;
+        }
+    }
+
+    fn stamp_snapshot(&self, mut snap: Value) -> Value {
+        if !self.server_version.is_empty() {
+            if let Some(obj) = snap.as_object_mut() {
+                obj.insert("server_version".into(), json!(self.server_version));
+            }
+        }
+        snap
+    }
+}
+
+fn spawn_udp_listener(shared: Arc<SharedState>) {
+    let Ok(sock) = UdpSocket::bind("127.0.0.1:0") else {
+        log_msg("quota-matrix UDP bind failed");
+        return;
+    };
+    let Ok(addr) = sock.local_addr() else {
+        return;
+    };
+    save_notify_port(addr.port());
+    shared.udp_port.store(addr.port(), Ordering::Relaxed);
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
+
+    thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        while !shared.stop.load(Ordering::Relaxed) {
+            match sock.recv_from(&mut buf) {
+                Ok((n, peer)) => {
+                    if n == 0 || shared.stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let _ = sock.send_to(b"ok", peer);
+                    if let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) {
+                        if let Ok(mut q) = shared.hook_events.lock() {
+                            if q.len() >= 64 {
+                                q.pop_front();
+                            }
+                            q.push_back(v);
+                        }
+                        shared.wake();
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+    });
+}
+
+fn spawn_poller(shared: Arc<SharedState>) {
+    thread::spawn(move || {
+        let mut last_poll = Instant::now() - Duration::from_secs(60);
+        while !shared.stop.load(Ordering::Relaxed) {
+            loop {
+                let next_ev = shared
+                    .hook_events
+                    .lock()
+                    .ok()
+                    .and_then(|mut q| q.pop_front());
+                let Some(ev) = next_ev else {
+                    break;
+                };
+                let _ = process_hook_event(&ev);
+                last_poll = Instant::now();
+            }
+
+            let st = load_state();
+            let poll_sec = st
+                .get("config")
+                .and_then(|c| c.get("poll_interval"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(30.0)
+                .clamp(5.0, 600.0);
+
+            if last_poll.elapsed().as_secs_f64() >= poll_sec {
+                let _ = tick(false, None);
+                last_poll = Instant::now();
+            }
+            shared.wait_wake(Duration::from_secs_f64(poll_sec.min(10.0)));
+        }
+    });
+}
+
+fn app_only_meta() -> Value {
+    json!({"ui": {"visibility": ["app"]}})
+}
+
+fn both_meta() -> Value {
+    json!({"ui": {"visibility": ["model", "app"]}})
+}
+
+fn pane_meta() -> Value {
+    json!({
+        "ui": {"resourceUri": APP_URI},
+        "com.google.antigravity/ui": {
+            "entrypoints": [
+                {"type": "aux_pane", "title": "额度监控"},
+                {"type": "global", "title": "额度监控"}
+            ]
+        }
+    })
+}
+
+fn ui_prefs_properties() -> Value {
+    json!({
+        "theme_mode": {"type": "string"},
+        "sort_mode": {"type": "string"},
+        "view_mode": {"type": "string"},
+        "privacy_mode": {"type": "boolean"},
+        "timeline_open": {"type": "boolean"},
+        "timeline_scope": {"type": "string"},
+        "timeline_metric": {"type": "string"},
+        "timeline_token_unit": {"type": "string"},
+        "timeline_range": {"type": "string"},
+        "timeline_granularity": {"type": "string"},
+        "timeline_subtab": {"type": "string"},
+        "timeline_show_theo": {"type": "boolean"},
+        "pricing_mode": {"type": "string"},
+        "cache_ttl_sec": {"type": "integer"}
+    })
+}
+
+pub fn list_tools_value() -> Value {
+    let mut cfg_props = ui_prefs_properties().as_object().unwrap().clone();
+    cfg_props.insert("poll_interval".into(), json!({"type": "integer", "minimum": 5, "maximum": 600}));
+
+    json!([
+        {
+            "name": "open_quota_matrix",
+            "title": "额度监控",
+            "description": "打开「额度监控 (Quota Monitor)」看板，查看当前及历史 Antigravity 账号 Gemini 5h 与周限余量、可用时间线、Token 缓存诊断与 Reset 调研。",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "_meta": pane_meta(),
+        },
+        {
+            "name": "get_quota_snapshot",
+            "title": "获取额度快照",
+            "description": "返回当前多账号 Gemini 额度与车队调度快照。",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "refresh_quota_now",
+            "title": "强刷实时额度",
+            "description": "立即向本地 Antigravity Language Server 强刷当前账号实时 Gemini 5h 与周限额度。",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "_meta": both_meta(),
+        },
+        {
+            "name": "set_quota_config",
+            "title": "更新配置",
+            "description": "配置轮询间隔、主题、排序、视图、隐私脱敏、时间线面板及缓存诊断计价偏好。",
+            "inputSchema": {"type": "object", "properties": Value::Object(cfg_props), "additionalProperties": false},
+            "_meta": both_meta(),
+        },
+        {
+            "name": "save_ui_prefs",
+            "title": "保存界面偏好",
+            "description": "保存前端界面主题、排序、脱敏及时间线偏好设置。",
+            "inputSchema": {"type": "object", "properties": ui_prefs_properties(), "additionalProperties": false},
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "set_account_meta",
+            "title": "设置账号备注与置顶",
+            "description": "为指定账号设置显示别名备注或置顶状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "email": {"type": "string"},
+                    "alias": {"type": ["string", "null"]},
+                    "pinned": {"type": ["boolean", "null"]}
+                },
+                "required": ["email"],
+                "additionalProperties": false
+            },
+            "_meta": both_meta(),
+        },
+        {
+            "name": "remove_quota_account",
+            "title": "移除历史账号",
+            "description": "从本地历史记录中移除指定非当前账号。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"email": {"type": "string"}},
+                "required": ["email"],
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "get_usage_timeline",
+            "title": "获取消耗与速率时间线",
+            "description": "聚合单账号或全部账号合并的 Token、等效花费、缓存浪费诊断与 5h 水位时间线。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": {"type": "string", "default": "all"},
+                    "metric": {"type": "string", "default": "tokens"},
+                    "token_unit": {"type": "string", "default": "total"},
+                    "range_key": {"type": "string", "default": "24h"},
+                    "granularity": {"type": "string", "default": "auto"}
+                },
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "get_account_daily_breakdown",
+            "title": "获取账号每日明细",
+            "description": "按自然日统计各账号及未归属历史的 Token 与缓存兑现明细。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "default": 14},
+                    "scope": {"type": "string", "default": "all"}
+                },
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "get_cache_gap_report",
+            "title": "获取缓存差距排行",
+            "description": "返回指定窗口内掉缓存损失最大的对话排行及根因分布。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": {"type": "string", "default": "all"},
+                    "range_key": {"type": "string", "default": "7d"},
+                    "cause_filter": {"type": "string", "default": "all"},
+                    "limit": {"type": "integer", "default": 25}
+                },
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "get_conversation_gap_detail",
+            "title": "获取单场对话缓存详情",
+            "description": "返回指定对话的缓存诊断总览、异常步骤与用户 Prompt。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"cid": {"type": "string"}},
+                "required": ["cid"],
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "set_conversation_account",
+            "title": "设置对话归属账号",
+            "description": "将一条或多条历史对话手动认领或改绑至指定账号。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "cids": {"type": "array", "items": {"type": "string"}},
+                    "email": {"type": "string"}
+                },
+                "required": ["cids", "email"],
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "research_quota_reset",
+            "title": "调研官方 Reset",
+            "description": "调研 X 上 @_mohansolo 发布的官方全局 Reset 公告与历史，对比本地 LS 探测与全部账号待扩散状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "force": {"type": "boolean", "default": true},
+                    "probe_ls": {"type": "boolean", "default": true},
+                    "reset_id": {"type": "string", "default": ""}
+                },
+                "additionalProperties": false
+            },
+            "_meta": both_meta(),
+        },
+        {
+            "name": "propagate_global_reset",
+            "title": "全账号扩散 Reset",
+            "description": "将官方全局 Gemini Reset 同步扩散至最后活跃早于 Reset 的离线账号，并保留可撤销快照。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reset_id": {"type": "string", "default": ""},
+                    "force_fetch": {"type": "boolean", "default": false}
+                },
+                "additionalProperties": false
+            },
+            "_meta": both_meta(),
+        },
+        {
+            "name": "revert_global_reset_propagation",
+            "title": "撤销 Reset 扩散",
+            "description": "撤销尚未切号实测校准的 Reset 扩散，恢复原始配额快照。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"reset_id": {"type": "string", "default": ""}},
+                "additionalProperties": false
+            },
+            "_meta": both_meta(),
+        },
+        {
+            "name": "check_plugin_update",
+            "title": "检查插件更新",
+            "description": "检查 GitHub 远端是否存在新版本并拉取更新日志。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"force": {"type": "boolean", "default": false}},
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "apply_plugin_update",
+            "title": "应用插件更新",
+            "description": "从 GitHub 下载最新插件包并安全热更新（保留本地账号数据）。",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "_meta": app_only_meta(),
+        }
+    ])
+}
+
+fn tool_ok_with_text(text: String, sc: Value) -> Value {
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": sc,
+        "isError": false
+    })
+}
+
+fn tool_ok(sc: Value) -> Value {
+    let text = serde_json::to_string(&sc).unwrap_or_else(|_| "{}".into());
+    tool_ok_with_text(text, sc)
+}
+
+fn tool_err(msg: &str) -> Value {
+    json!({
+        "content": [{"type": "text", "text": msg}],
+        "isError": true
+    })
+}
+
+pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedState) -> Value {
+    let _ = apply_record as fn(&mut Value, &Value, f64, Option<&str>);
+    match name {
+        "open_quota_matrix" => {
+            let st = tick(false, None);
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "get_quota_snapshot" => {
+            let st = load_state_arc();
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "refresh_quota_now" => {
+            let st = tick(true, None);
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "set_quota_config" => {
+            let _cfg = update_config(args);
+            shared.wake();
+            let st = load_state();
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "save_ui_prefs" => {
+            let mut filtered = Map::new();
+            for (k, v) in args {
+                if k != "poll_interval" {
+                    filtered.insert(k.clone(), v.clone());
+                }
+            }
+            let _cfg = update_config(&filtered);
+            let st = load_state();
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "set_account_meta" => {
+            let Some(email) = args.get("email").and_then(|v| v.as_str()) else {
+                return tool_err("email is required");
+            };
+            let alias = args.get("alias").and_then(|v| v.as_str());
+            let pinned = args.get("pinned").and_then(|v| v.as_bool());
+            let st = set_account_meta(email, alias, pinned);
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "remove_quota_account" => {
+            let Some(email) = args.get("email").and_then(|v| v.as_str()) else {
+                return tool_err("email is required");
+            };
+            if !remove_account(email) {
+                return tool_err("无法移除当前账号或未找到该账号记录");
+            }
+            let st = load_state();
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            tool_ok_with_text(summary_text(&snap), snap)
+        }
+        "get_usage_timeline" => {
+            let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("all");
+            let metric = args.get("metric").and_then(|v| v.as_str()).unwrap_or("tokens");
+            let token_unit = args
+                .get("token_unit")
+                .and_then(|v| v.as_str())
+                .unwrap_or("total");
+            let range_key = args
+                .get("range_key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("24h");
+            let granularity = args
+                .get("granularity")
+                .and_then(|v| v.as_str())
+                .unwrap_or("auto");
+            let st = load_state_arc();
+            let tl = build_usage_timeline(&st, scope, metric, token_unit, range_key, granularity, None);
+            tool_ok(tl)
+        }
+        "get_account_daily_breakdown" => {
+            let days = args.get("days").and_then(|v| v.as_i64()).unwrap_or(14);
+            let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("all");
+            let st = load_state_arc();
+            tool_ok(build_account_daily_matrix(&st, days, scope, None))
+        }
+        "get_cache_gap_report" => {
+            let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("all");
+            let range_key = args.get("range_key").and_then(|v| v.as_str()).unwrap_or("7d");
+            let cause_filter = args
+                .get("cause_filter")
+                .and_then(|v| v.as_str())
+                .unwrap_or("all");
+            let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(25) as usize;
+            let st = load_state_arc();
+            tool_ok(build_gap_leaderboard(&st, scope, range_key, cause_filter, limit, None))
+        }
+        "get_conversation_gap_detail" => {
+            let cid = args.get("cid").and_then(|v| v.as_str()).unwrap_or("");
+            let st = load_state_arc();
+            tool_ok(build_conversation_gap_detail(cid, &st, None))
+        }
+        "set_conversation_account" => {
+            let cids: Vec<String> = args
+                .get("cids")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let email = args.get("email").and_then(|v| v.as_str()).unwrap_or("");
+            tool_ok(set_conversation_account(&cids, email))
+        }
+        "research_quota_reset" => {
+            let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(true);
+            let probe_ls = args.get("probe_ls").and_then(|v| v.as_bool()).unwrap_or(true);
+            let reset_id = args.get("reset_id").and_then(|v| v.as_str()).unwrap_or("");
+            tool_ok(research_quota_reset(force, probe_ls, reset_id))
+        }
+        "propagate_global_reset" => {
+            let reset_id = args.get("reset_id").and_then(|v| v.as_str()).unwrap_or("");
+            let force_fetch = args
+                .get("force_fetch")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let mut out = propagate_reset_to_all(reset_id, force_fetch);
+            if let Some(snap) = out.get("snapshot").cloned() {
+                out["snapshot"] = shared.stamp_snapshot(snap);
+            }
+            tool_ok(out)
+        }
+        "revert_global_reset_propagation" => {
+            let reset_id = args.get("reset_id").and_then(|v| v.as_str()).unwrap_or("");
+            let mut out = revert_reset_propagation(reset_id);
+            if let Some(snap) = out.get("snapshot").cloned() {
+                out["snapshot"] = shared.stamp_snapshot(snap);
+            }
+            tool_ok(out)
+        }
+        "check_plugin_update" => {
+            let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            tool_ok(check_plugin_update(force))
+        }
+        "apply_plugin_update" => tool_ok(apply_plugin_update()),
+        _ => tool_err(&format!("Unknown tool: {name}")),
+    }
+}
+
+pub fn handle_jsonrpc_message(req: &Value, shared: &SharedState) -> Option<Value> {
+    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+    let id = req.get("id").cloned();
+
+    // JSON-RPC notifications have no id -> no reply
+    if id.is_none() || method.starts_with("notifications/") {
+        return None;
+    }
+
+    let req_id = id.unwrap();
+    let params = req.get("params").unwrap_or(&Value::Null);
+
+    let result = match method {
+        "initialize" => {
+            let client_ver = params
+                .get("protocolVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or(PROTOCOL_VERSION);
+            let neg_ver = if client_ver.starts_with("2025-") || client_ver.starts_with("2024-") {
+                client_ver
+            } else {
+                PROTOCOL_VERSION
+            };
+            Ok(json!({
+                "protocolVersion": neg_ver,
+                "capabilities": {
+                    "experimental": {},
+                    "resources": {"subscribe": false, "listChanged": false},
+                    "tools": {"listChanged": false}
+                },
+                "serverInfo": {
+                    "name": "quota-matrix",
+                    "version": shared.server_version
+                }
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": list_tools_value()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let empty_args = Map::new();
+            let args = params
+                .get("arguments")
+                .and_then(|v| v.as_object())
+                .unwrap_or(&empty_args);
+            Ok(call_tool_inner(name, args, shared))
+        }
+        "resources/list" => Ok(json!({
+            "resources": [{
+                "name": "额度监控",
+                "uri": APP_URI,
+                "mimeType": "text/html;profile=mcp-app",
+                "_meta": {"ui": {"prefersBorder": false}}
+            }]
+        })),
+        "resources/templates/list" => Ok(json!({"resourceTemplates": []})),
+        "resources/read" => {
+            let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
+            if uri != APP_URI {
+                Err((-32602, format!("Resource not found: {uri}")))
+            } else {
+                match shared.read_ui_html_cached() {
+                    Ok(html) => Ok(json!({
+                        "contents": [{
+                            "uri": APP_URI,
+                            "mimeType": "text/html;profile=mcp-app",
+                            "text": html,
+                            "_meta": {"ui": {"prefersBorder": false}}
+                        }]
+                    })),
+                    Err(e) => Err((-32603, e)),
+                }
+            }
+        }
+        _ => Err((-32601, format!("Method not found: {method}"))),
+    };
+
+    Some(match result {
+        Ok(res) => json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": res,
+        }),
+        Err((code, message)) => json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": code, "message": message},
+        }),
+    })
+}
+
+pub fn run_mcp_server() {
+    let ver = env!("CARGO_PKG_VERSION").to_string();
+    let shared = SharedState::new(ver);
+    spawn_udp_listener(Arc::clone(&shared));
+    spawn_poller(Arc::clone(&shared));
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out_lock = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(reply) = handle_jsonrpc_message(&msg, &shared) {
+            if let Ok(serialized) = serde_json::to_string(&reply) {
+                if writeln!(out_lock, "{serialized}").is_err() || out_lock.flush().is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    shared.stop.store(true, Ordering::Relaxed);
+    shared.wake();
+    shared.wake_udp();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::DATA_DIR_ENV;
+    use std::env;
+
+    #[test]
+    fn test_mcp_list_tools_and_snapshot_smoke() {
+        let _lock = crate::storage::tests::ENV_LOCK.lock().unwrap();
+        let tmp = env::temp_dir().join(format!("qm_rust_mcp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var(DATA_DIR_ENV, &tmp);
+
+        let shared = SharedState::new("3.2.0".into());
+        let init_rep = handle_jsonrpc_message(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}),
+            &shared,
+        )
+        .unwrap();
+        assert_eq!(init_rep["result"]["protocolVersion"], "2025-11-25");
+
+        let tools_rep = handle_jsonrpc_message(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+            &shared,
+        )
+        .unwrap();
+        assert_eq!(tools_rep["result"]["tools"].as_array().unwrap().len(), 17);
+
+        let snap_rep = handle_jsonrpc_message(
+            &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_quota_snapshot", "arguments": {}}}),
+            &shared,
+        )
+        .unwrap();
+        assert_eq!(snap_rep["result"]["isError"], false);
+        assert_eq!(snap_rep["result"]["structuredContent"]["server_version"], "3.2.0");
+
+        env::remove_var(DATA_DIR_ENV);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

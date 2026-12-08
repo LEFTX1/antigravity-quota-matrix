@@ -513,6 +513,7 @@ h1, p { margin: 0; }
 }
 .chip-sm { font-size: 11.5px; font-weight: 600; color: var(--fg-muted); white-space: nowrap; flex-shrink: 0; }
 .chip-sm.live { color: var(--ok); font-weight: 700; }
+.chip-sm.reset-est { color: var(--tl-c1); font-weight: 700; }
 .chip-sm.bad,
 .chip-sm.cool { color: var(--danger); font-weight: 800; }
 
@@ -631,25 +632,37 @@ button.ico-act.is-tl-act.active { opacity: 1; color: var(--tl-c1); background: c
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
 }
 .tl-scope-row {
-  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0;
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto;
 }
 .tl-scope-pill {
   display: inline-flex; align-items: center; gap: 5px;
-  height: 26px; padding: 0 10px; border-radius: 999px;
+  height: 24px; padding: 0 8px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface-sub); color: var(--fg-muted);
-  font-family: var(--display); font-size: 11.5px; font-weight: 700; cursor: pointer;
+  font-family: var(--display); font-size: 11px; font-weight: 700; cursor: pointer;
   transition: border-color .14s, color .14s, background .14s;
-  max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 155px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .tl-scope-pill:hover { color: var(--fg); border-color: var(--border-strong); }
 .tl-scope-pill.active {
   background: var(--accent-bg); border-color: var(--accent); color: var(--fg);
 }
-.tl-scope-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-.tl-cur-tag { font-size: 10px; color: var(--ok); font-weight: 800; }
+.tl-scope-dot { width: 6.5px; height: 6.5px; border-radius: 50%; flex-shrink: 0; }
+.tl-cur-tag { font-size: 9.5px; color: var(--ok); font-weight: 800; }
 
 .tl-filters {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto;
+}
+.tl-kind-sel {
+  height: 24px; font-size: 11px; font-weight: 700; padding: 0 22px 0 8px; border-radius: 7px;
+  background-color: var(--surface-sub); color: var(--fg); border: 1px solid var(--border);
+}
+.tl-head-right .seg button { height: 22px; padding: 0 7px; font-size: 11px; white-space: nowrap; }
+.tl-seg-sep {
+  width: 1px; height: 14px; background: var(--border-strong); margin: 0 2px; flex-shrink: 0;
+}
+.tl-time-seg .tl-seg-day.active {
+  background: color-mix(in srgb, var(--ok) 16%, var(--surface));
+  color: var(--ok);
 }
 .tl-kpis {
   display: grid;
@@ -660,6 +673,7 @@ button.ico-act.is-tl-act.active { opacity: 1; color: var(--tl-c1); background: c
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .tl-kpi {
+  position: relative;
   background: color-mix(in srgb, var(--surface-sub) 58%, transparent);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 10px;
@@ -667,6 +681,22 @@ button.ico-act.is-tl-act.active { opacity: 1; color: var(--tl-c1); background: c
   display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow: hidden;
   text-align: left; font: inherit; color: inherit;
 }
+.tl-kpi.has-bar { padding-bottom: 10px; }
+.tl-kpi-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+}
+.tl-kpi-meta {
+  font-family: var(--num); font-size: 10.5px; font-weight: 700; color: var(--fg-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0;
+}
+.tl-kpi-meta strong { color: var(--fg); font-weight: 800; }
+.tl-kpi-meta-group {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto;
+}
+.tl-kpi-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px; opacity: 0.9; pointer-events: none;
+}
+.tl-kpi-bar .four-seg-bar { height: 3px; border-radius: 0; }
 button.tl-kpi.is-action {
   cursor: pointer;
   border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
@@ -734,13 +764,25 @@ button.tl-kpi.is-action:hover {
 }
 .tl-insight-chip strong { color: var(--fg); font-weight: 800; }
 
+.tl-charts-stage {
+  position: relative;
+  min-width: 0;
+}
 .tl-hover-bar {
+  position: absolute; top: -18px; left: 50%; transform: translateX(-50%); z-index: 25;
+  width: max-content;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap;
-  height: 30px; min-height: 30px; max-height: 30px; padding: 0 10px; border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-sub) 65%, transparent);
-  border: 1px solid var(--hairline);
+  height: 30px; min-height: 30px; max-height: 30px; padding: 0 10px; border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  border: 1px solid var(--border-strong);
   font-family: var(--num); font-size: 11.5px; font-weight: 600; color: var(--fg-muted);
-  min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap;
+  min-width: 0; max-width: calc(100% - 12px); overflow: hidden; white-space: nowrap;
+  opacity: 0; pointer-events: none; transition: opacity .12s ease;
+}
+.tl-hover-bar.is-active {
+  opacity: 1; pointer-events: auto;
 }
 .tl-hover-hint {
   flex: 1 1 auto; min-width: 0; max-width: 100%;
@@ -764,19 +806,70 @@ button.tl-kpi.is-action:hover {
 }
 .tl-hover-acct strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-share-chip.is-spot { background: var(--surface-sub); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.tl-share-meta { font-size: 10.5px; font-weight: 600; color: var(--fg-dim); }
+.tl-share-fam {
+  font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 34%, var(--border));
+}
+
+.tl-comp-strip {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 11px; border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-sub) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  min-width: 0; overflow: hidden;
+}
+.tl-comp-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap;
+}
+.tl-comp-main {
+  display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; flex: 1 1 260px;
+  font-family: var(--num); font-size: 11.5px; font-weight: 600; color: var(--fg-muted);
+}
+.tl-comp-total { color: var(--fg); }
+.tl-comp-total strong { font-weight: 800; }
+.tl-comp-chip { color: var(--fg-muted); }
+.tl-comp-chip strong { color: var(--fg); font-weight: 800; }
+.tl-comp-bar-wrap { flex: 1 1 110px; min-width: 90px; max-width: 220px; }
+.tl-comp-parts {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-family: var(--num); font-size: 10.5px; font-weight: 700; color: var(--fg-muted);
+}
+.tl-comp-parts span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.tl-comp-parts i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
+.tl-comp-subrow {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap;
+  padding-top: 5px; border-top: 1px solid var(--hairline);
+  font-family: var(--num); font-size: 11px; font-weight: 600; color: var(--fg-muted);
+}
+.tl-comp-pool { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.tl-comp-pool strong { color: var(--fg); font-weight: 800; }
+.tl-comp-guide { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.tl-comp-note { font-size: 10.5px; color: var(--fg-dim); }
+.tl-fam-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; color: var(--fg-muted);
+  background: var(--surface); border: 1px solid var(--border);
+}
+.tl-fam-badge.is-warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 36%, var(--border));
+}
 
 .tl-charts-wrap {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   transition: opacity .15s ease;
 }
 .tl-seg-rate-spot { fill: var(--warn); opacity: 0.08; pointer-events: none; }
-.tl-norm-tag {
-  font-family: var(--num); font-size: 8.6px; font-weight: 800;
+.tl-seg-hd-txt {
+  font-family: var(--num); font-size: 8.8px; font-weight: 800;
   cursor: pointer; paint-order: stroke; stroke: var(--surface); stroke-width: 2.6px; stroke-linejoin: round;
 }
-.tl-norm-tag:hover { opacity: 0.85; }
+.tl-seg-hd-txt:hover { opacity: 0.85; }
 .tl-seg-pill {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 2px 8px; border-radius: 999px;
@@ -794,6 +887,11 @@ button.tl-kpi.is-action:hover {
 }
 .tl-seg-pill .tl-leg-idx { background: var(--surface-elevated); color: var(--fg); border: 1px solid var(--border); }
 .tl-seg-pill.is-on .tl-leg-idx { background: var(--warn); color: #151513; border-color: transparent; }
+.tl-seg-extra { font-size: 9.8px; font-weight: 600; color: var(--fg-dim); }
+.tl-seg-q {
+  font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger);
+}
 .tl-charts-wrap.is-loading { opacity: 0.58; }
 .tl-chart-box {
   background: color-mix(in srgb, var(--surface-sub) 36%, transparent);
@@ -847,8 +945,9 @@ button.tl-kpi.is-action:hover {
 .tl-axis-txt { font-family: var(--num); font-size: 9.5px; font-weight: 700; fill: var(--fg-dim); }
 .tl-axis-txt.is-wl { fill: var(--ok); opacity: 0.82; }
 .tl-spend-line { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.tl-spend-line.is-theo-dash, .tl-rate-line.is-theo-dash { stroke-width: 2; stroke-dasharray: 5 5; stroke-dashoffset: 5; stroke-linecap: butt; }
-.tl-rate-line.is-theo-dash { stroke-width: 1.85; }
+.tl-spend-line.is-theo-dash, .tl-rate-line.is-theo-dash { stroke-width: 1.75; stroke-dasharray: 4.5 4.5; stroke-dashoffset: 4.5; stroke-linecap: butt; }
+.tl-rate-line.is-theo-dash { stroke-width: 1.7; }
+.tl-seg-axis { stroke: var(--border-strong); stroke-width: 1; opacity: 0.55; pointer-events: none; }
 .tl-seg-reset { stroke: var(--border-strong); stroke-width: 1.2; stroke-dasharray: 3 3; opacity: 0.78; pointer-events: none; }
 .tl-seg-fit-badge { font-family: var(--num); font-size: 8.6px; font-weight: 800; paint-order: stroke; stroke: var(--surface); stroke-width: 2.6px; stroke-linejoin: round; pointer-events: none; }
 .tl-relay-line { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: opacity .15s ease, stroke-width .15s ease; }
@@ -914,9 +1013,9 @@ button.tl-kpi.is-action:hover {
 .tl-rate-line { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .tl-rate-smooth { fill: none; stroke-width: 1.35; stroke-dasharray: 3 3; stroke-linecap: round; opacity: 0.56; }
 .tl-wl-line { fill: none; stroke-width: 1.65; stroke-dasharray: 5 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; }
-.tl-theo-line { fill: none; stroke: var(--ok); stroke-width: 2; stroke-dasharray: 5 5; stroke-dashoffset: 0; stroke-linecap: butt; stroke-linejoin: round; opacity: 0.95; }
-.tl-theo-line.is-rate { stroke-width: 1.85; opacity: 0.92; }
-.tl-gap-diff-area { fill: var(--danger); opacity: 0.14; pointer-events: none; }
+.tl-theo-line { fill: none; stroke: var(--ok); stroke-width: 1.75; stroke-dasharray: 4.5 4.5; stroke-dashoffset: 0; stroke-linecap: butt; stroke-linejoin: round; opacity: 0.96; }
+.tl-theo-line.is-rate { stroke-width: 1.7; opacity: 0.92; }
+.tl-gap-diff-area { fill: var(--danger); opacity: 0.21; pointer-events: none; }
 .tl-spike-ring { fill: none; stroke: var(--danger); stroke-width: 1.45; opacity: 0.78; pointer-events: none; }
 .tl-anom-mark { cursor: pointer; }
 .tl-anom-stem { stroke-width: 1; stroke-dasharray: 2 2.5; opacity: 0.42; pointer-events: none; }
@@ -924,7 +1023,7 @@ button.tl-kpi.is-action:hover {
 .tl-anom-ring { fill: color-mix(in srgb, var(--surface) 75%, transparent); stroke-width: 1.45; opacity: 0.88; transition: opacity .12s; }
 .tl-anom-mark:hover .tl-anom-ring, .tl-anom-mark.is-on .tl-anom-ring { opacity: 1; stroke-width: 2; }
 .tl-anom-tag {
-  font-family: var(--num); font-size: 8.2px; font-weight: 800;
+  font-family: var(--num); font-size: 8.8px; font-weight: 800;
   paint-order: stroke; stroke: var(--surface); stroke-width: 2.8px; stroke-linejoin: round;
   opacity: 0.94;
 }
@@ -1040,35 +1139,7 @@ button.tl-kpi.is-action:hover {
   font-family: var(--display); font-size: 12px; font-weight: 700; color: var(--fg-dim);
 }
 
-/* ── v3.1.0 Subtabs, Cause Bar, Daily Matrix & Gap Prompts ─────────────── */
-.tl-subtabs {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap;
-  padding-bottom: 2px; border-bottom: 1px solid var(--hairline);
-}
-.tl-subtab-list { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.tl-subtab-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 27px; padding: 0 11px; border-radius: 8px;
-  border: 1px solid transparent; background: transparent; color: var(--fg-muted);
-  font-family: var(--display); font-size: 11.5px; font-weight: 700; cursor: pointer;
-  transition: background .14s, color .14s, border-color .14s;
-}
-.tl-subtab-btn:hover { color: var(--fg); background: var(--surface-sub); }
-.tl-subtab-btn.active {
-  background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
-  color: var(--fg);
-}
-.tl-subtab-badge {
-  font-family: var(--num); font-size: 10px; font-weight: 800;
-  padding: 0 5px; border-radius: 999px;
-  background: var(--surface-elevated); color: var(--fg-muted);
-}
-.tl-subtab-btn.active .tl-subtab-badge { background: var(--accent); color: #fff; }
-.tl-subtab-meta {
-  font-family: var(--num); font-size: 10.5px; font-weight: 600; color: var(--fg-dim);
-  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
-}
-
+/* ── Anomaly Cause Chips, Meter Bar & Select ────────────────────────────── */
 .tl-cause-bar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   padding: 5px 9px; border-radius: 9px;
@@ -1087,39 +1158,13 @@ button.tl-kpi.is-action:hover {
 .tl-cause-chip:hover { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
 .tl-cause-chip.is-warn { border-color: color-mix(in srgb, var(--warn) 38%, var(--border)); }
 
-/* Daily Matrix */
-.daily-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-}
-.daily-list { display: flex; flex-direction: column; gap: 8px; }
-.daily-acct-card {
-  border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-  background: color-mix(in srgb, var(--surface-sub) 46%, transparent);
-}
-.daily-acct-card.is-fleet {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: color-mix(in srgb, var(--accent-bg) 42%, var(--surface-sub));
-}
-.daily-acct-hd {
-  width: 100%; border: 0; background: transparent; color: var(--fg);
-  padding: 9px 12px; display: flex; align-items: center; justify-content: space-between;
-  gap: 8px 12px; flex-wrap: wrap; cursor: pointer; text-align: left; font: inherit;
-}
-.daily-acct-hd:hover { background: color-mix(in srgb, var(--surface) 42%, transparent); }
-.daily-acct-l { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
-.daily-acct-name { font-family: var(--display); font-size: 13px; font-weight: 800; }
-.daily-acct-metrics {
-  display: inline-flex; align-items: center; gap: 9px; flex-wrap: wrap;
-  font-family: var(--num); font-size: 11.5px; font-weight: 700; color: var(--fg-muted);
-}
-.daily-acct-metrics strong { color: var(--fg); }
 .daily-waste-tag {
   padding: 1.5px 6px; border-radius: 999px; font-family: var(--num); font-size: 10.5px; font-weight: 700;
   background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger);
 }
-.daily-ok-tag {
-  padding: 1.5px 6px; border-radius: 999px; font-family: var(--num); font-size: 10.5px; font-weight: 700;
-  background: var(--ok-bg); color: var(--ok);
+.daily-mod-chip {
+  padding: 1px 6px; border-radius: 5px; background: var(--surface-sub); border: 1px solid var(--border);
+  font-family: var(--num); font-size: 10px; font-weight: 700; color: var(--fg-muted);
 }
 
 .four-seg-bar {
@@ -1130,99 +1175,11 @@ button.tl-kpi.is-action:hover {
 .seg-out { background: #14b8a6; }
 .seg-cache { background: #10b981; }
 .seg-waste { background: #ef4444; }
-.four-seg-legend {
-  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  font-family: var(--num); font-size: 10px; font-weight: 600; color: var(--fg-dim);
-}
-.four-seg-legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 3px; vertical-align: -1px; }
 
-.daily-days-body {
-  border-top: 1px solid var(--hairline);
-  padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px;
-}
-.daily-day-row {
-  padding: 7px 9px; border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 74%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  display: flex; flex-direction: column; gap: 5px;
-}
-.daily-day-top {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  font-family: var(--num); font-size: 11.5px; font-weight: 700;
-}
-.daily-day-date { font-weight: 800; color: var(--fg); }
-.daily-day-stats { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--fg-muted); font-size: 11px; }
-.daily-day-stats strong { color: var(--fg); }
-.daily-day-sub {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-  font-size: 10.5px; color: var(--fg-dim);
-}
-.daily-mod-chips { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.daily-mod-chip {
-  padding: 1px 6px; border-radius: 5px; background: var(--surface-sub); border: 1px solid var(--border);
-  font-family: var(--num); font-size: 10px; font-weight: 700; color: var(--fg-muted);
-}
-.daily-claim-box {
-  margin-top: 4px; padding: 8px 10px; border-radius: 9px;
-  background: color-mix(in srgb, var(--warn) 9%, var(--surface));
-  border: 1px dashed color-mix(in srgb, var(--warn) 42%, var(--border));
-  display: flex; flex-direction: column; gap: 7px; font-size: 11px;
-}
-.daily-claim-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .qm-select {
   height: 25px; padding: 0 8px; border-radius: 6px;
   border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg);
   font-family: inherit; font-size: 11px; font-weight: 700; outline: none; max-width: 190px;
-}
-
-/* Gap Leaderboard & Step Prompts */
-.gaps-list { display: flex; flex-direction: column; gap: 8px; }
-.gap-card {
-  border: 1px solid var(--border); border-radius: 12px;
-  background: color-mix(in srgb, var(--surface-sub) 46%, transparent);
-  overflow: hidden;
-}
-.gap-card.is-open { border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); }
-.gap-hd {
-  padding: 9px 12px; display: flex; flex-direction: column; gap: 5px; cursor: pointer;
-}
-.gap-hd:hover { background: color-mix(in srgb, var(--surface) 40%, transparent); }
-.gap-title-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-}
-.gap-title-l { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
-.gap-rank { font-family: var(--num); font-size: 11px; font-weight: 800; color: var(--accent); flex-shrink: 0; }
-.gap-title {
-  font-family: var(--display); font-size: 12.5px; font-weight: 800; color: var(--fg);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
-}
-.gap-meta-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap;
-  font-family: var(--num); font-size: 11px; font-weight: 600; color: var(--fg-muted);
-}
-.gap-meta-row strong { color: var(--fg); font-weight: 800; }
-.gap-detail {
-  border-top: 1px solid var(--hairline); padding: 10px 12px;
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
-  display: flex; flex-direction: column; gap: 9px;
-}
-.gap-spark-box {
-  padding: 7px 9px; border-radius: 9px; background: var(--surface-sub);
-  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 5px;
-}
-.gap-spark-svg { width: 100%; height: 68px; display: block; overflow: visible; }
-.prompt-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }
-.prompt-card {
-  padding: 8px 10px; border-radius: 9px; background: var(--surface-sub);
-  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px;
-}
-.prompt-card.has-waste { border-color: color-mix(in srgb, var(--danger) 36%, var(--border)); }
-.prompt-card-hd {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-  font-family: var(--num); font-size: 10.5px; font-weight: 700; color: var(--fg-dim);
-}
-.prompt-card-txt {
-  font-size: 11.5px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere;
 }
 
 /* ── Modals, Toast & Tooltip ────────────────────────────────────────────── */
@@ -1341,6 +1298,89 @@ ol.upd-md-list { list-style: decimal; }
   background: var(--ok-bg); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); color: var(--ok);
 }
 
+/* ── Reset Research & All-Account Diffusion Modal ───────────────────────── */
+.btn.rst-btn { padding: 0 9px; gap: 5px; position: relative; }
+.btn.rst-btn.has-est {
+  border-color: color-mix(in srgb, var(--tl-c1) 46%, var(--border));
+  background: color-mix(in srgb, var(--tl-c1) 12%, var(--surface));
+  color: var(--tl-c1);
+}
+.rst-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--tl-c1); flex-shrink: 0;
+}
+.rst-dialog { max-width: 600px; }
+.rst-lead-card {
+  background: var(--surface-sub); border: 1px solid var(--border); border-radius: 11px;
+  padding: 11px 13px; display: flex; flex-direction: column; gap: 8px;
+}
+.rst-lead-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rst-lead-who { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.rst-lead-name { font-family: var(--display); font-size: 13px; font-weight: 800; color: var(--fg); }
+.rst-handle {
+  padding: 1.5px 7px; border-radius: 999px; font-family: var(--num); font-size: 11px; font-weight: 700;
+  background: var(--surface); border: 1px solid var(--border); color: var(--tl-c1); text-decoration: none;
+}
+.rst-handle:hover { border-color: var(--tl-c1); }
+.rst-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-family: var(--num); font-size: 10.5px; font-weight: 800;
+  background: var(--surface); border: 1px solid var(--border); color: var(--fg-muted);
+}
+.rst-pill.ok { background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 38%, transparent); color: var(--ok); }
+.rst-pill.warn { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 40%, transparent); color: var(--warn); }
+.rst-pill.est { background: color-mix(in srgb, var(--tl-c1) 14%, var(--surface)); border-color: color-mix(in srgb, var(--tl-c1) 42%, transparent); color: var(--tl-c1); }
+.rst-quote {
+  padding: 8px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
+  border-left: 3px solid var(--tl-c1); font-size: 12px; line-height: 1.5; color: var(--fg);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.rst-quote-en { color: var(--fg-muted); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rst-quote-zh { color: var(--fg); font-size: 12px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rst-meta-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font-size: 11px; color: var(--fg-muted);
+}
+.rst-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.rst-probe-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px;
+}
+.rst-probe-cell {
+  background: var(--surface-sub); border: 1px solid var(--border); border-radius: 9px;
+  padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.rst-probe-k { font-size: 10.5px; font-weight: 700; color: var(--fg-muted); }
+.rst-probe-v { font-family: var(--num); font-size: 13px; font-weight: 800; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rst-probe-s { font-size: 10.5px; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rst-sec-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font-family: var(--display); font-size: 12.5px; font-weight: 800; color: var(--fg);
+}
+.rst-acct-list, .rst-hist-list {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 210px; overflow-y: auto; padding-right: 2px;
+  scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+}
+.rst-acct-row {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 7px 10px; border-radius: 9px;
+  background: var(--surface-sub); border: 1px solid var(--border);
+}
+.rst-acct-row.is-need { border-color: color-mix(in srgb, var(--warn) 38%, var(--border)); }
+.rst-acct-row.is-est { border-color: color-mix(in srgb, var(--tl-c1) 40%, var(--border)); }
+.rst-acct-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rst-acct-name { font-family: var(--display); font-size: 12px; font-weight: 800; color: var(--fg); }
+.rst-acct-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--fg-muted); }
+.rst-hist-item {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left;
+  padding: 7px 10px; border-radius: 9px; cursor: pointer;
+  background: var(--surface-sub); border: 1px solid var(--border); color: var(--fg);
+  font-family: inherit; transition: border-color .14s, background .14s;
+}
+.rst-hist-item:hover { border-color: var(--border-strong); }
+.rst-hist-item.is-selected { border-color: var(--tl-c1); background: color-mix(in srgb, var(--tl-c1) 10%, var(--surface-sub)); }
+.rst-hist-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+.rst-hist-txt { font-size: 11.5px; color: var(--fg-muted); line-height: 1.4; overflow-wrap: anywhere; }
+
 .ag-toast {
   position: fixed; bottom: 14px; left: 50%; transform: translate(-50%, 14px); z-index: 9998;
   max-width: calc(100vw - 24px); padding: 7px 14px; border-radius: 999px;
@@ -1380,7 +1420,6 @@ ol.upd-md-list { list-style: decimal; }
 
 /* ── Medium & Narrow Adaptive Breakpoints ───────────────────────────────── */
 @media (max-width: 780px) {
-  .tl-charts-wrap { grid-template-columns: minmax(0, 1fr); }
   .tl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acct-grid { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
   .mx-board {
@@ -1460,6 +1499,8 @@ ol.upd-md-list { list-style: decimal; }
   .tl-hover-bar { font-size: 11px; padding: 0 8px; gap: 6px; }
   .tl-kpi-val { font-size: 15.5px; }
   .tl-kpi-sub { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+  .tl-comp-strip { padding: 7px 9px; gap: 5px; }
+  .tl-comp-bar-wrap { flex: 1 1 100%; max-width: 100%; }
   .tl-sub { display: none; }
   .avail-card { padding: 12px 11px; gap: 9px; }
   .avail-item { column-gap: 7px; padding: 7px 0; }
@@ -1475,6 +1516,9 @@ ol.upd-md-list { list-style: decimal; }
   .seg-btn.ico { width: 24px; }
   .btn { height: 27px; font-size: 11.5px; }
   .btn.icon-only { width: 27px; }
+  .btn.rst-btn { padding: 0 7px; }
+  .rst-btn-lbl { display: none; }
+  .rst-probe-grid { grid-template-columns: minmax(0, 1fr); }
 
   .mx-card { padding: 12px 11px; gap: 9px; }
   .mx-title { font-size: 14.5px; }
@@ -1499,17 +1543,14 @@ ol.upd-md-list { list-style: decimal; }
   .btn.icon-only { width: 24px; height: 24px; }
   .btn.upd-btn.has-new { height: 24px; padding: 0 5px; gap: 3px; }
   .new-badge { font-size: 8px; padding: 1.5px 4px; }
-  .tl-filters .seg { flex-wrap: wrap; max-width: 100%; }
-  .tl-filters .seg button { padding: 3px 6px; font-size: 10.5px; }
+  .tl-head-right .seg { flex-wrap: wrap; max-width: 100%; }
+  .tl-head-right .seg button { padding: 3px 6px; font-size: 10.5px; }
   .tl-kpi-val { font-size: 14px; }
   .tl-scope-pill { max-width: 100%; }
   .mx-row { column-gap: 5px; }
   .mx-name { font-size: 12.5px; }
   .mx-verdict { padding: 1px 5px; font-size: 10.5px; }
   .mx-unlock { font-size: 11.5px; min-width: 44px; }
-  .tl-subtab-btn { padding: 0 7px; font-size: 10.5px; height: 24px; }
-  .daily-acct-hd { padding: 7px 9px; }
-  .gap-hd, .gap-detail { padding: 8px 9px; }
   .qm-select { max-width: 135px; font-size: 10.5px; }
 }
 
@@ -1648,7 +1689,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "3.1.2";
+  const APP_VERSION = "3.2.0";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -1682,14 +1723,20 @@ container holding the app. Specify either width or maxWidth, and either height o
     updateInfo: null,
     updateNotice: "",
     updateErr: "",
+    resetModalOpen: false,
+    resetLoading: false,
+    resetPropagating: false,
+    resetData: null,
+    resetSelectedId: "",
+    resetNotice: "",
+    resetErr: "",
     timelineOpen: false,
     timelineDirty: false,
     timelineScope: "all",
     timelineMetric: "tokens",
-    timelineTokenUnit: "fresh",
+    timelineTokenUnit: "total",
     timelineRange: "24h",
     timelineGranularity: "auto",
-    timelineSubtab: "curves",
     timelineShowTheo: true,
     pricingMode: "auto",
     cacheTtlSec: 3600,
@@ -1701,32 +1748,14 @@ container holding the app. Specify either width or maxWidth, and either height o
     tlRightMode: "theo",
     tlRelayStyle: "stack",
     tlTheoStyle: "seg",
+    tlGapZoom: true,
     tlTheoSegIdx: -1,
     tlSelectedAnomalyIdx: -1,
     tlAnomalyShowAll: false,
     tlShowWaterline: false,
     timelineLayout: null,
     timelineLastFetchAt: 0,
-    timelineSeq: 0,
-    dailyData: null,
-    dailyDays: 14,
-    dailyLoading: false,
-    dailyErr: "",
-    dailyExpandedKeys: new Set(["all"]),
-    dailyLastFetchAt: 0,
-    dailySeq: 0,
-    gapsData: null,
-    gapsLoading: false,
-    gapsErr: "",
-    gapsCauseFilter: "all",
-    gapsRangeKey: "7d",
-    gapsSelectedCid: "",
-    gapsDetailCache: {},
-    gapsDetailLoadingCid: "",
-    gapsLastFetchAt: 0,
-    gapsSeq: 0,
-    claimingBusy: false,
-    claimTargetEmail: ""
+    timelineSeq: 0
   };
 
   let toastTimer = null;
@@ -1981,6 +2010,14 @@ container holding the app. Specify either width or maxWidth, and either height o
     document.documentElement.style.colorScheme = t;
   }
 
+  function tlDayToggleAllowed() {
+    return S.timelineMetric === "tokens" && (S.timelineRange === "24h" || S.timelineRange === "7d");
+  }
+
+  function effectiveTlGranularity() {
+    return tlDayToggleAllowed() ? S.timelineGranularity : "auto";
+  }
+
   function syncPrefsFromSnap(snap) {
     const cfg = snap?.config || {};
     if (!S.themeDirty && (cfg.theme_mode === "auto" || cfg.theme_mode === "dark" || cfg.theme_mode === "light")) {
@@ -2000,7 +2037,9 @@ container holding the app. Specify either width or maxWidth, and either height o
       if (typeof cfg.timeline_open === "boolean") S.timelineOpen = cfg.timeline_open;
       if (typeof cfg.timeline_scope === "string" && cfg.timeline_scope) S.timelineScope = cfg.timeline_scope;
       if (cfg.timeline_metric === "tokens" || cfg.timeline_metric === "quota") S.timelineMetric = cfg.timeline_metric;
-      if (cfg.timeline_token_unit === "fresh" || cfg.timeline_token_unit === "total" || cfg.timeline_token_unit === "usd") {
+      if (cfg.timeline_token_unit === "capacity") {
+        S.timelineTokenUnit = "total";
+      } else if (cfg.timeline_token_unit === "fresh" || cfg.timeline_token_unit === "total" || cfg.timeline_token_unit === "usd") {
         S.timelineTokenUnit = cfg.timeline_token_unit;
       }
       if (["1h", "6h", "24h", "7d", "14d", "30d"].includes(cfg.timeline_range)) {
@@ -2009,8 +2048,8 @@ container holding the app. Specify either width or maxWidth, and either height o
       if (["auto", "bucket", "day"].includes(cfg.timeline_granularity)) {
         S.timelineGranularity = cfg.timeline_granularity;
       }
-      if (["curves", "daily", "gaps"].includes(cfg.timeline_subtab)) {
-        S.timelineSubtab = cfg.timeline_subtab;
+      if (!["24h", "7d"].includes(S.timelineRange)) {
+        S.timelineGranularity = "auto";
       }
       if (typeof cfg.timeline_show_theo === "boolean") {
         S.timelineShowTheo = cfg.timeline_show_theo;
@@ -2026,9 +2065,6 @@ container holding the app. Specify either width or maxWidth, and either height o
     if (S.timelineScope !== "all" && S.timelineScope !== "__unattributed__" && acctEmails.size && !acctEmails.has(S.timelineScope)) {
       S.timelineScope = "all";
     }
-    if (!S.claimTargetEmail || !acctEmails.has(S.claimTargetEmail)) {
-      S.claimTargetEmail = snap?.current && acctEmails.has(snap.current) ? snap.current : ([...acctEmails][0] || "");
-    }
   }
 
   function fmtHm(ms) {
@@ -2043,6 +2079,12 @@ container holding the app. Specify either width or maxWidth, and either height o
     const now = new Date();
     const hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
     return d.toDateString() === now.toDateString() ? hm : pad2(d.getMonth() + 1) + "/" + pad2(d.getDate()) + " " + hm;
+  }
+
+  function fmtDateTime(ms) {
+    if (!ms) return "—";
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
   }
 
   function fmtDateShort(ms) {
@@ -2221,7 +2263,8 @@ container holding the app. Specify either width or maxWidth, and either height o
       chevUp: '<polyline points="18 15 12 9 6 15"/>',
       update: '<circle cx="12" cy="12" r="9"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/>',
       copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-      external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>'
+      external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+      radar: '<path d="M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>'
     };
     return `<svg class="ui-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${map[name] || map.check}</svg>`;
   }
@@ -2292,6 +2335,11 @@ container holding the app. Specify either width or maxWidth, and either height o
         ? ico("check", 13)
         : ico("update", 13);
 
+    const hasResetEst = Number(fleet.reset_est_accounts || 0) > 0;
+    const resetTip = hasResetEst
+      ? `Reset 调研 (@_mohansolo) · 当前 ${fleet.reset_est_accounts} 个账号为全局 Reset 推算状态（待切号实测）`
+      : "调研 X 负责人 (@_mohansolo) 发布的 Reset 信息并扩散到全部账号";
+
     return `
       <header class="topbar">
         <div class="brand-lockup">
@@ -2311,6 +2359,9 @@ container holding the app. Specify either width or maxWidth, and either height o
             <button type="button" class="seg-btn ico ${curTheme === "dark" ? "active" : ""}" data-theme-set="dark" title="暗炭模式">${ico("moon", 12)}</button>
             <button type="button" class="seg-btn ico ${curTheme === "light" ? "active" : ""}" data-theme-set="light" title="暖白模式">${ico("sun", 12)}</button>
           </div>
+          <button type="button" class="btn rst-btn ${hasResetEst ? "has-est" : ""} ${S.resetModalOpen ? "active-toggle" : ""} ${S.resetLoading ? "spinning" : ""}" id="btn-reset-research" title="${esc(resetTip)}">
+            ${ico("radar", 13)}<span class="rst-btn-lbl">Reset调研</span>${hasResetEst ? '<span class="rst-dot"></span>' : ""}
+          </button>
           <button type="button" class="btn ${updBtnCls}${S.updateChecking ? " spinning" : ""}" id="btn-update" title="${esc(updTip)}">${updInner}</button>
           <button type="button" class="btn icon-only ${S.settingsOpen ? "active-toggle" : ""}" id="btn-settings" title="设置">${ico("sliders", 13)}</button>
           <button type="button" class="btn primary icon-only ${S.busy ? "spinning" : ""}" id="btn-refresh" title="立即强刷实时额度" ${S.busy ? "disabled" : ""}>
@@ -2486,11 +2537,12 @@ container holding the app. Specify either width or maxWidth, and either height o
       } else if (ev.frac5h !== null) {
         const pct = Math.max(0, Math.min(100, Math.round(ev.frac5h * 100)));
         const t5 = quotaTier5h(ev.frac5h);
-        const sub = ev.weekLocked ? "周限" : ev.done5h ? (a.is_current ? "满血" : "推算满") : (ev.reset5h ? fmtHm(ev.reset5h) : "—");
+        const isResetEst = Boolean(a.global_reset_sync && !a.global_reset_sync.verified_live);
+        const sub = ev.weekLocked ? "周限" : ev.done5h ? (a.is_current ? "满血" : isResetEst ? "Reset推算" : "推算满") : (ev.reset5h ? fmtHm(ev.reset5h) : "—");
         const tip5 = ev.weekLocked
           ? `${name} · 周额度已达上限，5h 同步归零`
           : ev.done5h
-            ? `${name} · 5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`
+            ? `${name} · ${isResetEst ? "已扩散 @_mohansolo 全局 Reset 推算 100%（切号核验）" : `5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`}`
             : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
         cell5h = `
           <div class="mx-cell mx-cell-5h" data-tip="${esc(tip5)}">
@@ -2508,7 +2560,8 @@ container holding the app. Specify either width or maxWidth, and either height o
       if (ev.frac1w !== null && ev.reset1w > now) {
         const wpct = Math.max(0, Math.min(100, Math.round(ev.frac1w * 100)));
         const t1 = quotaTier1w(ev.frac1w);
-        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : ""} · ${fmtDateShort(ev.reset1w)} 重置`;
+        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : a.weekly_info?.estimated ? "（@_mohansolo Reset 扩散推算）" : ""} · ${fmtDateShort(ev.reset1w)} 重置`;
+        const wkSub = a.weekly_info?.estimated ? "推算·切号验" : fmtDateShort(ev.reset1w);
         cell1w = `
           <div class="mx-cell mx-cell-1w" data-tip="${esc(tip1)}">
             <span class="mx-mob-lbl">1w</span>
@@ -2517,7 +2570,7 @@ container holding the app. Specify either width or maxWidth, and either height o
               <span class="mx-thresh"></span>
               <div class="mx-fill" style="width:${wpct}%;background:${t1.col}"></div>
             </div>
-            <span class="mx-subtime">${fmtDateShort(ev.reset1w)}</span>
+            <span class="mx-subtime">${wkSub}</span>
           </div>`;
       }
 
@@ -2651,9 +2704,13 @@ container holding the app. Specify either width or maxWidth, and either height o
       avInner = avUri ? `<img src="${avUri}" alt=""/>` : esc((displayName[0] || "?").toUpperCase());
     }
 
+    const isResetEst = Boolean(acct.global_reset_sync && !acct.global_reset_sync.verified_live);
     const metaChip = acct.is_current
       ? `<span class="chip-sm live">在线</span>`
       : `<span class="chip-sm">${fmtAgo(acct.last_seen_ms)}</span>`;
+    const estChip = isResetEst
+      ? `<span class="chip-sm reset-est" data-tip="已应用 Varun (@_mohansolo) 全局 Reset 推算，切号登录即自动校准真实额度">· Reset推算</span>`
+      : "";
     const stateChip = ev.weekLocked
       ? `<span class="chip-sm bad">· 周限制</span>`
       : !ev.usableNow
@@ -2661,9 +2718,10 @@ container holding the app. Specify either width or maxWidth, and either height o
         : "";
 
     const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === idx ? "danger" : ""}" data-del-idx="${idx}" title="移除记录">${S.confirmDel === idx ? "确认" : "✕"}</button>`;
+    const famHint = Number(acct.family_count || 0) > 0 ? ` · ${acct.family_count}个模型家族` : "";
     const nameTip = S.privacyMode
-      ? `${displayName}${acct.plan ? " · " + acct.plan : ""}（点击展开时间线）`
-      : `${acct.email}${acct.plan ? " · " + acct.plan : ""}（点击展开时间线）`;
+      ? `${displayName}${acct.plan ? " · " + acct.plan : ""}${famHint}（点击展开时间线）`
+      : `${acct.email}${acct.plan ? " · " + acct.plan : ""}${famHint}（点击展开时间线）`;
     const isTlActive = S.timelineOpen && S.timelineScope === acct.email;
 
     return `
@@ -2677,7 +2735,7 @@ container holding the app. Specify either width or maxWidth, and either height o
             <button type="button" class="acct-who-btn" data-tl-acct-idx="${idx}" data-tip="${esc(nameTip)}">
               <span class="acct-name">${esc(displayName)}</span>
             </button>
-            ${metaChip}${stateChip}
+            ${metaChip}${estChip}${stateChip}
           </div>
           <div class="card-tools">
             <button type="button" class="ico-act is-tl-act ${isTlActive ? "active" : ""}" data-tl-acct-idx="${idx}" title="展开消耗与速率时间线">${ico("chart", 11)}</button>
@@ -2766,6 +2824,24 @@ container holding the app. Specify either width or maxWidth, and either height o
 
   function causeColor(c) {
     return (c === "idle_ttl_300s" || c === "boundary_cut") ? "var(--warn)" : "var(--danger)";
+  }
+
+  function isTlCapacityMode(tl) {
+    if (!tl) return false;
+    if (tl.summary?.theo_direction === "capacity") return true;
+    if (tl.summary?.theo_direction === "cost") return false;
+    return tl.metric === "tokens" && tl.token_unit === "total";
+  }
+
+  function hasTlTheoSeries(tl) {
+    const buckets = tl?.buckets || [];
+    const hasFields = buckets.some((b) => b.theo_cum !== undefined || b.theo_total !== undefined);
+    if (!hasFields) return false;
+    if (tl?.metric === "tokens") return true;
+    return buckets.some((b) => (
+      Number(b.waste || 0) > 1e-4
+      || (b.theo_total !== undefined && Math.abs(Number(b.theo_total) - Number(b.total || 0)) > 1e-4)
+    )) || Number(tl?.summary?.waste_total || 0) > 0;
   }
 
   function isBucketDivergence(b) {
@@ -2885,9 +2961,9 @@ container holding the app. Specify either width or maxWidth, and either height o
   function renderHoverReadoutHtml(tl, idx, pmap) {
     const buckets = tl?.buckets || [];
     const metaByKey = buildTlMetaMaps(tl, pmap);
-    const hasTheoSeries = tl?.metric === "tokens"
-      && tl?.token_unit !== "total"
-      && buckets.some((b) => b.theo_cum !== undefined || b.theo_total !== undefined);
+    const hasTheoSeries = hasTlTheoSeries(tl);
+    const isCap = isTlCapacityMode(tl);
+    const isQ = tl?.metric === "quota";
     const relayCnt = tl?.scope === "all"
       ? (tl.account_shares || []).filter((s) => !s.is_unattributed && Number(s.value || 0) > 0).length
       : 0;
@@ -2896,17 +2972,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       : S.tlLeftMode;
 
     if (!Number.isInteger(idx) || idx < 0 || idx >= buckets.length || !buckets[idx]) {
-      let hint = "悬停曲线查看：实际消耗 (橙虚线) vs 理论应花 (绿虚线) · 重叠交错即完美贴合 · 可切「异常对话」看 Prompt";
-      if (tl?.metric === "quota") {
-        hint = "悬停曲线查看对应时段额度变化与多号接力交接";
-      } else if (effLeftMode === "theo" && S.tlTheoStyle !== "cum") {
-        hint = "分段贴合对比：各段独立 0–100% 满高并排对照（点胶囊可看单段绝对刻度大图）· 双虚线交错即贴合";
-      } else if (effLeftMode === "relay" && relayCnt >= 2) {
-        hint = S.tlRelayStyle === "lanes"
-          ? "分泳道视图：各账号独立轨道按时间对齐 · 悬停任意色条或曲线看明细"
-          : "阶梯接力视图：按交接先后一层层踩在前一棒高度之上向上累加（互不交叉）· 悬停下方接力棒联动双图 · 可切「泳道」看并行明细";
-      }
-      return `<span class="tl-hover-hint">${esc(hint)}</span>`;
+      return "";
     }
     const b = buckets[idx];
     const valStr = fmtTlVal(b.total, tl.metric, tl.token_unit);
@@ -2943,17 +3009,19 @@ container holding the app. Specify either width or maxWidth, and either height o
 
     let extra = "";
     let expBtn = "";
-    if (tl.metric === "tokens" && b.calls > 0) {
+    const hasBucketTheo = Number(b.waste || 0) > 1e-4 || Number(b.waste_tokens || 0) >= 100 || Number(b.waste_usd || 0) >= 0.01;
+    if ((tl.metric === "tokens" && b.calls > 0) || (isQ && hasTheoSeries && (Number(b.calls || 0) > 0 || hasBucketTheo))) {
       const segHit = S.timelineLayout?.theoSegByOrigIdx?.[idx];
       if (segHit && segHit.segCount >= 2) {
         const sAct = fmtTlVal(segHit.valAct, tl.metric, tl.token_unit);
         const sTheo = fmtTlVal(segHit.valTheo, tl.metric, tl.token_unit);
-        extra += `<span>本段 <strong style="color:var(--warn)">${esc(sAct)}</strong>/<strong style="color:var(--ok)">${esc(sTheo)}</strong> (${segHit.segFitPct ?? 100}%)</span>`;
+        extra += isCap
+          ? `<span>本段 <strong style="color:var(--warn)">实${esc(sAct)}</strong>/<strong style="color:var(--ok)">应${esc(sTheo)}</strong> (兑现${segHit.segFitPct ?? 100}%)</span>`
+          : `<span>本段 <strong style="color:var(--warn)">${esc(sAct)}</strong>/<strong style="color:var(--ok)">${esc(sTheo)}</strong> (贴合${segHit.segFitPct ?? 100}%)</span>`;
       }
-      if (Number(b.waste_tokens || 0) >= 100 || Number(b.waste_usd || 0) >= 0.01) {
+      const bTot = Number(b.input || 0) + Number(b.cache || 0) + Number(b.output || 0);
+      if (hasBucketTheo) {
         const theoDisp = fmtTlVal(b.theo_total ?? b.total, tl.metric, tl.token_unit);
-        const wTok = b.waste_tokens > 0 ? `+${fmtTokens(b.waste_tokens)}` : "";
-        const wUsd = b.waste_usd > 0 ? ` (${fmtUsd(b.waste_usd)})` : "";
         const cParts = bucketIsSwitchDominant(b)
           ? "换号重装"
           : (Array.isArray(b.causes) && b.causes.length
@@ -2965,9 +3033,26 @@ container holding the app. Specify either width or maxWidth, and either height o
         expBtn = canExp
           ? `<button type="button" class="tl-hover-detail-btn ${isOpen ? "active" : ""}" data-tl-anom="${idx}">${isOpen ? "收起详情 ▴" : "查看原因 ▾"}</button>`
           : "";
-        extra += `<span>理论 <strong class="kpi-theo">${esc(theoDisp)}</strong> · 浪费 <strong class="kpi-waste">${esc((wTok + wUsd) || "0")}</strong>${esc(cTag)}</span>`;
-      } else {
-        extra += `<span>${b.calls}次 · Cache ${fmtTokens(b.cache)}</span>`;
+        if (isCap) {
+          const lostVal = Number(b.waste || Math.max(0, Number(b.theo_total ?? b.total) - Number(b.total || 0)));
+          const lostStr = lostVal > 0 ? `-${fmtTlVal(lostVal, tl.metric, tl.token_unit)}` : (b.waste_tokens > 0 ? `+${fmtTokens(b.waste_tokens)}In` : "0");
+          extra += `<span>应有 <strong class="kpi-theo">${esc(theoDisp)}</strong> · 少用 <strong class="kpi-waste">${esc(lostStr)}</strong>${esc(cTag)}</span>`;
+        } else if (isQ) {
+          const wQ = Number(b.waste || Math.max(0, Number(b.total || 0) - Number(b.theo_total ?? b.total)));
+          extra += `<span>无损 <strong class="kpi-theo">${esc(theoDisp)}</strong> · 多烧 <strong class="kpi-waste">+${esc(fmtTlVal(wQ, tl.metric, tl.token_unit))}</strong>${esc(cTag)}</span>`;
+        } else {
+          const wTok = b.waste_tokens > 0 ? `+${fmtTokens(b.waste_tokens)}` : "";
+          const wUsd = b.waste_usd > 0 ? ` (${fmtUsd(b.waste_usd)})` : "";
+          extra += `<span>理论 <strong class="kpi-theo">${esc(theoDisp)}</strong> · 浪费 <strong class="kpi-waste">${esc((wTok + wUsd) || "0")}</strong>${esc(cTag)}</span>`;
+        }
+        if (tl.token_unit === "fresh" && bTot > 0) {
+          extra += `<span>含缓 <strong>${esc(fmtTokens(bTot))}</strong> · ${b.calls}次 · ${esc(fmtUsd(b.usd || 0))}</span>`;
+        }
+      } else if (Number(b.calls || 0) > 0) {
+        const ctxNote = tl.token_unit === "fresh" && bTot > 0
+          ? `含缓 ${fmtTokens(bTot)} · ${b.calls}次 · ${fmtUsd(b.usd || 0)}`
+          : `${b.calls}次 · Cache ${fmtTokens(b.cache)}`;
+        extra += `<span>${esc(ctxNote)}</span>`;
       }
     }
     if (S.tlRightMode === "wl" || tl.metric === "quota") {
@@ -3047,10 +3132,16 @@ container holding the app. Specify either width or maxWidth, and either height o
     const useSegs = filteredSegs.length ? filteredSegs : segs;
 
     const byOrigIdx = {};
+    const scopeWlSegs = (tl?.scope && tl.scope !== "all" && tl?.quota_waterlines?.[tl.scope]) || [];
     useSegs.forEach((sg, idx) => {
       sg.segIdx = idx;
       sg.startMs = curveNodes[sg.actStartK]?.b.start_ms || 0;
       sg.endMs = curveNodes[sg.actEndK]?.b.end_ms || sg.startMs;
+      let callsTotal = 0;
+      let inTotal = 0;
+      let cacheTotal = 0;
+      let outTotal = 0;
+      let usdTotal = 0;
       for (let k = sg.anchorK; k <= sg.actEndK; k += 1) {
         const n = curveNodes[k];
         const isZeroAnchor = k === sg.anchorK && sg.anchorK < sg.actStartK;
@@ -3059,6 +3150,11 @@ container holding the app. Specify either width or maxWidth, and either height o
         sg.points.push({ k, origIdx: n.origIdx, cx: n.cx, valAct, valTheo });
         sg.maxVal = Math.max(sg.maxVal, valAct, valTheo);
         if (!isZeroAnchor) {
+          callsTotal += Number(n.b.calls || 0);
+          inTotal += Number(n.b.input || 0);
+          cacheTotal += Number(n.b.cache || 0);
+          outTotal += Number(n.b.output || 0);
+          usdTotal += Number(n.b.usd || 0);
           byOrigIdx[n.origIdx] = {
             segIdx: idx,
             segCount: useSegs.length,
@@ -3068,10 +3164,48 @@ container holding the app. Specify either width or maxWidth, and either height o
         }
       }
       const lastP = sg.points[sg.points.length - 1];
+      const isCapSeg = isTlCapacityMode(tl);
       sg.actTotal = lastP ? lastP.valAct : 0;
       sg.theoTotal = lastP ? lastP.valTheo : 0;
-      sg.wasteTotal = Math.max(0, sg.actTotal - sg.theoTotal);
-      sg.fitPct = sg.actTotal > 0 ? Math.max(0, Math.min(100, Math.round((sg.theoTotal / sg.actTotal) * 100))) : 100;
+      sg.wasteTotal = isCapSeg
+        ? Math.max(0, sg.theoTotal - sg.actTotal)
+        : Math.max(0, sg.actTotal - sg.theoTotal);
+      const segDenom = Math.max(sg.actTotal, sg.theoTotal);
+      const segNumer = Math.min(sg.actTotal, sg.theoTotal);
+      sg.fitPct = segDenom > 0 ? Math.max(0, Math.min(100, Math.round((segNumer / segDenom) * 100))) : 100;
+      sg.callsTotal = callsTotal;
+      sg.inTotal = inTotal;
+      sg.cacheTotal = cacheTotal;
+      sg.outTotal = outTotal;
+      sg.freshTotal = inTotal + outTotal;
+      sg.totalWithCache = inTotal + cacheTotal + outTotal;
+      sg.usdTotal = usdTotal;
+      sg.cacheHitPct = (inTotal + cacheTotal) > 0 ? Math.round((cacheTotal / (inTotal + cacheTotal)) * 1000) / 10 : 0;
+
+      let quotaDropPct = null;
+      if (scopeWlSegs.length) {
+        const bStart = (curveNodes[sg.actStartK]?.origIdx ?? 0) - 1;
+        const bEnd = (curveNodes[sg.actEndK]?.origIdx ?? 0) + 1;
+        let qSum = 0;
+        let matched = false;
+        scopeWlSegs.forEach((wSeg) => {
+          const ptsIn = (wSeg || []).filter((pt) => Number(pt[0]) >= bStart && Number(pt[0]) <= bEnd);
+          if (ptsIn.length >= 2) {
+            matched = true;
+            let low = Number(ptsIn[0][1]);
+            for (let wi = 1; wi < ptsIn.length; wi += 1) {
+              const v = Number(ptsIn[wi][1]);
+              if (v < low) {
+                qSum += low - v;
+                low = v;
+              }
+            }
+          }
+        });
+        if (matched && qSum >= 1) quotaDropPct = Math.round(qSum);
+      }
+      sg.quotaDropPct = quotaDropPct;
+
       for (let k = sg.actStartK; k <= sg.actEndK; k += 1) {
         const ent = byOrigIdx[curveNodes[k].origIdx];
         if (ent) ent.segFitPct = sg.fitPct;
@@ -3173,13 +3307,15 @@ container holding the app. Specify either width or maxWidth, and either height o
     return { pts, hasSkipped };
   }
 
-  function calcNiceAxis(rawMax, isPct = false) {
+  function calcNiceAxis(rawMax, isPct = false, headroom = 1.08) {
     if (!(rawMax > 1e-9)) return { maxVal: 1, ratios: [0] };
     if (isPct && rawMax <= 100 && rawMax >= 80) {
       return { maxVal: 100, ratios: [0, 0.25, 0.5, 0.75, 1] };
     }
-    const target = rawMax * 1.08;
-    const bases = [1, 1.5, 2, 2.5, 3, 4, 5, 8, 10];
+    const target = rawMax * headroom;
+    const bases = headroom < 1.07
+      ? [1, 1.2, 1.4, 1.5, 1.6, 1.8, 2, 2.2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 7.5, 8, 9, 10]
+      : [1, 1.5, 2, 2.5, 3, 4, 5, 8, 10];
     let bestMax = target;
     let bestIntervals = 4;
     let bestDiff = Infinity;
@@ -3747,47 +3883,83 @@ container holding the app. Specify either width or maxWidth, and either height o
     return `服务端驱逐${dur}`;
   }
 
-  function renderChartAnomalyMarks(marks, tl, baseY, pTop, pL, pR, W, selectedIdx) {
+  function renderChartAnomalyMarks(marks, tl, baseY, pTop, pL, pR, W, selectedIdx, maxPins = 5) {
     if (!marks || !marks.length) return "";
+    const isCap = isTlCapacityMode(tl);
     const sortedForLabels = [...marks].sort((a, z) => (
-      Number(z.b.waste_tokens || z.b.waste || 0) - Number(a.b.waste_tokens || a.b.waste || 0)
+      isCap
+        ? (Number(z.b.waste || z.b.waste_tokens || 0) - Number(a.b.waste || a.b.waste_tokens || 0))
+        : (Number(z.b.waste_tokens || z.b.waste || 0) - Number(a.b.waste_tokens || a.b.waste || 0))
     ));
     const placedLabels = [];
+    const placedPins = [];
     const labelMap = new Map();
+    const prominentSet = new Set();
     for (const m of sortedForLabels) {
-      if (placedLabels.length >= 5) break;
-      const lx = Math.max(pL + 28, Math.min(W - pR - 28, m.x));
-      if (placedLabels.some((px) => Math.abs(px - lx) < 52)) continue;
-      placedLabels.push(lx);
-      const micro = bucketMicroCauseLabel(m.b);
-      const wVal = Number(m.b.waste || m.b.waste_tokens || 0);
-      const wTxt = fmtTlVal(wVal, tl.metric, tl.token_unit);
-      const lbl = micro ? `${micro} +${wTxt}` : `+${wTxt}`;
-      const ly = Math.max(pTop + 10, Math.min(baseY - 12, m.y - 10));
-      labelMap.set(m.origIdx, { lx, ly, lbl });
+      if (prominentSet.size >= maxPins) break;
+      const px = m.x;
+      if (placedPins.every((ox) => Math.abs(ox - px) >= 18)) {
+        placedPins.push(px);
+        prominentSet.add(m.origIdx);
+      }
+      const lx = Math.max(pL + 26, Math.min(W - pR - 26, m.x));
+      if (placedLabels.length < maxPins && placedLabels.every((ox) => Math.abs(ox - lx) >= 50)) {
+        placedLabels.push(lx);
+        const micro = bucketMicroCauseLabel(m.b);
+        let wVal = Number(m.b.waste || m.b.waste_tokens || 0);
+        let sign = "+";
+        let wTxt = "";
+        if (isCap) {
+          const capLoss = Number(m.b.waste ?? Math.max(0, Number(m.b.theo_total || 0) - Number(m.b.total || 0)));
+          if (capLoss > 0) {
+            wVal = capLoss;
+            sign = "-";
+            wTxt = fmtTlVal(wVal, tl.metric, tl.token_unit);
+          } else {
+            wVal = Number(m.b.waste_tokens || 0);
+            wTxt = fmtTokens(wVal);
+          }
+        } else {
+          wTxt = fmtTlVal(wVal, tl.metric, tl.token_unit);
+        }
+        const lbl = micro ? `${micro} ${sign}${wTxt}` : `${sign}${wTxt}`;
+        const ly = Math.max(pTop + 10, Math.min(baseY - 12, m.y - 10));
+        labelMap.set(m.origIdx, { lx, ly, lbl });
+      }
     }
 
+    let lastMinorX = -1e9;
     return marks.map((m) => {
       const causeKey = m.b.top_cause || m.b.causes?.[0]?.cause || "";
       const col = causeColor(causeKey);
       const isSel = Number(selectedIdx) === Number(m.origIdx);
+      const isProm = prominentSet.has(m.origIdx) || isSel;
       const xS = m.x.toFixed(1);
       const yS = m.y.toFixed(1);
+      if (!isProm) {
+        if (Math.abs(m.x - lastMinorX) < 10) return "";
+        lastMinorX = m.x;
+        return `<g class="tl-anom-mark" data-tl-idx="${m.origIdx}" data-tl-anom="${m.origIdx}">
+          <circle cx="${xS}" cy="${yS}" r="1.8" fill="${col}" fill-opacity="0.65" stroke="var(--surface)" stroke-width="0.7"/>
+        </g>`;
+      }
       const lblInfo = labelMap.get(m.origIdx);
       const lblHtml = lblInfo
         ? `<text x="${lblInfo.lx.toFixed(1)}" y="${lblInfo.ly.toFixed(1)}" text-anchor="middle" class="tl-anom-tag ${isSel ? "is-on" : ""}" style="fill:${col}">${esc(lblInfo.lbl)}</text>`
         : "";
       return `<g class="tl-anom-mark ${isSel ? "is-on" : ""}" data-tl-idx="${m.origIdx}" data-tl-anom="${m.origIdx}">
         <line x1="${xS}" y1="${yS}" x2="${xS}" y2="${baseY.toFixed(1)}" class="tl-anom-stem" style="stroke:${col}"/>
-        <circle cx="${xS}" cy="${yS}" r="${isSel ? 6.2 : 4.6}" class="tl-anom-ring" style="stroke:${col}"/>
-        <circle cx="${xS}" cy="${yS}" r="${isSel ? 3.0 : 2.3}" fill="${col}" stroke="var(--surface)" stroke-width="1.1"/>
+        <circle cx="${xS}" cy="${yS}" r="${isSel ? 5.6 : 4.2}" class="tl-anom-ring" style="stroke:${col}"/>
+        <circle cx="${xS}" cy="${yS}" r="${isSel ? 2.9 : 2.2}" fill="${col}" stroke="var(--surface)" stroke-width="1"/>
         ${lblHtml}
       </g>`;
     }).join("");
   }
 
   function renderDivergenceSectionHtml(anomNodes, tl, metaByKey, pmap) {
-    if (!anomNodes.length || tl.metric !== "tokens") return "";
+    if (!anomNodes.length || (tl.metric !== "tokens" && tl.metric !== "quota")) return "";
+    const isCap = isTlCapacityMode(tl);
+    const isQ = tl.metric === "quota";
     const selectedIdx = S.tlSelectedAnomalyIdx;
     const hasSelected = anomNodes.some((n) => n.origIdx === selectedIdx);
     const showAll = Boolean(S.tlAnomalyShowAll);
@@ -3795,32 +3967,9 @@ container holding the app. Specify either width or maxWidth, and either height o
       ? anomNodes
       : (hasSelected ? anomNodes.filter((n) => n.origIdx === selectedIdx) : []);
 
-    const chipsHtml = anomNodes.slice(0, 10).map((n) => {
-      const b = n.b;
-      const causeKey = b.top_cause || b.causes?.[0]?.cause || "";
-      const col = causeColor(causeKey);
-      const isOn = !showAll && selectedIdx === n.origIdx;
-      const tLbl = fmtAxisTime(b.start_ms, tl.range_key, tl.granularity);
-      const wVal = Number(b.waste || b.waste_tokens || 0);
-      return `<button type="button" class="tl-anom-chip ${isOn ? "is-on" : ""}" data-tl-anom="${n.origIdx}" style="--ac:${col}" title="点击展开详细原因">
-        <span class="tl-anom-dot" style="background:${col}"></span>
-        <span>${esc(tLbl)}</span>
-        <span>${esc(bucketMicroCauseLabel(b))}</span>
-        <strong>+${esc(fmtTlVal(wVal, tl.metric, tl.token_unit))}</strong>
-      </button>`;
-    }).join("");
+    if (!expandedNodes.length) return "";
 
-    const allBtn = `<button type="button" class="tl-mini-pill ${showAll ? "active" : ""}" data-tl-anom-all="1">${showAll ? "收起全部" : `展开全部 (${anomNodes.length})`}</button>`;
-    const barHtml = `
-      <div class="tl-anom-bar">
-        <span class="tl-seq-lbl">偏离标记 (${anomNodes.length})</span>
-        <div class="tl-seq-track">${chipsHtml}</div>
-        ${allBtn}
-      </div>`;
-
-    if (!expandedNodes.length) return barHtml;
-
-    const cardsHtml = expandedNodes.map((n) => {
+    const cardsHtml = expandedNodes.map((n, cardIdx) => {
       const b = n.b;
       const slotStr = fmtSlotRange(b.start_ms, b.end_ms, tl.range_key, tl.granularity);
       const wTokStr = fmtTokens(b.waste_tokens || 0);
@@ -3856,7 +4005,6 @@ container holding the app. Specify either width or maxWidth, and either height o
                   <div class="tl-anom-ev-r">
                     <span class="daily-mod-chip" style="color:${evCol};border-color:color-mix(in srgb,${evCol} 36%,var(--border))">${esc(reasonTxt)}</span>
                     <span class="daily-waste-tag">+${esc(fmtTokens(ev.waste_tokens))} (${esc(fmtUsd(ev.waste_usd))})</span>
-                    <button type="button" class="tl-mini-pill" data-jump-gaps-scope="${esc(tl.scope)}" data-jump-gaps-cause="${esc(ev.cause)}" data-jump-gaps-cid="${esc(ev.cid)}">取证 →</button>
                   </div>
                 </div>
                 <div class="tl-anom-ev-sub">
@@ -3865,19 +4013,25 @@ container holding the app. Specify either width or maxWidth, and either height o
                 </div>
               </div>`;
           }).join("")
-        : `<div class="tl-empty" style="padding:6px">+${esc(wTokStr)} 浪费 · 点击右侧「异常榜 →」查看 Prompt</div>`;
-
-      const topJumpCause = b.top_cause || causesList[0]?.cause || "all";
+        : `<div class="tl-empty" style="padding:6px">+${esc(wTokStr)} 浪费 · 暂无详细对话步骤</div>`;
+      const diffLineHtml = isCap && Number(b.waste || 0) > 0
+        ? `少用 <strong style="color:var(--danger)">-${esc(fmtTlVal(b.waste, tl.metric, tl.token_unit))}</strong>${wTokStr ? ` · 漏缓存 +${esc(wTokStr)}${esc(wUsdStr)}` : ""}`
+        : (isQ && Number(b.waste || 0) > 0
+            ? `多烧 <strong style="color:var(--danger)">+${esc(fmtTlVal(b.waste, tl.metric, tl.token_unit))}</strong>${wTokStr ? ` · 漏缓存 +${esc(wTokStr)}${esc(wUsdStr)}` : ""}`
+            : `偏离 <strong style="color:var(--danger)">+${esc(wTokStr)}${esc(wUsdStr)}</strong>`);
+      const toggleAllBtn = cardIdx === 0 && anomNodes.length > 1
+        ? `<button type="button" class="tl-mini-pill ${showAll ? "active" : ""}" data-tl-anom-all="1">${showAll ? "仅当前" : `全部 (${anomNodes.length})`}</button>`
+        : "";
       return `
         <div class="tl-anom-card">
           <div class="tl-anom-card-hd">
             <div class="tl-anom-card-l">
               <span class="tl-anom-slot">${esc(slotStr)}</span>
-              <span class="tl-anom-diff">偏离 <strong style="color:var(--danger)">+${esc(wTokStr)}${esc(wUsdStr)}</strong></span>
+              <span class="tl-anom-diff">${diffLineHtml}</span>
               <div class="tl-anom-causes">${causeChips}</div>
             </div>
             <div class="tl-filters">
-              <button type="button" class="tl-mini-pill" data-jump-gaps-scope="${esc(tl.scope)}" data-jump-gaps-cause="${esc(topJumpCause)}">异常榜 →</button>
+              ${toggleAllBtn}
               <button type="button" class="tl-mini-pill" data-tl-anom-close="1">收起 ✕</button>
             </div>
           </div>
@@ -3886,7 +4040,7 @@ container holding the app. Specify either width or maxWidth, and either height o
         </div>`;
     }).join("");
 
-    return `${barHtml}<div class="tl-anom-drawer">${cardsHtml}</div>`;
+    return `<div class="tl-anom-drawer">${cardsHtml}</div>`;
   }
 
   function renderTimelineCharts(tl, pmap) {
@@ -3910,9 +4064,8 @@ container holding the app. Specify either width or maxWidth, and either height o
     const { pts: kept, hasSkipped } = buildTimelineCurvePoints(buckets);
     const wlsRaw = tl.quota_waterlines || {};
     const hasWlData = Object.values(wlsRaw).some((segs) => (segs || []).some((s) => (s || []).length >= 1));
-    const hasTheoSeries = tl.metric === "tokens"
-      && tl.token_unit !== "total"
-      && buckets.some((b) => b.theo_cum !== undefined || b.theo_total !== undefined);
+    const hasTheoSeries = hasTlTheoSeries(tl);
+    const isCap = isTlCapacityMode(tl);
 
     const relayAccts = tl.scope === "all"
       ? (tl.account_shares || []).filter((s) => !s.is_unattributed && Number(s.value || 0) > 0).slice(0, 6)
@@ -3955,12 +4108,22 @@ container holding the app. Specify either width or maxWidth, and either height o
     const primaryCol = singleMeta ? singleMeta.color : "var(--accent)";
     const isQuota = tl.metric === "quota";
 
-    const rawMaxSpend = Math.max(0, ...buckets.map((b) => Number(b.total || 0)));
-    const rawMaxCum = Math.max(0, ...buckets.map((b) => Number(b.cum || 0)));
+    const rawMaxSpend = Math.max(
+      0,
+      ...buckets.map((b) => Math.max(Number(b.total || 0), Number(b.theo_total || 0)))
+    );
+    const rawMaxCum = Math.max(
+      0,
+      ...buckets.map((b) => Math.max(Number(b.cum || 0), Number(b.theo_cum || 0)))
+    );
     const rawMaxRate = Math.max(
       0,
-      ...buckets.map((b) => Number(b.rate_smooth || b.rate_per_hour || 0)),
-      Number(tl.summary?.avg_rate_per_hour || 0)
+      ...buckets.map((b) => Math.max(
+        Number(b.rate_smooth || b.rate_per_hour || 0),
+        Number(b.theo_rate_smooth || b.theo_rate_per_hour || 0)
+      )),
+      Number(tl.summary?.avg_rate_per_hour || 0),
+      Number(tl.summary?.theo_avg_rate_per_hour || 0)
     );
     const hasSpend = rawMaxSpend > 1e-6;
     const hasCum = rawMaxCum > 1e-6;
@@ -3978,24 +4141,47 @@ container holding the app. Specify either width or maxWidth, and either height o
       ? buildTheoTaskSegments(curveNodes, tl)
       : { segs: [], byOrigIdx: {} };
     const segList = theoSegInfo.segs;
+    const showSegs = segList.length > 6 ? segList.slice(-6) : segList;
     let activeSegIdx = S.tlTheoSegIdx;
     if (!Number.isInteger(activeSegIdx) || activeSegIdx < 0 || activeSegIdx >= segList.length) {
       activeSegIdx = -1;
     }
     const isSegTheo = Boolean(leftMode === "theo" && hasTheoSeries && theoStyle === "seg" && segList.length);
-    const isMultiSegNorm = Boolean(isSegTheo && segList.length >= 2 && activeSegIdx === -1);
-    const isSingleSegZoom = Boolean(isSegTheo && !isMultiSegNorm);
+    const isMultiSegShared = Boolean(isSegTheo && showSegs.length >= 2 && activeSegIdx === -1);
+    const isSingleSegZoom = Boolean(isSegTheo && !isMultiSegShared);
     const zoomSeg = isSingleSegZoom ? (segList[activeSegIdx >= 0 ? activeSegIdx : 0] || segList[0]) : null;
-    const effPTL = isMultiSegNorm ? 21 : pTL;
+    const gapZoom = Boolean(S.tlGapZoom && leftMode === "theo" && hasTheoSeries);
+    const effPTL = isMultiSegShared ? 22 : pTL;
     plotHL = H_L - effPTL - pB;
     baseYL = effPTL + plotHL;
 
-    const segAxis = isMultiSegNorm
-      ? { maxVal: 100, ratios: [0, 0.25, 0.5, 0.75, 1] }
-      : (isSingleSegZoom && zoomSeg ? calcNiceAxis(zoomSeg.maxVal, isQuota) : cumAxis);
+    const segGapMax = (sg) => Math.max(
+      0,
+      Number(sg?.wasteTotal || 0),
+      ...((sg?.points || []).map((p) => Math.abs(Number(p.valTheo || 0) - Number(p.valAct || 0))))
+    );
+    const sharedSegMax = showSegs.reduce((mx, sg) => Math.max(mx, gapZoom ? segGapMax(sg) : Number(sg.maxVal || 0)), 0);
+    const segAxisMap = new Map();
+    if (isMultiSegShared) {
+      showSegs.forEach((sg) => {
+        const sMax = gapZoom ? segGapMax(sg) : Math.max(0, Number(sg.maxVal || 0));
+        segAxisMap.set(sg.segIdx, calcNiceAxis(sMax, isQuota && !gapZoom, gapZoom ? 1.10 : 1.03));
+      });
+    }
+    const zoomRawMax = isSingleSegZoom && zoomSeg
+      ? (gapZoom ? segGapMax(zoomSeg) : Math.max(0, Number(zoomSeg.maxVal || 0)))
+      : 0;
+    const gapCumMax = gapZoom
+      ? Math.max(0, Number(tl.summary?.waste_total || 0), ...curveNodes.map((n) => Math.abs(Number(n.b.theo_cum ?? n.b.cum ?? 0) - Number(n.b.cum || 0))))
+      : 0;
+    const segAxis = isMultiSegShared
+      ? calcNiceAxis(sharedSegMax, isQuota && !gapZoom, gapZoom ? 1.10 : 1.03)
+      : (isSingleSegZoom && zoomSeg
+          ? calcNiceAxis(zoomRawMax, isQuota && !gapZoom, gapZoom ? 1.10 : 1.03)
+          : (gapZoom ? calcNiceAxis(gapCumMax, isQuota && !gapZoom, 1.10) : cumAxis));
 
     const maxSpend = spendScale.maxVal;
-    const maxCumLeft = leftMode === "pulse" ? (hasCum ? rawMaxCum * 1.06 : 1) : cumAxis.maxVal;
+    const maxCumLeft = leftMode === "pulse" ? (hasCum ? rawMaxCum * 1.06 : 1) : (gapZoom ? segAxis.maxVal : cumAxis.maxVal);
     const maxSegLeft = segAxis.maxVal;
     const maxRate = rateScale.maxVal;
 
@@ -4011,8 +4197,9 @@ container holding the app. Specify either width or maxWidth, and either height o
       const trs = Number(b.theo_rate_smooth ?? b.theo_rate_per_hour ?? rs);
       const spendY = baseYL - Math.min(1, tot / maxSpend) * plotHL;
       const theoSpendY = baseYL - Math.min(1, theoTot / maxSpend) * plotHL;
-      const cumY = baseYL - Math.min(1, cum / maxCumLeft) * plotHL;
-      const theoCumY = baseYL - Math.min(1, theoCum / maxCumLeft) * plotHL;
+      const cumLoss = Math.abs(theoCum - cum);
+      const cumY = baseYL - Math.min(1, (gapZoom ? cumLoss : cum) / maxCumLeft) * plotHL;
+      const theoCumY = gapZoom ? baseYL : (baseYL - Math.min(1, theoCum / maxCumLeft) * plotHL);
       const rateY = baseYR - Math.min(1, rt / maxRate) * plotHR;
       const smoothY = baseYR - Math.min(1, rs / maxRate) * plotHR;
       const theoRateY = baseYR - Math.min(1, trs / maxRate) * plotHR;
@@ -4022,16 +4209,20 @@ container holding the app. Specify either width or maxWidth, and either height o
         : primaryCol;
       const cumByAcct = cumByOrigIdx[node.origIdx] || {};
       const segHit = isSegTheo ? theoSegInfo.byOrigIdx[node.origIdx] : null;
+      const segDenom = segHit && isMultiSegShared && segAxisMap.has(segHit.segIdx)
+        ? Math.max(1e-9, Number(segAxisMap.get(segHit.segIdx).maxVal || 1))
+        : maxSegLeft;
+      const segActVal = segHit ? (gapZoom ? Math.abs(segHit.valTheo - segHit.valAct) : segHit.valAct) : 0;
       const segActY = isSegTheo
-        ? (segHit ? baseYL - Math.min(1, segHit.valAct / maxSegLeft) * plotHL : baseYL)
+        ? (segHit ? baseYL - Math.min(1, segActVal / segDenom) * plotHL : baseYL)
         : cumY;
       const segTheoY = isSegTheo
-        ? (segHit ? baseYL - Math.min(1, segHit.valTheo / maxSegLeft) * plotHL : baseYL)
+        ? (gapZoom ? baseYL : (segHit ? baseYL - Math.min(1, segHit.valTheo / segDenom) * plotHL : baseYL))
         : theoCumY;
       let leftFocusY = leftMode === "pulse" ? spendY : (isSegTheo ? segActY : cumY);
       let cumFocusY = leftMode === "pulse" || (leftMode === "theo" && !isSegTheo) ? cumY : NaN;
       const theoFocusY = leftMode === "pulse" ? theoSpendY : (isSegTheo ? segTheoY : theoCumY);
-      const leftFocusCol = showTheoLeft ? "var(--warn)" : col;
+      const leftFocusCol = showTheoLeft ? (gapZoom ? "var(--danger)" : "var(--warn)") : col;
       const isAnomaly = isBucketDivergence(b);
       Object.assign(node, {
         spendY, theoSpendY, cumY, theoCumY, segActY, segTheoY, theoFocusY,
@@ -4102,14 +4293,14 @@ container holding the app. Specify either width or maxWidth, and either height o
     const rateMaskId = `tl-rm-${uid}`;
     const rateFadeId = `tl-rf-${uid}`;
 
-    const leftScale = leftMode === "pulse" ? spendScale : (isSegTheo ? segAxis : cumAxis);
+    const leftScale = leftMode === "pulse" ? spendScale : ((isSegTheo || gapZoom) ? segAxis : cumAxis);
     const leftHasData = leftMode === "pulse" ? hasSpend : hasCum;
-    let spendGrid = makeYGrid(leftScale, leftHasData, false, pLL, pRL, plotHL, baseYL, isMultiSegNorm);
+    let spendGrid = isMultiSegShared ? "" : makeYGrid(leftScale, leftHasData, false, pLL, pRL, plotHL, baseYL, false);
     const spendPts = curveNodes.map((n) => ({ x: n.cx, y: n.spendY }));
     const theoSpendPts = curveNodes.map((n) => ({ x: n.cx, y: n.theoSpendY }));
     const cumPts = curveNodes.map((n) => ({ x: n.cx, y: n.cumY }));
     const theoCumPts = curveNodes.map((n) => ({ x: n.cx, y: n.theoCumY }));
-    const hasWasteGap = Number(tl.summary?.waste_total || 0) > 0;
+    const hasWasteGap = Number(tl.summary?.waste_total || 0) > 0 || buckets.some((b) => Number(b.waste || 0) > 0);
 
     let leftCurvesHtml = "";
     let leftPeakMarker = "";
@@ -4128,10 +4319,9 @@ container holding the app. Specify either width or maxWidth, and either height o
         leftDefsExtra += `<linearGradient id="${theoGradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--ok)" stop-opacity="0.16"/><stop offset="100%" stop-color="var(--ok)" stop-opacity="0.01"/></linearGradient>`;
 
         if (isSegTheo && segList.length >= 2) {
-          const pillShowSegs = segList.length > 6 ? segList.slice(-6) : segList;
           const segPills = [
-            `<button type="button" class="tl-seg-pill ${activeSegIdx === -1 ? "is-on" : ""}" data-tl-seg="-1" data-tip="每段独立 0%–100% 满高并排对照，一眼看清各轮贴合走势">全段归一化</button>`,
-            ...pillShowSegs.map((sg) => {
+            `<button type="button" class="tl-seg-pill ${activeSegIdx === -1 ? "is-on" : ""}" data-tl-seg="-1" data-tip="全部独立分段视角 · 点击具体段号可单独全宽放大">全部 (${showSegs.length}段)</button>`,
+            ...showSegs.map((sg) => {
               const segNum = sg.segIdx + 1;
               const tStart = fmtAxisTime(sg.startMs, tl.range_key, tl.granularity);
               const sActTxt = fmtTlVal(sg.actTotal, tl.metric, tl.token_unit);
@@ -4139,59 +4329,69 @@ container holding the app. Specify either width or maxWidth, and either height o
               const sWasteTxt = fmtTlVal(sg.wasteTotal, tl.metric, tl.token_unit);
               const isLatest = sg.segIdx === segList.length - 1;
               const fitCol = sg.fitPct >= 90 ? "var(--ok)" : (sg.fitPct >= 75 ? "var(--warn)" : "var(--danger)");
-              const tip = `第${segNum}段 · ${fmtSlotRange(sg.startMs, sg.endMs, tl.range_key, tl.granularity)} · 实 ${sActTxt} / 理 ${sTheoTxt} (+${sWasteTxt} · 贴合 ${sg.fitPct}%) · 点击看独立绝对刻度大图`;
+              const hasSubCtx = sg.callsTotal > 0;
+              const qPart = sg.quotaDropPct !== null && sg.quotaDropPct >= 5 ? ` · 耗5h池${sg.quotaDropPct}%` : "";
+              const tip = isCap
+                ? `第${segNum}段 · ${fmtSlotRange(sg.startMs, sg.endMs, tl.range_key, tl.granularity)} · 实际 ${sActTxt} / 应有 ${sTheoTxt} (少 -${sWasteTxt} · 兑现 ${sg.fitPct}%)${hasSubCtx ? ` · 新增 ${fmtTokens(sg.freshTotal)} · ${sg.callsTotal}次${sg.usdTotal > 0 ? ` · ${fmtUsd(sg.usdTotal)}` : ""} · Cache ${sg.cacheHitPct}%` : ""}${qPart}`
+                : `第${segNum}段 · ${fmtSlotRange(sg.startMs, sg.endMs, tl.range_key, tl.granularity)} · ${isQuota ? "实耗" : "实"} ${sActTxt} / ${isQuota ? "无损" : "理"} ${sTheoTxt} (+${sWasteTxt} · 贴合 ${sg.fitPct}%)${hasSubCtx ? ` · 含缓存 ${fmtTokens(sg.totalWithCache)} · ${sg.callsTotal}次${sg.usdTotal > 0 ? ` · ${fmtUsd(sg.usdTotal)}` : ""} · Cache ${sg.cacheHitPct}%` : ""}${qPart}`;
+              const fitTagTxt = isCap ? `兑现${sg.fitPct}%` : `贴合${sg.fitPct}%`;
               return `<button type="button" class="tl-seg-pill ${activeSegIdx === sg.segIdx ? "is-on" : ""}" data-tl-seg="${sg.segIdx}" data-tip="${esc(tip)}">
                 <span class="tl-leg-idx">${segNum}</span>
                 <span>${esc(tStart)}</span>
                 <strong>${esc(sActTxt)}</strong>
-                <span style="color:${fitCol}">· ${sg.fitPct}%</span>
-                ${isLatest ? `<span class="tl-cur-tag">最新</span>` : ""}
+                <span style="color:${fitCol}">${fitTagTxt}</span>
+                ${sg.quotaDropPct !== null && sg.quotaDropPct >= 5 ? `<span class="tl-seg-q">-${sg.quotaDropPct}%池</span>` : ""}
+                ${isLatest ? `<span class="tl-cur-tag">新</span>` : ""}
               </button>`;
             })
           ].join("");
-          legSeqHtml = `<div class="tl-relay-seq"><span class="tl-seq-lbl">分段对照</span><div class="tl-seq-track">${segPills}</div></div>`;
+          legSeqHtml = `<div class="tl-relay-seq"><span class="tl-seq-lbl">分段</span><div class="tl-seq-track">${segPills}</div></div>`;
         }
 
-        if (isMultiSegNorm) {
-          const showSegs = segList.length > 6 ? segList.slice(-6) : segList;
-          const gapPx = showSegs.length > 4 ? 7 : 10;
-          const totalGapPx = gapPx * Math.max(0, showSegs.length - 1);
-          const stepsPerSeg = showSegs.map((sg) => Math.max(1, sg.points.length - 1));
-          const totalSteps = Math.max(1, stepsPerSeg.reduce((a, b) => a + b, 0));
-          const flexW = Math.max(40, plotWL - totalGapPx);
-
-          const normParts = [];
-          const normMarkers = [];
+        if (isMultiSegShared) {
           const normAnomMarks = [];
           const normAnomNodes = [];
-          const normTags = [];
-          const normHitNodes = [];
-          const normTicks = [];
-          const normDivMarks = [];
-          let lastTagX = -1e9;
-          let lastTickX = -1e9;
-          let cursorX = pLL;
+          const nSegs = showSegs.length;
+          const segGap = nSegs <= 3 ? 44 : (nSegs === 4 ? 38 : 34);
+          const usableW = Math.max(80, plotWL - Math.max(0, nSegs - 1) * segGap);
+          const rawWeights = showSegs.map((sg) => Math.max(2, sg.points.length));
+          const minW = Math.min((usableW / Math.max(1, nSegs)) * 0.65, usableW / nSegs);
+          const fixedExtra = usableW - nSegs * minW;
+          const sumExtraW = rawWeights.reduce((acc, w) => acc + w, 0) || 1;
+          const segWidths = rawWeights.map((w) => minW + (w / sumExtraW) * Math.max(0, fixedExtra));
 
-          showSegs.forEach((sg, idx) => {
-            const spanW = (stepsPerSeg[idx] / totalSteps) * flexW;
-            const segX0 = cursorX;
-            const segX1 = idx === showSegs.length - 1 ? (W - pRL) : (segX0 + spanW);
-            const innerW = Math.max(4, segX1 - segX0);
-            const sgPeak = Math.max(1e-6, sg.maxVal);
+          let curX = pLL;
+          const slots = showSegs.map((sg, idx) => {
+            const w = segWidths[idx];
+            const slot = { sg, idx, x0: curX, x1: curX + w, w };
+            curX += w + segGap;
+            return slot;
+          });
+
+          const segParts = slots.map(({ sg, x0, x1, w }) => {
+            const sgScale = segAxisMap.get(sg.segIdx) || calcNiceAxis(
+              gapZoom ? segGapMax(sg) : Math.max(0, Number(sg.maxVal || 0)),
+              isQuota && !gapZoom,
+              gapZoom ? 1.10 : 1.03
+            );
+            const sgMaxVal = Math.max(1e-9, Number(sgScale.maxVal || 1));
             const P = sg.points.length;
 
             const actPts = [];
             const theoPts = [];
+            const slotHits = [];
+
             sg.points.forEach((p, pi) => {
-              const px = P === 1 ? (segX0 + innerW / 2) : (segX0 + (pi / (P - 1)) * innerW);
-              const pyAct = baseYL - Math.min(1, p.valAct / sgPeak) * plotHL;
-              const pyTheo = baseYL - Math.min(1, p.valTheo / sgPeak) * plotHL;
+              const px = P === 1 ? (x0 + w * 0.5) : (x0 + (pi / (P - 1)) * w);
+              const valActPlot = gapZoom ? Math.abs(p.valTheo - p.valAct) : p.valAct;
+              const pyAct = baseYL - Math.min(1, valActPlot / sgMaxVal) * plotHL;
+              const pyTheo = gapZoom ? baseYL : (baseYL - Math.min(1, p.valTheo / sgMaxVal) * plotHL);
               actPts.push({ x: px, y: pyAct });
               theoPts.push({ x: px, y: pyTheo });
+              slotHits.push({ origIdx: p.origIdx, x: px });
               const isZeroAnchor = p.k === sg.anchorK && sg.anchorK < sg.actStartK;
-              normHitNodes.push({ origIdx: p.origIdx, x: px });
               if (!isZeroAnchor) {
-                segFocusMap.set(p.origIdx, { segId: -1, cx: px, actY: pyAct, theoY: pyTheo });
+                segFocusMap.set(p.origIdx, { segId: sg.segIdx, cx: px, actY: pyAct, theoY: pyTheo });
                 const cNode = curveNodes[p.k];
                 if (cNode && cNode.isAnomaly) {
                   normAnomMarks.push({ origIdx: p.origIdx, x: px, y: pyAct, b: cNode.b });
@@ -4202,80 +4402,90 @@ container holding the app. Specify either width or maxWidth, and either height o
             if (actPts.length === 1) {
               const p0 = actPts[0];
               const t0 = theoPts[0];
-              const nx = Math.min(segX1, p0.x + Math.min(10, innerW * 0.4));
+              const nx = Math.min(x1, p0.x + Math.min(18, w * 0.35));
               actPts.push({ x: nx, y: p0.y });
               theoPts.push({ x: nx, y: t0.y });
             }
 
-            const sTheoArea = `<path d="${buildCurveAreaPath(theoPts, baseYL, effPTL, baseYL)}" fill="url(#${theoGradId})"/>`;
-            const sGapArea = sg.wasteTotal > 0 ? `<path d="${buildDualGapAreaPath(actPts, theoPts, effPTL, baseYL)}" class="tl-gap-diff-area"/>` : "";
-            const sTheoLine = `<path d="${buildCurveLinePath(theoPts, effPTL, baseYL)}" class="tl-theo-line"/>`;
-            const sActLine = `<path d="${buildCurveLinePath(actPts, effPTL, baseYL)}" class="tl-spend-line is-theo-dash" stroke="var(--warn)"/>`;
-            normParts.push(sTheoArea + sGapArea + sTheoLine + sActLine);
+            const sgGradId = `tl-sg-${uid}-${sg.segIdx}`;
+            leftDefsExtra += `<linearGradient id="${sgGradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--ok)" stop-opacity="0.16"/><stop offset="100%" stop-color="var(--ok)" stop-opacity="0.01"/></linearGradient>`;
 
+            const sgRatios = sgScale.ratios || [0];
+            const slotGrid = sgRatios.map((r, ri) => {
+              const gy = baseYL - r * plotHL;
+              const showTick = sgRatios.length <= 4 || ri === 0 || ri === sgRatios.length - 1 || ri === Math.floor(sgRatios.length / 2);
+              const lbl = r === 0 ? "0" : fmtAxisVal(sgScale.maxVal * r, tl.metric, tl.token_unit, false);
+              return `${r > 0 ? `<line x1="${x0.toFixed(1)}" y1="${gy.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${gy.toFixed(1)}" class="tl-grid-line"/>` : ""}${showTick ? `<text x="${(x0 - 5).toFixed(1)}" y="${(gy + 3).toFixed(1)}" text-anchor="end" class="tl-axis-txt">${esc(lbl)}</text>` : ""}`;
+            }).join("");
+
+            const segTheoArea = gapZoom ? "" : `<path d="${buildCurveAreaPath(theoPts, baseYL, effPTL, baseYL)}" fill="url(#${sgGradId})"/>`;
+            const segGapArea = sg.wasteTotal > 0 ? `<path d="${buildDualGapAreaPath(actPts, theoPts, effPTL, baseYL)}" class="tl-gap-diff-area"/>` : "";
+            const segTheoLine = `<path d="${buildCurveLinePath(theoPts, effPTL, baseYL)}" class="tl-theo-line"/>`;
+            const segActLine = `<path d="${buildCurveLinePath(actPts, effPTL, baseYL)}" class="tl-spend-line is-theo-dash" stroke="${gapZoom ? "var(--danger)" : "var(--warn)"}"/>`;
             const endA = actPts[actPts.length - 1];
             const endT = theoPts[theoPts.length - 1];
-            normMarkers.push(`<circle cx="${endT.x.toFixed(1)}" cy="${endT.y.toFixed(1)}" r="2.2" fill="var(--ok)" stroke="var(--surface)" stroke-width="1"/>
-              <circle cx="${endA.x.toFixed(1)}" cy="${endA.y.toFixed(1)}" r="2.6" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.1"/>`);
-
-            const midSegX = (segX0 + segX1) / 2;
-            const sActTxt = fmtTlVal(sg.actTotal, tl.metric, tl.token_unit);
-            const tagTxt = innerW >= 78 ? `第${sg.segIdx + 1}段 ${sActTxt} · ${sg.fitPct}%` : `${sActTxt}·${sg.fitPct}%`;
-            const tagCol = sg.fitPct >= 90 ? "var(--ok)" : "var(--warn)";
-            const tx = Math.max(pLL + 28, Math.min(W - pRL - 28, midSegX));
-            if (tx - lastTagX >= 52) {
-              lastTagX = tx;
-              normTags.push(`<text x="${tx.toFixed(1)}" y="13.5" text-anchor="middle" class="tl-norm-tag" data-tl-seg="${sg.segIdx}" style="fill:${tagCol}">${esc(tagTxt)}</text>`);
-            }
+            const segEndDots = gapZoom
+              ? `<circle cx="${endA.x.toFixed(1)}" cy="${endA.y.toFixed(1)}" r="3.2" fill="var(--danger)" stroke="var(--surface)" stroke-width="1.3"/>`
+              : `<circle cx="${endT.x.toFixed(1)}" cy="${endT.y.toFixed(1)}" r="2.6" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2"/>
+                 <circle cx="${endA.x.toFixed(1)}" cy="${endA.y.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`;
 
             const t0Lbl = fmtAxisTime(sg.startMs, tl.range_key, tl.granularity);
             const t1Lbl = fmtAxisTime(sg.endMs, tl.range_key, tl.granularity);
-            if (innerW >= 88) {
-              const xL = Math.max(pLL + 14, segX0 + 4);
-              const xR = Math.min(W - pRL - 14, segX1 - 4);
-              if (xL - lastTickX >= 42) {
-                lastTickX = xL;
-                normTicks.push(`<text x="${xL.toFixed(1)}" y="${H_L - 5}" text-anchor="${idx === 0 ? "start" : "middle"}" class="tl-axis-txt">${esc(t0Lbl)}</text>`);
-              }
-              if (xR - lastTickX >= 42) {
-                lastTickX = xR;
-                normTicks.push(`<text x="${xR.toFixed(1)}" y="${H_L - 5}" text-anchor="${idx === showSegs.length - 1 ? "end" : "middle"}" class="tl-axis-txt">${esc(t1Lbl)}</text>`);
-              }
-            } else if (midSegX - lastTickX >= 42) {
-              lastTickX = midSegX;
-              normTicks.push(`<text x="${midSegX.toFixed(1)}" y="${H_L - 5}" text-anchor="middle" class="tl-axis-txt">${esc(t0Lbl)}</text>`);
-            }
+            const showEndTick = t1Lbl !== t0Lbl && w >= 72;
+            const slotAxis = `
+              <line x1="${x0.toFixed(1)}" y1="${baseYL}" x2="${x1.toFixed(1)}" y2="${baseYL}" class="tl-axis-line"/>
+              <line x1="${x0.toFixed(1)}" y1="${effPTL}" x2="${x0.toFixed(1)}" y2="${baseYL}" class="tl-seg-axis"/>
+              <text x="${(showEndTick ? x0 : x0 + w / 2).toFixed(1)}" y="${H_L - 7}" text-anchor="${showEndTick ? "start" : "middle"}" class="tl-axis-txt">${esc(t0Lbl)}</text>
+              ${showEndTick ? `<text x="${x1.toFixed(1)}" y="${H_L - 7}" text-anchor="end" class="tl-axis-txt">${esc(t1Lbl)}</text>` : ""}`;
 
-            if (idx < showSegs.length - 1) {
-              const divX = segX1 + gapPx / 2;
-              normDivMarks.push(`<line x1="${divX.toFixed(1)}" y1="${(effPTL - 3).toFixed(1)}" x2="${divX.toFixed(1)}" y2="${baseYL.toFixed(1)}" class="tl-seg-reset"/>`);
-              cursorX = segX1 + gapPx;
-            }
+            const sActTxt = fmtTlVal(sg.actTotal, tl.metric, tl.token_unit);
+            const sTheoTxt = fmtTlVal(sg.theoTotal, tl.metric, tl.token_unit);
+            const sWasteTxt = fmtTlVal(sg.wasteTotal, tl.metric, tl.token_unit);
+            const fitCol = sg.fitPct >= 90 ? "var(--ok)" : (sg.fitPct >= 75 ? "var(--warn)" : "var(--danger)");
+            const fitTagTxt = isCap ? `兑现${sg.fitPct}%` : `贴合${sg.fitPct}%`;
+            const hdText = w >= 112
+              ? `第${sg.segIdx + 1}段 · ${gapZoom ? (sg.wasteTotal > 0 ? `${isCap ? "少-" : "+"}${sWasteTxt}` : "无损耗") : (isCap ? `实${sActTxt}/应${sTheoTxt}` : `${sActTxt}/${sTheoTxt}`)} (${fitTagTxt})`
+              : (w >= 68
+                  ? `第${sg.segIdx + 1}段 ${gapZoom && sg.wasteTotal > 0 ? `-${sWasteTxt}` : fitTagTxt}`
+                  : `${sg.segIdx + 1}段`);
+            const segHeaderSvg = `<text x="${(x0 + w / 2).toFixed(1)}" y="13.5" text-anchor="middle" class="tl-seg-hd-txt" style="fill:${fitCol}" data-tl-seg="${sg.segIdx}" data-tip="点击单独全宽放大第${sg.segIdx + 1}段">${esc(hdText)}</text>`;
+
+            const slotHitHtml = slotHits.map((hn, hi) => {
+              const hx0 = hi === 0 ? x0 : (slotHits[hi - 1].x + hn.x) / 2;
+              const hx1 = hi === slotHits.length - 1 ? x1 : (hn.x + slotHits[hi + 1].x) / 2;
+              return `<rect x="${hx0.toFixed(1)}" y="${effPTL}" width="${Math.max(1, hx1 - hx0).toFixed(1)}" height="${plotHL}" class="tl-hit" data-tl-idx="${hn.origIdx}"/>`;
+            }).join("");
+
+            const slotXhair = `
+              <line x1="0" y1="${effPTL}" x2="0" y2="${baseYL}" class="tl-xhair" data-tl-seg-xhair="${sg.segIdx}"/>
+              <circle cx="0" cy="0" r="6.5" class="tl-focus-halo" data-tl-seg-halo="${sg.segIdx}"/>
+              <circle cx="0" cy="0" r="3.4" fill="${gapZoom ? "var(--danger)" : "var(--warn)"}" stroke="var(--surface)" stroke-width="1.4" class="tl-focus-dot" data-tl-seg-act="${sg.segIdx}"/>
+              ${!gapZoom ? `<circle cx="0" cy="0" r="2.8" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2" class="tl-focus-dot" data-tl-seg-theo="${sg.segIdx}"/>` : ""}`;
+
+            return {
+              bg: slotGrid + slotAxis + segHeaderSvg,
+              curves: segTheoArea + segGapArea + segTheoLine + segActLine + segEndDots,
+              xhair: slotXhair,
+              hits: slotHitHtml
+            };
           });
 
-          xAxisLeft = `<line x1="${pLL}" y1="${baseYL.toFixed(1)}" x2="${W - pRL}" y2="${baseYL.toFixed(1)}" class="tl-axis-line"/>${normTicks.join("")}`;
-          hitsLeft = normHitNodes.map((hn, hi) => {
-            const x0 = hi === 0 ? pLL : (normHitNodes[hi - 1].x + hn.x) / 2;
-            const x1 = hi === normHitNodes.length - 1 ? (W - pRL) : (hn.x + normHitNodes[hi + 1].x) / 2;
-            return `<rect x="${x0.toFixed(1)}" y="${effPTL}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${plotHL}" class="tl-hit" data-tl-idx="${hn.origIdx}"/>`;
-          }).join("");
-          leftXhairTag = `
-            <line x1="0" y1="${effPTL}" x2="0" y2="${baseYL}" class="tl-xhair" data-tl-seg-xhair="-1"/>
-            <circle cx="0" cy="0" r="6" class="tl-focus-halo" data-tl-seg-halo="-1"/>
-            <circle cx="0" cy="0" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3" class="tl-focus-dot" data-tl-seg-act="-1"/>
-            <circle cx="0" cy="0" r="2.7" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.1" class="tl-focus-dot" data-tl-seg-theo="-1"/>`;
-          leftPeakMarker = normMarkers.join("");
-          leftAnomHtml = renderChartAnomalyMarks(normAnomMarks, tl, baseYL, effPTL + 6, pLL, pRL, W, S.tlSelectedAnomalyIdx);
+          spendGrid = segParts.map((sp) => sp.bg).join("");
+          leftCurvesHtml = segParts.map((sp) => sp.curves).join("");
+          leftXhairTag = segParts.map((sp) => sp.xhair).join("");
+          hitsLeft = segParts.map((sp) => sp.hits).join("");
+          xAxisLeft = "";
+          leftAnomHtml = renderChartAnomalyMarks(normAnomMarks, tl, baseYL, effPTL, pLL, pRL, W, S.tlSelectedAnomalyIdx, Math.max(5, nSegs + 1));
           if (normAnomNodes.length) activeAnomNodes = normAnomNodes;
-          leftCurvesHtml = normParts.join("") + normDivMarks.join("") + normTags.join("");
         } else if (isSingleSegZoom && zoomSeg) {
           const P = zoomSeg.points.length;
           const zAnomMarks = [];
           const zAnomNodes = [];
           const zNodes = zoomSeg.points.map((p, pi) => {
             const scx = P === 1 ? (pLL + plotWL / 2) : (pLL + (pi / (P - 1)) * plotWL);
-            const actY = baseYL - Math.min(1, p.valAct / maxSegLeft) * plotHL;
-            const theoY = baseYL - Math.min(1, p.valTheo / maxSegLeft) * plotHL;
+            const valActPlot = gapZoom ? Math.abs(p.valTheo - p.valAct) : p.valAct;
+            const actY = baseYL - Math.min(1, valActPlot / maxSegLeft) * plotHL;
+            const theoY = gapZoom ? baseYL : (baseYL - Math.min(1, p.valTheo / maxSegLeft) * plotHL);
             const isZeroAnchor = p.k === zoomSeg.anchorK && zoomSeg.anchorK < zoomSeg.actStartK;
             if (!isZeroAnchor) {
               segFocusMap.set(p.origIdx, { segId: zoomSeg.segIdx, cx: scx, actY, theoY });
@@ -4296,14 +4506,16 @@ container holding the app. Specify either width or maxWidth, and either height o
             actPts.push({ x: nx, y: p0.y });
             theoPts.push({ x: nx, y: t0.y });
           }
-          const segTheoArea = `<path d="${buildCurveAreaPath(theoPts, baseYL, effPTL, baseYL)}" fill="url(#${theoGradId})"/>`;
+          const segTheoArea = gapZoom ? "" : `<path d="${buildCurveAreaPath(theoPts, baseYL, effPTL, baseYL)}" fill="url(#${theoGradId})"/>`;
           const segGapArea = zoomSeg.wasteTotal > 0 ? `<path d="${buildDualGapAreaPath(actPts, theoPts, effPTL, baseYL)}" class="tl-gap-diff-area"/>` : "";
           const segTheoLine = `<path d="${buildCurveLinePath(theoPts, effPTL, baseYL)}" class="tl-theo-line"/>`;
-          const segActLine = `<path d="${buildCurveLinePath(actPts, effPTL, baseYL)}" class="tl-spend-line is-theo-dash" stroke="var(--warn)"/>`;
+          const segActLine = `<path d="${buildCurveLinePath(actPts, effPTL, baseYL)}" class="tl-spend-line is-theo-dash" stroke="${gapZoom ? "var(--danger)" : "var(--warn)"}"/>`;
           const endPt = actPts[actPts.length - 1];
           const endTheoPt = theoPts[theoPts.length - 1];
-          leftPeakMarker = `<circle cx="${endTheoPt.x.toFixed(1)}" cy="${endTheoPt.y.toFixed(1)}" r="2.6" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2"/>
-            <circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`;
+          leftPeakMarker = gapZoom
+            ? `<circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.2" fill="var(--danger)" stroke="var(--surface)" stroke-width="1.3"/>`
+            : `<circle cx="${endTheoPt.x.toFixed(1)}" cy="${endTheoPt.y.toFixed(1)}" r="2.6" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2"/>
+               <circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`;
           leftAnomHtml = renderChartAnomalyMarks(zAnomMarks, tl, baseYL, effPTL, pLL, pRL, W, S.tlSelectedAnomalyIdx);
           activeAnomNodes = zAnomNodes;
           leftCurvesHtml = segTheoArea + segGapArea + segTheoLine + segActLine;
@@ -4316,22 +4528,24 @@ container holding the app. Specify either width or maxWidth, and either height o
           leftXhairTag = `
             <line x1="0" y1="${effPTL}" x2="0" y2="${baseYL}" class="tl-xhair" data-tl-seg-xhair="${zoomSeg.segIdx}"/>
             <circle cx="0" cy="0" r="6" class="tl-focus-halo" data-tl-seg-halo="${zoomSeg.segIdx}"/>
-            <circle cx="0" cy="0" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3" class="tl-focus-dot" data-tl-seg-act="${zoomSeg.segIdx}"/>
-            <circle cx="0" cy="0" r="2.7" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.1" class="tl-focus-dot" data-tl-seg-theo="${zoomSeg.segIdx}"/>`;
+            <circle cx="0" cy="0" r="3.2" fill="${gapZoom ? "var(--danger)" : "var(--warn)"}" stroke="var(--surface)" stroke-width="1.3" class="tl-focus-dot" data-tl-seg-act="${zoomSeg.segIdx}"/>
+            ${!gapZoom ? `<circle cx="0" cy="0" r="2.7" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.1" class="tl-focus-dot" data-tl-seg-theo="${zoomSeg.segIdx}"/>` : ""}`;
           if (segList.length >= 2) {
             const rx0 = Math.max(pLR, curveNodes[zoomSeg.anchorK]?.rx ?? pLR);
             const rx1 = Math.min(W - pRR, curveNodes[zoomSeg.actEndK]?.rx ?? pLR);
             segRateSpotHtml = `<rect x="${rx0.toFixed(1)}" y="${pTR}" width="${Math.max(4, rx1 - rx0).toFixed(1)}" height="${plotHR}" rx="2" class="tl-seg-rate-spot"/>`;
           }
         } else {
-          const theoArea = `<path d="${buildCurveAreaPath(theoCumPts, baseYL, effPTL, baseYL)}" fill="url(#${theoGradId})"/>`;
+          const theoArea = gapZoom ? "" : `<path d="${buildCurveAreaPath(theoCumPts, baseYL, effPTL, baseYL)}" fill="url(#${theoGradId})"/>`;
           const gapArea = hasWasteGap ? `<path d="${buildDualGapAreaPath(cumPts, theoCumPts, effPTL, baseYL)}" class="tl-gap-diff-area"/>` : "";
           const theoLine = `<path d="${buildCurveLinePath(theoCumPts, effPTL, baseYL)}" class="tl-theo-line"/>`;
-          const actLine = `<path d="${buildCurveLinePath(cumPts, effPTL, baseYL)}" class="tl-spend-line is-theo-dash" stroke="var(--warn)"/>`;
+          const actLine = `<path d="${buildCurveLinePath(cumPts, effPTL, baseYL)}" class="tl-spend-line is-theo-dash" stroke="${gapZoom ? "var(--danger)" : "var(--warn)"}"/>`;
           const endPt = cumPts[cumPts.length - 1];
           const endTheoPt = theoCumPts[theoCumPts.length - 1];
-          leftPeakMarker = `<circle cx="${endTheoPt.x.toFixed(1)}" cy="${endTheoPt.y.toFixed(1)}" r="2.6" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2"/>
-            <circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`;
+          leftPeakMarker = gapZoom
+            ? `<circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.2" fill="var(--danger)" stroke="var(--surface)" stroke-width="1.3"/>`
+            : `<circle cx="${endTheoPt.x.toFixed(1)}" cy="${endTheoPt.y.toFixed(1)}" r="2.6" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2"/>
+               <circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="3.2" fill="var(--warn)" stroke="var(--surface)" stroke-width="1.3"/>`;
           const cumAnomMarks = curveNodes.filter((n) => n.isAnomaly).map((n) => ({ origIdx: n.origIdx, x: n.cx, y: n.cumY, b: n.b }));
           leftAnomHtml = renderChartAnomalyMarks(cumAnomMarks, tl, baseYL, effPTL, pLL, pRL, W, S.tlSelectedAnomalyIdx);
           leftCurvesHtml = theoArea + gapArea + theoLine + actLine;
@@ -4756,53 +4970,72 @@ container holding the app. Specify either width or maxWidth, and either height o
 
     const leftTitle = leftMode === "theo"
       ? (isSingleSegZoom && segList.length >= 2
-        ? `第${zoomSeg.segIdx + 1}段：实际 vs 理论`
-        : (isSegTheo ? "分段花费：实际 vs 理论" : "累计花费：实际 vs 理论"))
+        ? (gapZoom
+            ? `第${zoomSeg.segIdx + 1}段：${isCap ? "少用差值" : isQuota ? "多烧差值" : "浪费差值"}`
+            : (isCap ? `第${zoomSeg.segIdx + 1}段：应有 vs 实际` : (isQuota ? `第${zoomSeg.segIdx + 1}段：实耗 vs 无损` : `第${zoomSeg.segIdx + 1}段：实际 vs 理论`)))
+        : (isSegTheo
+            ? (gapZoom
+                ? (isCap ? "分段少用差值" : (isQuota ? "分段多烧差值" : "分段浪费差值"))
+                : (isCap ? "分段用量：应有 vs 实际" : (isQuota ? "分段耗池：实耗 vs 无损" : "分段花费：实际 vs 理论")))
+            : (gapZoom
+                ? (isCap ? "累计少用差值" : (isQuota ? "累计多烧差值" : "累计浪费差值"))
+                : (isCap ? "累计用量：应有 vs 实际" : (isQuota ? "累计耗池：实耗 vs 无损" : "累计花费：实际 vs 理论")))))
       : leftMode === "relay"
-        ? (isMultiRelay ? (relayStyle === "lanes" ? "账号接力泳道" : "账号接力阶梯") : "累计花费")
-        : "时段波峰：实际 vs 理论";
-    const rateTitle = tl.metric === "quota"
-      ? "额度消耗速率"
-      : (showWl ? "消耗速率与 5h 水位" : "消耗速率：实际 vs 理论");
+        ? (isMultiRelay ? (relayStyle === "lanes" ? "账号接力泳道" : "账号接力阶梯") : "累计用量")
+        : (isCap ? "时段波峰" : (isQuota ? "时段耗池" : "时段波峰"));
+    const rateTitle = isQuota
+      ? (showWl ? "耗池速率与水位" : "耗池速率")
+      : (showWl ? "速率与 5h 水位" : (isCap ? "产出速率" : "消耗速率"));
     const dispActRaw = isSingleSegZoom && zoomSeg && segList.length >= 2 ? zoomSeg.actTotal : (tl.summary?.total_spend || 0);
     const dispTheoRaw = isSingleSegZoom && zoomSeg && segList.length >= 2 ? zoomSeg.theoTotal : (tl.summary?.theo_total || 0);
     const dispWasteRaw = isSingleSegZoom && zoomSeg && segList.length >= 2 ? zoomSeg.wasteTotal : (tl.summary?.waste_total || 0);
     const totalDisp = fmtTlVal(dispActRaw, tl.metric, tl.token_unit);
     const theoTotalDisp = fmtTlVal(dispTheoRaw, tl.metric, tl.token_unit);
     const wasteDisp = fmtTlVal(dispWasteRaw, tl.metric, tl.token_unit);
-    const showLegendWaste = Number(dispWasteRaw || 0) > 0;
+    const showLegendWaste = Number(dispWasteRaw || 0) > (isQuota ? 1e-4 : 0);
     const avgDisp = fmtTlRate(avgRate, tl.metric, tl.token_unit);
     const theoAvgDisp = fmtTlRate(tl.summary?.theo_avg_rate_per_hour || 0, tl.metric, tl.token_unit);
 
+    const theoBtnLbl = isCap ? "应有vs实际" : (isQuota ? "实耗vs无损" : "实际vs理论");
     const leftModeBtns = [
-      ...(hasTheoSeries ? [["theo", "实际vs理论"]] : []),
+      ...(hasTheoSeries ? [["theo", theoBtnLbl]] : []),
       ["pulse", "时段波峰"],
       ...(canRelay ? [["relay", "账号接力"]] : [])
     ].map(([id, lbl]) => `<button type="button" class="${leftMode === id ? "active" : ""}" data-tl-lmode="${id}">${lbl}</button>`).join("");
 
     const relayStyleBtns = isMultiRelay
-      ? `<span class="tl-mini-seg" title="切换接力呈现：阶梯逐层向上叠加 或 分号独立泳道">
+      ? `<span class="tl-mini-seg" title="接力视图">
           <button type="button" class="${relayStyle === "stack" ? "active" : ""}" data-tl-rstyle="stack">阶梯</button>
           <button type="button" class="${relayStyle === "lanes" ? "active" : ""}" data-tl-rstyle="lanes">泳道</button>
         </span>`
       : "";
 
     const theoStyleBtns = leftMode === "theo" && hasTheoSeries
-      ? `<span class="tl-mini-seg" title="切换对照：分段归零（每轮任务从0独立对比贴合度）或 全程累计">
+      ? `<span class="tl-mini-seg">
           <button type="button" class="${theoStyle === "seg" ? "active" : ""}" data-tl-tstyle="seg">分段</button>
           <button type="button" class="${theoStyle === "cum" ? "active" : ""}" data-tl-tstyle="cum">累计</button>
+        </span>
+        <span class="tl-mini-seg" title="差值放大把两线差距单独铺满 Y 轴；双线原图从 0 同轴对比">
+          <button type="button" class="${gapZoom ? "active" : ""}" data-tl-gzoom="1">差值放大</button>
+          <button type="button" class="${!gapZoom ? "active" : ""}" data-tl-gzoom="0">双线原图</button>
         </span>`
       : "";
 
     const relayCount = relayInfo.handoffs.length;
     const leftLegend = showTheoLeft
-      ? `${theoStyleBtns}<span style="color:var(--warn)">┄ 实际 ${esc(totalDisp)}</span><span style="color:var(--ok)">┄ 理论 ${esc(theoTotalDisp)}</span>${showLegendWaste ? `<span style="color:var(--danger)">+${esc(wasteDisp)}</span>` : ""}`
+      ? (gapZoom
+          ? `${theoStyleBtns}<span style="color:var(--ok)">┄ 基线 0</span><span style="color:var(--danger)">┄ ${isCap ? "少用 -" : isQuota ? "多烧 +" : "多花 +"}${esc(wasteDisp)}</span>`
+          : (isCap
+              ? `${theoStyleBtns}<span style="color:var(--ok)">┄ 应有 ${esc(theoTotalDisp)}</span><span style="color:var(--warn)">┄ 实际 ${esc(totalDisp)}</span>${showLegendWaste ? `<span style="color:var(--danger)">少 -${esc(wasteDisp)}</span>` : ""}`
+              : (isQuota
+                  ? `${theoStyleBtns}<span style="color:var(--warn)">┄ 实耗 ${esc(totalDisp)}</span><span style="color:var(--ok)">┄ 无损 ${esc(theoTotalDisp)}</span>${showLegendWaste ? `<span style="color:var(--danger)">多 +${esc(wasteDisp)}</span>` : ""}`
+                  : `${theoStyleBtns}<span style="color:var(--warn)">┄ 实际 ${esc(totalDisp)}</span><span style="color:var(--ok)">┄ 理论 ${esc(theoTotalDisp)}</span>${showLegendWaste ? `<span style="color:var(--danger)">+${esc(wasteDisp)}</span>` : ""}`)))
       : isMultiRelay
         ? `${relayStyleBtns}<span>${relayCount ? `${relayCount}次交接 · ` : ""}总 ${esc(totalDisp)}</span>`
-        : `<span style="color:var(--warn)">┄ 总累计 ${esc(totalDisp)}</span>`;
+        : `<span style="color:var(--warn)">┄ 累计 ${esc(totalDisp)}</span>`;
 
     const rightToggle = (hasWlData && hasTheoSeries)
-      ? `<span class="tl-mini-seg" title="切换右图：速率对比 或 5h水位线">
+      ? `<span class="tl-mini-seg">
           <button type="button" class="${rightMode === "theo" ? "active" : ""}" data-tl-rmode="theo">速率对比</button>
           <button type="button" class="${rightMode === "wl" ? "active" : ""}" data-tl-rmode="wl">5h水位</button>
         </span>`
@@ -4831,7 +5064,11 @@ container holding the app. Specify either width or maxWidth, and either height o
             </div>
             <span class="tl-chart-legend">
               ${showTheoRight
-                ? `<span style="color:var(--warn)">┄ 均速 ${esc(avgDisp)}</span><span style="color:var(--ok)">┄ 理想 ${esc(theoAvgDisp)}</span>`
+                ? (isCap
+                    ? `<span style="color:var(--ok)">┄ 应达 ${esc(theoAvgDisp)}</span><span style="color:var(--warn)">┄ 实均 ${esc(avgDisp)}</span>`
+                    : (isQuota
+                        ? `<span style="color:var(--warn)">┄ 实速 ${esc(avgDisp)}</span><span style="color:var(--ok)">┄ 无损 ${esc(theoAvgDisp)}</span>`
+                        : `<span style="color:var(--warn)">┄ 均速 ${esc(avgDisp)}</span><span style="color:var(--ok)">┄ 理想 ${esc(theoAvgDisp)}</span>`))
                 : `<span>┄ 均速 ${esc(avgDisp)}</span>`}
             </span>
           </div>
@@ -4858,283 +5095,55 @@ container holding the app. Specify either width or maxWidth, and either height o
       </div>`;
   }
 
-  function renderDailyMatrixView(pmap) {
-    const mat = S.dailyData;
-    const toolBar = `
-      <div class="daily-toolbar">
-        <div class="tl-filters">
-          <div class="seg" title="查看最近天数">
-            ${[7, 14, 30].map((d) => `<button type="button" class="${S.dailyDays === d ? "active" : ""}" data-daily-days="${d}">${d}天</button>`).join("")}
-          </div>
-          <button type="button" class="btn sm" data-daily-expand-all="1">全部展开</button>
-          <button type="button" class="btn sm" data-daily-expand-all="0">全部收起</button>
-        </div>
-        <div class="four-seg-legend">
-          <span><i style="background:#3b82f6"></i>新增In</span>
-          <span><i style="background:#14b8a6"></i>Out</span>
-          <span><i style="background:#10b981"></i>Cache</span>
-          <span><i style="background:#ef4444"></i>浪费</span>
-        </div>
-      </div>`;
 
-    if (S.dailyErr) {
-      return `${toolBar}<div class="tl-empty" style="color:var(--danger)">加载每日明细失败：${esc(maskText(S.dailyErr, pmap))}</div>`;
+  /** Build compact non-duplicate KPI header metadata and micro composition bar. */
+  function buildTimelineKpiExtras(tl, sm, tt) {
+    const empty = { kpi1Meta: "", kpi2Meta: "", kpi3Meta: "", kpi3Bar: "" };
+    if ((tl?.metric !== "tokens" && tl?.metric !== "quota") || Number(tt?.calls || 0) <= 0) return empty;
+    const isCap = isTlCapacityMode(tl);
+    const inT = Math.max(0, Number(tt.input || 0));
+    const wasteIn = Math.max(0, Number(tt.waste_tokens || 0));
+    const theoIn = Math.max(0, Number(tt.theo_input ?? Math.max(0, inT - wasteIn)));
+    const caT = Math.max(0, Number(tt.cache || 0));
+    const outT = Math.max(0, Number(tt.output || 0));
+    const totT = Math.max(0, Number(tt.total || (inT + caT + outT)));
+    const usdV = Number(tt.usd || 0);
+    const calls = Number(tt.calls || 0);
+
+    const kpi1Parts = [usdV > 0 ? esc(fmtUsd(usdV)) : "", calls > 0 ? `${calls}次` : ""].filter(Boolean);
+    const kpi1Meta = kpi1Parts.length ? `<span class="tl-kpi-meta">${kpi1Parts.join(" · ")}</span>` : "";
+
+    const qPct = Number(sm.covered_quota_5h_pct || sm.quota_spent_5h_pct || 0);
+    const totCycle = Number(sm.total_tokens_per_full_cycle || 0);
+    const theoCycle = isCap ? Number(sm.theo_tokens_per_full_cycle || 0) : 0;
+    const usdCycle = Number(sm.usd_per_full_cycle || 0);
+    const callsCycle = Number(sm.calls_per_full_cycle || 0);
+    const famCnt = Number(sm.scope_family_count || 0);
+
+    let kpi2Text = "";
+    if (qPct >= 3 && tl.metric === "tokens") {
+      const cyclePart = totCycle > 0 ? ` · 单轮${esc(fmtTokens(totCycle))}` : "";
+      const cycleTip = totCycle > 0
+        ? `实耗 5h池 ${Math.round(qPct)}% · 单轮 ${fmtTokens(totCycle)}${theoCycle > totCycle ? ` / 应有 ${fmtTokens(theoCycle)}` : ""}${usdCycle > 0 ? ` · ${fmtUsd(usdCycle)}` : ""}${callsCycle > 0 ? ` · ${Math.round(callsCycle)}次` : ""}`
+        : `实耗 5h池 ${Math.round(qPct)}%`;
+      kpi2Text = `<span class="tl-kpi-meta" data-tip="${esc(cycleTip)}"><strong>5h池 ${Math.round(qPct)}%</strong>${cyclePart}</span>`;
+    } else if (calls > 0) {
+      kpi2Text = `<span class="tl-kpi-meta">均 ${esc(fmtTokens(Math.round(totT / Math.max(1, calls))))}/次</span>`;
     }
-    if (!mat) {
-      return `${toolBar}<div class="tl-empty">${S.dailyLoading ? "正在汇总各账号每日明细…" : "暂无每日汇总数据"}</div>`;
-    }
-
-    const acctChoices = S.acctList.map((a) => ({
-      email: a.email,
-      name: pubName(a.email, a.display_name, pmap)
-    }));
-    const claimOptions = acctChoices.map((a) => (
-      `<option value="${esc(a.email)}" ${S.claimTargetEmail === a.email ? "selected" : ""}>${esc(a.name)}</option>`
-    )).join("");
-
-    const renderDayListHtml = (days, acctKey, isUnattrRow) => {
-      if (!days?.length && !isUnattrRow) {
-        return `<div class="daily-days-body"><div class="tl-empty" style="padding:10px 6px">近 ${S.dailyDays} 天暂无消耗记录</div></div>`;
-      }
-      const rowsHtml = (days || []).map((d) => {
-        const hitDiff = Number(d.theo_hit_pct || 0) - Number(d.hit_pct || 0);
-        const modHtml = (d.top_models || []).map((m) => (
-          `<span class="daily-mod-chip">${esc(m.model)} ${fmtTokens(m.fresh)}</span>`
-        )).join("");
-        const causeHtml = (d.top_causes || []).slice(0, 1).map((c) => (
-          `<span class="daily-mod-chip" style="color:var(--danger)">${esc(c.label)} +${fmtUsd(c.waste_usd)}</span>`
-        )).join("");
-        const wastePill = Number(d.waste_usd || 0) > 0
-          ? `<span class="daily-waste-tag">浪费 +${esc(fmtUsd(d.waste_usd))} (+${esc(fmtTokens(d.waste_tokens))})</span>`
-          : `<span class="daily-ok-tag">缓存健康</span>`;
-        return `
-          <div class="daily-day-row">
-            <div class="daily-day-top">
-              <span class="daily-day-date">${esc(d.date)} · ${d.calls}次 · ${d.conv_count}会话</span>
-              <div class="daily-day-stats">
-                <span>Fresh <strong>${esc(fmtTokens(d.fresh))}</strong> (含缓存 ${esc(fmtTokens(d.total))})</span>
-                <span>实际 <strong>${esc(fmtUsd(d.usd))}</strong> / 理论 <strong>${esc(fmtUsd(d.theo_usd))}</strong></span>
-                <span>命中 ${Number(d.hit_pct || 0).toFixed(1)}%${hitDiff > 0.3 ? `→${Number(d.theo_hit_pct || 0).toFixed(1)}%` : ""}</span>
-                ${wastePill}
-              </div>
-            </div>
-            ${renderFourSegBar(d)}
-            <div class="daily-day-sub">
-              <div class="daily-mod-chips">${modHtml}${causeHtml}</div>
-              ${d.top_conv ? `<button type="button" class="tl-mini-pill" data-jump-gaps-scope="${esc(acctKey)}" data-jump-gaps-cid="${esc(d.top_conv.cid)}">查看差距对话 →</button>` : ""}
-            </div>
-          </div>`;
-      }).join("");
-
-      let claimHtml = "";
-      if (isUnattrRow && (mat.unattributed_cids || []).length && acctChoices.length) {
-        const cids = mat.unattributed_cids;
-        const previewItems = cids.slice(0, 5).map((u) => `
-          <div class="daily-claim-row">
-            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(safeConvTitle(u.cid, u.title, pmap))} · ${fmtTokens(u.fresh)} (${fmtUsd(u.usd)})</span>
-            <button type="button" class="btn sm" data-claim-cid="${esc(u.cid)}" ${S.claimingBusy ? "disabled" : ""}>归入所选账号</button>
-          </div>`).join("");
-        claimHtml = `
-          <div class="daily-claim-box">
-            <div class="daily-claim-row">
-              <span><strong>未归属历史认领</strong>（共 ${cids.length} 个旧会话无法仅凭时间戳确定账号）：</span>
-              <div class="tl-filters">
-                <select class="qm-select" id="daily-claim-acct">${claimOptions}</select>
-                <button type="button" class="btn sm accent-cta" id="btn-claim-all-unattr" ${S.claimingBusy ? "disabled" : ""}>一键全部认领 (${cids.length})</button>
-              </div>
-            </div>
-            ${previewItems}
-          </div>`;
-      }
-      return `<div class="daily-days-body">${rowsHtml}${claimHtml}</div>`;
-    };
-
-    const allCards = [mat.fleet, ...(mat.accounts || [])].filter(Boolean);
-    const cardsHtml = allCards.map((row) => {
-      const key = row.key;
-      const isFleet = Boolean(row.is_fleet);
-      const isUn = Boolean(row.is_unattributed);
-      const expanded = S.dailyExpandedKeys.has(key);
-      const tot = row.totals || {};
-      const col = isFleet ? "var(--accent)" : tlColorVar(row.color_idx, isUn);
-      const dispName = isFleet ? "全部账号合并" : (isUn ? "未归属历史" : pubName(row.email, row.display_name, pmap));
-      const wasteBadge = Number(tot.waste_usd || 0) > 0
-        ? `<span class="daily-waste-tag">浪费 +${esc(fmtUsd(tot.waste_usd))}</span>`
-        : (Number(tot.calls || 0) > 0 ? `<span class="daily-ok-tag">Hit ${Number(tot.hit_pct || 0).toFixed(1)}%</span>` : "");
-
-      return `
-        <div class="daily-acct-card ${isFleet ? "is-fleet" : ""}">
-          <button type="button" class="daily-acct-hd" data-daily-toggle="${esc(key)}">
-            <div class="daily-acct-l">
-              <span class="tl-scope-dot" style="background:${col}"></span>
-              <span class="daily-acct-name">${esc(dispName)}</span>
-              ${row.is_current ? `<span class="tl-cur-tag">在线</span>` : ""}
-              ${wasteBadge}
-            </div>
-            <div class="daily-acct-metrics">
-              <span>Fresh <strong>${esc(fmtTokens(tot.fresh || 0))}</strong></span>
-              <span>实际 <strong>${esc(fmtUsd(tot.usd || 0))}</strong> / 理论 <strong>${esc(fmtUsd(tot.theo_usd || 0))}</strong></span>
-              <span>${row.days?.length || 0} 天</span>
-              ${ico(expanded ? "chevUp" : "chevDown", 12)}
-            </div>
-          </button>
-          ${expanded ? renderDayListHtml(row.days, key, isUn) : ""}
-        </div>`;
-    }).join("");
-
-    return `${toolBar}<div class="daily-list">${cardsHtml}</div>`;
-  }
-
-  function renderStepSparklineSvg(steps) {
-    if (!steps?.length) return `<div class="tl-empty" style="padding:8px">无步骤级记录</div>`;
-    const W = 480, H = 68, pL = 6, pR = 6, pT = 8, pB = 10;
-    const plotW = W - pL - pR;
-    const plotH = H - pT - pB;
-    const baseY = pT + plotH;
-    const n = steps.length;
-    const maxVal = Math.max(1000, ...steps.map((s) => Number(s.in_t || 0) + Number(s.out_t || 0)));
-    const ptsAct = steps.map((s, i) => ({
-      x: n === 1 ? (pL + plotW / 2) : (pL + (i / (n - 1)) * plotW),
-      y: baseY - Math.min(1, (Number(s.in_t || 0) + Number(s.out_t || 0)) / maxVal) * plotH
-    }));
-    const ptsTheo = steps.map((s, i) => ({
-      x: ptsAct[i].x,
-      y: baseY - Math.min(1, (Number(s.theo_in || 0) + Number(s.out_t || 0)) / maxVal) * plotH
-    }));
-    const linePath = (pts) => pts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-    const gapPoly = n >= 2
-      ? `${linePath(ptsAct)} ${[...ptsTheo].reverse().map((p) => `L ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")} Z`
+    const famBadge = (tl.scope !== "all" && famCnt === 1)
+      ? `<span class="tl-fam-badge is-warn" data-tip="该账号服务端仅下发 1 个模型家族 (Gemini 4 Hydrogen)，单轮 5h 额度池容量通常明显低于多家族账号">仅1家族</span>`
       : "";
-    const spikes = steps.map((s, i) => {
-      if (!s.is_spike && Number(s.waste_in || 0) < 10000) return "";
-      const p = ptsAct[i];
-      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${s.is_spike ? 3.2 : 2.3}" fill="var(--danger)" stroke="var(--surface)" stroke-width="0.9"/>`;
-    }).join("");
-    return `
-      <svg class="gap-spark-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="步骤级实际vs理论曲线">
-        <line x1="${pL}" y1="${baseY}" x2="${W - pR}" y2="${baseY}" class="tl-axis-line"/>
-        ${gapPoly ? `<path d="${gapPoly}" class="tl-gap-diff-area"/>` : ""}
-        ${n >= 2 ? `<path d="${linePath(ptsTheo)}" class="tl-theo-line"/>` : `<circle cx="${ptsTheo[0].x.toFixed(1)}" cy="${ptsTheo[0].y.toFixed(1)}" r="2.5" fill="var(--ok)"/>`}
-        ${n >= 2 ? `<path d="${linePath(ptsAct)}" class="tl-spend-line" stroke="var(--warn)"/>` : `<circle cx="${ptsAct[0].x.toFixed(1)}" cy="${ptsAct[0].y.toFixed(1)}" r="2.5" fill="var(--warn)"/>`}
-        ${spikes}
-      </svg>`;
-  }
+    const kpi2Meta = (kpi2Text || famBadge) ? `<span class="tl-kpi-meta-group">${kpi2Text}${famBadge}</span>` : "";
 
-  function renderGapsLeaderboardView(pmap) {
-    const rep = S.gapsData;
-    const causeFilters = [
-      ["all", "全部"],
-      ["hard_anomalies", "真实异常≤5m"],
-      ["model_switch", "模型切换"],
-      ["idle_ttl_300s", "5m-1h闲置"],
-      ["boundary_cut", "边界重切"],
-      ["cold_reload", "冷重装"],
-      ["cache_evict", "高频驱逐"]
-    ];
-    const bar = `
-      <div class="daily-toolbar">
-        <div class="tl-filters">
-          <div class="seg" title="扫描对话时间范围">
-            ${[["24h", "24h"], ["7d", "7d"], ["30d", "30d"], ["all", "全部"]].map(([rk, lbl]) => (
-              `<button type="button" class="${S.gapsRangeKey === rk ? "active" : ""}" data-gaps-range="${rk}">${lbl}</button>`
-            )).join("")}
-          </div>
-          <div class="seg" title="按根因筛选异常对话">
-            ${causeFilters.map(([ck, lbl]) => (
-              `<button type="button" class="${S.gapsCauseFilter === ck ? "active" : ""}" data-gaps-cause="${ck}">${lbl}</button>`
-            )).join("")}
-          </div>
-        </div>
-      </div>`;
+    const kpi3Tip = `健康In ${fmtTokens(theoIn)} · 掉缓存 +${fmtTokens(wasteIn)} · Cache ${fmtTokens(caT)} · Out ${fmtTokens(outT)}`;
+    const kpi3Meta = (wasteIn > 0 || outT > 0)
+      ? `<span class="tl-kpi-meta" data-tip="${esc(kpi3Tip)}">${wasteIn > 0 ? `<span style="color:var(--danger)">漏+${esc(fmtTokens(wasteIn))}</span> · ` : ""}Out ${esc(fmtTokens(outT))}</span>`
+      : "";
+    const kpi3Bar = totT > 0
+      ? `<div class="tl-kpi-bar" title="${esc(kpi3Tip)}">${renderFourSegBar({ input: inT, theo_input: theoIn, output: outT, cache: caT, waste_tokens: wasteIn })}</div>`
+      : "";
 
-    if (S.gapsErr) {
-      return `${bar}<div class="tl-empty" style="color:var(--danger)">加载差距榜失败：${esc(maskText(S.gapsErr, pmap))}</div>`;
-    }
-    if (!rep) {
-      return `${bar}<div class="tl-empty">${S.gapsLoading ? "正在分析各对话缓存差距与 Prompt…" : "暂无分析数据"}</div>`;
-    }
-    const convs = rep.conversations || [];
-    if (!convs.length) {
-      return `${bar}<div class="tl-empty">当前筛选条件内未发现明显缓存浪费对话</div>`;
-    }
-
-    const summaryLine = `
-      <div class="tl-insight-bar">
-        <span class="tl-insight-lead"><span class="tl-insight-dot" style="background:var(--danger)"></span><span>共分析 <strong>${rep.total_conversations}</strong> 个对话 · 总实际 <strong>${esc(fmtUsd(rep.total_act_usd))}</strong> · 总缓存浪费 <strong style="color:var(--danger)">+${esc(fmtUsd(rep.total_waste_usd))}</strong> (+${esc(fmtTokens(rep.total_waste_tokens))})</span></span>
-        <span class="tl-insight-chips"><span class="tl-insight-chip">点击任意对话展开步骤曲线与 Prompt</span></span>
-      </div>`;
-
-    const acctOptionsFor = (curKey) => [
-      `<option value="__clear__" ${curKey === "__unattributed__" ? "selected" : ""}>自动归属</option>`,
-      ...S.acctList.map((a) => `<option value="${esc(a.email)}" ${curKey === a.email ? "selected" : ""}>${esc(pubName(a.email, a.display_name, pmap))}</option>`)
-    ].join("");
-
-    const cardsHtml = convs.map((c, idx) => {
-      const isOpen = S.gapsSelectedCid === c.cid;
-      const acctDisp = c.is_unattributed ? "未归属" : pubName(c.account_key, c.account_name, pmap);
-      const col = tlColorVar(c.account_color_idx, c.is_unattributed);
-      const detail = isOpen ? S.gapsDetailCache[c.cid] : null;
-      let detailHtml = "";
-      if (isOpen) {
-        if (S.gapsDetailLoadingCid === c.cid && !detail) {
-          detailHtml = `<div class="gap-detail"><div class="tl-empty" style="padding:10px">正在提取步骤曲线与涉及 Prompt…</div></div>`;
-        } else if (detail) {
-          const ov = detail.overview || {};
-          const prompts = detail.prompts || [];
-          const sortedPrompts = [...prompts].sort((a, b) => (b.waste_in - a.waste_in) || (a.prompt_idx - b.prompt_idx));
-          const promptCardsHtml = sortedPrompts.slice(0, 12).map((p) => {
-            const pCauses = Object.entries(p.causes || {})
-              .sort((x, y) => y[1] - x[1])
-              .slice(0, 2)
-              .map(([ck]) => `<span class="daily-mod-chip" style="color:var(--danger)">${esc(causeLabel(ck))}</span>`)
-              .join("");
-            return `
-              <div class="prompt-card ${p.waste_in > 0 ? "has-waste" : ""}">
-                <div class="prompt-card-hd">
-                  <span>第 ${p.prompt_idx + 1} 轮 · ${esc(fmtTime(p.ts_ms))} · ${p.calls}次调用</span>
-                  <span>${p.waste_in > 0 ? `<strong style="color:var(--danger)">浪费 +${esc(fmtTokens(p.waste_in))} (${esc(fmtUsd(p.waste_usd))})</strong>` : `<span style="color:var(--ok)">无额外浪费</span>`} ${pCauses}</span>
-                </div>
-                <div class="prompt-card-txt">${esc(safePromptText(p.text, pmap))}</div>
-              </div>`;
-          }).join("") || `<div class="tl-empty" style="padding:8px">未提取到用户输入记录</div>`;
-
-          detailHtml = `
-            <div class="gap-detail">
-              <div class="gap-spark-box">
-                <div class="daily-day-sub">
-                  <span>步骤级 Fresh 走势（<strong style="color:var(--warn)">实线 实际</strong> vs <strong style="color:var(--ok)">绿虚线 理论命中</strong> · 峰值突发 ${Number(ov.max_mult || 1).toFixed(1)}x）</span>
-                  <span>共 ${detail.steps?.length || 0} 步</span>
-                </div>
-                ${renderStepSparklineSvg(detail.steps || [])}
-              </div>
-              <div class="prompt-list">${promptCardsHtml}</div>
-            </div>`;
-        }
-      }
-
-      return `
-        <div class="gap-card ${isOpen ? "is-open" : ""}">
-          <div class="gap-hd" data-gap-cid="${esc(c.cid)}">
-            <div class="gap-title-row">
-              <div class="gap-title-l">
-                <span class="gap-rank">#${idx + 1}</span>
-                <span class="gap-title">${esc(safeConvTitle(c.cid, c.title, pmap))}</span>
-              </div>
-              <div class="tl-filters">
-                <span class="tl-scope-pill" style="height:22px;padding:0 7px;font-size:10.5px"><span class="tl-scope-dot" style="background:${col}"></span>${esc(acctDisp)}</span>
-                <select class="qm-select" style="height:22px;font-size:10.5px" data-gap-assign-cid="${esc(c.cid)}" title="重新归属或认领该对话账号">${acctOptionsFor(c.account_key)}</select>
-              </div>
-            </div>
-            <div class="gap-meta-row">
-              <span>${c.calls}次 · ${esc(fmtTime(c.last_ts_ms))} · 命中 ${Number(c.hit_pct || 0).toFixed(1)}%→<strong>${Number(c.theo_hit_pct || 0).toFixed(1)}%</strong></span>
-              <span>实际 <strong>${esc(fmtUsd(c.act_usd))}</strong> / 理论 <strong>${esc(fmtUsd(c.theo_usd))}</strong> · ${c.waste_tokens > 0 ? `<span class="daily-waste-tag">+${esc(fmtUsd(c.waste_usd))} (+${esc(fmtTokens(c.waste_tokens))})</span>` : `<span class="daily-ok-tag">健康</span>`} ${c.primary_cause ? `<span class="daily-mod-chip">${esc(c.primary_cause_label)}</span>` : ""} ${Number(c.max_mult || 1) >= 1.8 ? `<span class="daily-mod-chip" style="color:var(--warn)">${c.max_mult}x突发</span>` : ""}</span>
-            </div>
-          </div>
-          ${detailHtml}
-        </div>`;
-    }).join("");
-
-    return `${bar}${summaryLine}<div class="gaps-list">${cardsHtml}</div>`;
+    return { kpi1Meta, kpi2Meta, kpi3Meta, kpi3Bar };
   }
 
   function renderTimelineSection(snap, sorted, now, pmap) {
@@ -5146,7 +5155,7 @@ container holding the app. Specify either width or maxWidth, and either height o
             <div class="tl-head-left">
               <span class="tl-title-ico">${ico("chart", 15)}</span>
               <span class="mx-title">消耗与速率时间线</span>
-              <span class="tl-sub">支持单/全账号双曲线对照、每日明细及缓存差距 Prompt 取证</span>
+              <span class="tl-sub">实际 vs 满缓存应有 · 差值放大对照</span>
             </div>
             <div class="tl-head-right">
               <button type="button" class="tl-toggle-btn" id="btn-tl-toggle">展开时间线 ${ico("chevDown", 12)}</button>
@@ -5181,49 +5190,76 @@ container holding the app. Specify either width or maxWidth, and either height o
     ].join("");
 
     const sm = tl?.summary || {};
-    const missBadge = Number(sm.miss_events || 0) > 0 ? `<span class="tl-subtab-badge">${sm.miss_events}</span>` : "";
-    const unattrBadge = Number(sm.unattributed_cids_count || 0) > 0 ? `<span class="tl-subtab-badge">${sm.unattributed_cids_count}</span>` : "";
-
     const curKindKey = S.timelineMetric === "quota" ? "quota" : `tokens:${S.timelineTokenUnit}`;
-    const isDayOn = S.timelineGranularity === "day" || S.timelineRange === "14d" || S.timelineRange === "30d";
-    const dayToggleHtml = (S.timelineSubtab === "curves" && S.timelineMetric === "tokens" && S.timelineRange !== "14d" && S.timelineRange !== "30d")
-      ? `<button type="button" class="tl-mini-pill ${isDayOn ? "active" : ""}" data-tl-day="1" title="按自然日统计柱点">按天</button>`
+    const showDayToggle = tlDayToggleAllowed();
+    const isDayOn = S.timelineGranularity === "day";
+    const dayToggleHtml = showDayToggle
+      ? `<button type="button" class="tl-seg-day ${isDayOn ? "active" : ""}" data-tl-day="1" title="按自然日聚合柱点">按天</button>`
       : "";
 
     let bodyHtml = "";
-    if (S.timelineSubtab === "daily") {
-      bodyHtml = renderDailyMatrixView(pmap);
-    } else if (S.timelineSubtab === "gaps") {
-      bodyHtml = renderGapsLeaderboardView(pmap);
-    } else if (S.timelineErr) {
+    if (S.timelineErr) {
       bodyHtml = `<div class="tl-empty" style="color:var(--danger)">加载失败：${esc(maskText(S.timelineErr, pmap))}</div>`;
     } else if (!tl) {
       bodyHtml = `<div class="tl-empty">正在聚合时间线数据…</div>`;
     } else {
       const tt = sm.token_totals || {};
-      const hasWaste = tl.metric === "tokens" && Number(sm.waste_total || 0) > 0 && tl.token_unit !== "total";
-      const totalSub = tl.metric === "quota"
-        ? `约 ${(Number(sm.total_spend || 0) / 100).toFixed(2)} 个 5h 满池`
-        : hasWaste
-          ? `<span class="kpi-theo">理论 ${esc(fmtTlVal(sm.theo_total || 0, tl.metric, tl.token_unit))}</span> · <span class="kpi-waste">多花 +${esc(fmtTlVal(sm.waste_total, tl.metric, tl.token_unit))} (${Number(sm.waste_pct || 0).toFixed(0)}%)</span>`
-          : `In ${esc(fmtTokens(tt.input || 0))} · Out ${esc(fmtTokens(tt.output || 0))} · ${esc(fmtUsd(tt.usd || 0))}`;
+      const isCap = isTlCapacityMode(tl);
+      const isQuota = tl.metric === "quota";
+      const hasTheo = hasTlTheoSeries(tl);
+      const hasWaste = hasTheo && Number(sm.waste_total || 0) > (isQuota ? 1e-4 : 0);
+      const kpi1Lbl = isQuota
+        ? "5h 实耗"
+        : (isCap
+            ? "实际总量"
+            : (tl.token_unit === "usd" ? "等效花销" : "新增 (In+Out)"));
+      const totalSub = isCap
+        ? (hasWaste
+            ? `<span class="kpi-theo">应有 ${esc(fmtTlVal(sm.theo_total || 0, tl.metric, tl.token_unit))}</span> · <span class="kpi-waste">少 -${esc(fmtTlVal(sm.waste_total, tl.metric, tl.token_unit))} (${Number(sm.waste_pct || 0).toFixed(0)}%)</span>`
+            : `<span class="kpi-theo">无损</span> · Cache ${esc(fmtTokens(tt.cache || 0))} · Out ${esc(fmtTokens(tt.output || 0))}`)
+        : (isQuota
+            ? (hasWaste
+                ? `<span class="kpi-theo">无损 ${esc(fmtTlVal(sm.theo_total || 0, tl.metric, tl.token_unit))}</span> · <span class="kpi-waste">多耗 +${esc(fmtTlVal(sm.waste_total, tl.metric, tl.token_unit))} (${Number(sm.waste_pct || 0).toFixed(0)}%)</span>`
+                : `约 ${(Number(sm.total_spend || 0) / 100).toFixed(2)} 轮 5h池`)
+            : (hasWaste
+                ? `<span class="kpi-theo">理论 ${esc(fmtTlVal(sm.theo_total || 0, tl.metric, tl.token_unit))}</span> · <span class="kpi-waste">多花 +${esc(fmtTlVal(sm.waste_total, tl.metric, tl.token_unit))} (${Number(sm.waste_pct || 0).toFixed(0)}%)</span>`
+                : `In ${esc(fmtTokens(tt.input || 0))} · Cache ${esc(fmtTokens(tt.cache || 0))} · Out ${esc(fmtTokens(tt.output || 0))}`));
 
+      const kpi2Lbl = isCap ? "产出速率" : "平均速率";
       const avgSub = hasWaste && Number(sm.theo_avg_rate_per_hour || 0) > 0
-        ? `理想 ${fmtTlRate(sm.theo_avg_rate_per_hour, tl.metric, tl.token_unit)} · 峰值 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)}`
-        : `峰值 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)} · ${fmtTlRatePerMin(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit)}`;
+        ? (isCap
+            ? `应达 ${fmtTlRate(sm.theo_avg_rate_per_hour, tl.metric, tl.token_unit)} · 峰 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)}`
+            : (isQuota
+                ? `无损 ${fmtTlRate(sm.theo_avg_rate_per_hour, tl.metric, tl.token_unit)} · 峰 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)}`
+                : `理想 ${fmtTlRate(sm.theo_avg_rate_per_hour, tl.metric, tl.token_unit)} · 峰 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)}`))
+        : `峰 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)} · ${fmtTlRatePerMin(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit)}`;
 
       const activeDurStr = fmtDurationSec(sm.active_duration_sec || 0);
-      let kpi3Lbl = "缓存命中效率";
+      let kpi3Lbl = isCap ? "兑现与命中" : "缓存命中";
       let kpi3Val = Number(sm.cache_hit_pct || 0) > 0 ? `Cache ${Number(sm.cache_hit_pct).toFixed(1)}%` : `${tt.calls || 0} 次调用`;
-      let kpi3Sub = Number(sm.miss_events || 0) > 0
-        ? `理论应达 ${Number(sm.theo_cache_hit_pct || 0).toFixed(1)}% · 异常 ${sm.miss_events} 次`
-        : (Number(sm.tokens_per_full_cycle || 0) > 0
-            ? `单轮 5h 约 ${fmtTlVal(sm.tokens_per_full_cycle, tl.metric, tl.token_unit)}`
-            : `活跃 ${activeDurStr} · 均 ${fmtTokens(sm.avg_tokens_per_call || 0)}/次`);
-      if (tl.metric === "quota") {
-        kpi3Lbl = "活跃时长与峰值";
-        kpi3Val = fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit);
-        kpi3Sub = `活跃 ${activeDurStr} · 接力 ${sm.account_handoffs || 0} 次`;
+      let kpi3Sub = isCap
+        ? (hasWaste
+            ? `兑现 ${Number(sm.realization_pct ?? 100).toFixed(1)}% · 异常 ${sm.miss_events || 0}次`
+            : (Number(sm.tokens_per_full_cycle || 0) > 0
+                ? `单轮约 ${fmtTlVal(sm.tokens_per_full_cycle, tl.metric, tl.token_unit)}`
+                : `活跃 ${activeDurStr} · ${tt.calls || 0}次`))
+        : (Number(sm.miss_events || 0) > 0
+            ? `应达 ${Number(sm.theo_cache_hit_pct || 0).toFixed(1)}% · 异常 ${sm.miss_events}次`
+            : (Number(sm.tokens_per_full_cycle || 0) > 0
+                ? `单轮约 ${fmtTlVal(sm.tokens_per_full_cycle, tl.metric, tl.token_unit)}`
+                : `活跃 ${activeDurStr} · 均 ${fmtTokens(sm.avg_tokens_per_call || 0)}/次`));
+      if (isQuota) {
+        if (Number(sm.cache_hit_pct || 0) > 0) {
+          kpi3Lbl = "命中与峰值";
+          kpi3Val = `Cache ${Number(sm.cache_hit_pct).toFixed(1)}%`;
+          kpi3Sub = hasWaste
+            ? `理论 ${Number(sm.theo_cache_hit_pct || 0).toFixed(1)}% · 峰 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)}`
+            : `峰 ${fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit)} · 接力 ${sm.account_handoffs || 0}次`;
+        } else {
+          kpi3Lbl = "活跃与峰值";
+          kpi3Val = fmtTlRate(sm.peak_rate_per_hour || 0, tl.metric, tl.token_unit);
+          kpi3Sub = `活跃 ${activeDurStr} · 接力 ${sm.account_handoffs || 0}次`;
+        }
       }
 
       let kpi4Html = "";
@@ -5244,7 +5280,10 @@ container holding the app. Specify either width or maxWidth, and either height o
           const col = m ? m.color : tlColorVar(sh.color_idx, sh.is_unattributed);
           const lbl = m ? m.name : pubName(sh.email, sh.display_name, pmap);
           const sid = m ? m.spotId : (sh.is_unattributed ? "un" : "");
-          return `<div class="tl-share-seg" ${sid ? `data-relay-acct="${esc(sid)}"` : ""} style="width:${Math.max(0.5, sh.pct)}%;background:${col}" data-tip="${esc(lbl + " · " + fmtTlVal(sh.value, tl.metric, tl.token_unit) + " (" + sh.pct + "%)")}"></div>`;
+          const extraTip = Number(sh.calls || 0) > 0
+            ? ` · 含缓 ${fmtTokens(sh.total_tokens || 0)} · ${fmtUsd(sh.usd || 0)}${Number(sh.quota_spent_5h_pct || 0) >= 3 ? ` · 耗5h池${Math.round(sh.quota_spent_5h_pct)}%` : ""}`
+            : "";
+          return `<div class="tl-share-seg" ${sid ? `data-relay-acct="${esc(sid)}"` : ""} style="width:${Math.max(0.5, sh.pct)}%;background:${col}" data-tip="${esc(lbl + " · " + fmtTlVal(sh.value, tl.metric, tl.token_unit) + " (" + sh.pct + "%)" + extraTip)}"></div>`;
         }).join("");
 
         const chips = shares.map((sh) => {
@@ -5254,11 +5293,27 @@ container holding the app. Specify either width or maxWidth, and either height o
           const sid = m ? m.spotId : (sh.is_unattributed ? "un" : "");
           const aIdx = m ? m.acctIdx : -1;
           const clickable = !sh.is_unattributed && aIdx >= 0;
-          return `<button type="button" class="tl-share-chip" ${sid ? `data-relay-acct="${esc(sid)}"` : ""} ${clickable ? `data-tl-scope-idx="${aIdx}"` : `data-tl-subtab="daily"`}>
+          const hasRich = tl.metric === "tokens" && Number(sh.calls || 0) > 0;
+          const chipExtra = hasRich
+            ? (tl.token_unit === "fresh" && Number(sh.total_tokens || 0) > 0
+                ? ` · 含缓${fmtTokens(sh.total_tokens)} · ${fmtUsd(sh.usd || 0)}`
+                : (tl.token_unit !== "usd" && Number(sh.usd || 0) > 0 ? ` · ${fmtUsd(sh.usd)}` : ""))
+            : "";
+          const famChip = !sh.is_unattributed && Number(sh.family_count || 0) === 1
+            ? `<span class="tl-share-fam">1家族</span>`
+            : "";
+          const chipTip = hasRich
+            ? `${lbl} · 新增 ${fmtTokens(sh.fresh_tokens || 0)} · 含缓存 ${fmtTokens(sh.total_tokens || 0)} · 等效 ${fmtUsd(sh.usd || 0)} · Cache ${Number(sh.cache_hit_pct || 0).toFixed(1)}%${Number(sh.quota_spent_5h_pct || 0) >= 3 ? ` · 已耗5h池 ${Math.round(sh.quota_spent_5h_pct)}%` : ""}${Number(sh.family_count || 0) > 0 ? ` · ${sh.family_count}模型家族` : ""}`
+            : "";
+          const innerChip = `
             <span class="tl-scope-dot" style="background:${col}"></span>
             <span class="tl-share-chip-name">${esc(lbl)}</span>
             <span>${sh.pct}%</span>
-          </button>`;
+            ${chipExtra ? `<span class="tl-share-meta">${esc(chipExtra)}</span>` : ""}
+            ${famChip}`;
+          return clickable
+            ? `<button type="button" class="tl-share-chip" ${sid ? `data-relay-acct="${esc(sid)}"` : ""} data-tl-scope-idx="${aIdx}"${chipTip ? ` data-tip="${esc(chipTip)}"` : ""}>${innerChip}</button>`
+            : `<span class="tl-share-chip" style="cursor:default;opacity:0.85" ${sid ? `data-relay-acct="${esc(sid)}"` : ""}${chipTip ? ` data-tip="${esc(chipTip)}"` : ""}>${innerChip}</span>`;
         }).join("");
 
         sharesHtml = `
@@ -5268,62 +5323,80 @@ container holding the app. Specify either width or maxWidth, and either height o
           </div>`;
       }
 
+      const kpiExtras = buildTimelineKpiExtras(tl, sm, tt);
       const chartsHtml = renderTimelineCharts(tl, pmap);
+      const hasHoverActive = Number.isInteger(S.timelineHoverIdx) && S.timelineHoverIdx >= 0 && Boolean((tl.buckets || [])[S.timelineHoverIdx]);
       bodyHtml = `
         <div class="tl-kpis${tl.metric === "tokens" ? " is-3" : ""}">
           <div class="tl-kpi">
-            <span class="tl-kpi-lbl">${tl.metric === "quota" ? "累计额度消耗" : "实际消耗总量"}</span>
+            <div class="tl-kpi-hd">
+              <span class="tl-kpi-lbl">${esc(kpi1Lbl)}</span>
+              ${kpiExtras.kpi1Meta}
+            </div>
             <span class="tl-kpi-val">${esc(fmtTlVal(sm.total_spend || 0, tl.metric, tl.token_unit))}</span>
             <span class="tl-kpi-sub">${totalSub}</span>
           </div>
           <div class="tl-kpi">
-            <span class="tl-kpi-lbl">活跃平均速率</span>
+            <div class="tl-kpi-hd">
+              <span class="tl-kpi-lbl">${esc(kpi2Lbl)}</span>
+              ${kpiExtras.kpi2Meta}
+            </div>
             <span class="tl-kpi-val">${esc(fmtTlRate(sm.avg_rate_per_hour || 0, tl.metric, tl.token_unit))}</span>
             <span class="tl-kpi-sub">${esc(avgSub)}</span>
           </div>
-          <div class="tl-kpi">
-            <span class="tl-kpi-lbl">${esc(kpi3Lbl)}</span>
+          <div class="tl-kpi${kpiExtras.kpi3Bar ? " has-bar" : ""}">
+            <div class="tl-kpi-hd">
+              <span class="tl-kpi-lbl">${esc(kpi3Lbl)}</span>
+              ${kpiExtras.kpi3Meta}
+            </div>
             <span class="tl-kpi-val">${esc(kpi3Val)}</span>
             <span class="tl-kpi-sub">${esc(kpi3Sub)}</span>
+            ${kpiExtras.kpi3Bar}
           </div>
           ${kpi4Html}
         </div>
         ${sharesHtml}
-        <div class="tl-hover-bar" id="tl-hover-readout">${renderHoverReadoutHtml(tl, S.timelineHoverIdx, pmap)}</div>
-        ${chartsHtml}`;
+        <div class="tl-charts-stage">
+          <div class="tl-hover-bar ${hasHoverActive ? "is-active" : ""}" id="tl-hover-readout">${renderHoverReadoutHtml(tl, S.timelineHoverIdx, pmap)}</div>
+          ${chartsHtml}
+        </div>`;
     }
+
+    const rangeSegHtml = `
+      <div class="seg tl-time-seg" title="时间范围与聚合粒度">
+        ${["1h", "6h", "24h", "7d", "14d", "30d"].map((rk) => (
+          `<button type="button" class="${S.timelineRange === rk ? "active" : ""}" data-tl-range="${rk}">${rk}</button>`
+        )).join("")}
+        ${dayToggleHtml ? `<span class="tl-seg-sep" aria-hidden="true"></span>${dayToggleHtml}` : ""}
+      </div>`;
+
+    const kindSelectHtml = `
+      <select class="qm-select tl-kind-sel" id="tl-kind-select" data-tl-kind-select="1" title="切换统计指标" aria-label="统计指标">
+        ${[
+          ["tokens:total", "总Token (含缓存)"],
+          ["tokens:fresh", "新增 Token (In+Out)"],
+          ["tokens:usd", "等效花费 ($)"],
+          ["quota", "5h 额度消耗 (%)"]
+        ].map(([id, lbl]) => (
+          `<option value="${id}" ${curKindKey === id ? "selected" : ""}>${lbl}</option>`
+        )).join("")}
+      </select>`;
 
     return `
       <section class="tl-card" id="tl-panel">
         <div class="tl-head">
           <div class="tl-head-left">
             <span class="tl-title-ico">${ico("chart", 15)}</span>
-            <span class="mx-title">消耗与缓存诊断 · ${esc(scopeLabel)}</span>
-            <div class="tl-subtab-list">
-              <button type="button" class="tl-subtab-btn ${S.timelineSubtab === "curves" ? "active" : ""}" data-tl-subtab="curves">曲线对照</button>
-              <button type="button" class="tl-subtab-btn ${S.timelineSubtab === "daily" ? "active" : ""}" data-tl-subtab="daily">每日明细 ${unattrBadge}</button>
-              <button type="button" class="tl-subtab-btn ${S.timelineSubtab === "gaps" ? "active" : ""}" data-tl-subtab="gaps">异常对话 ${missBadge}</button>
-            </div>
+            <span class="mx-title">消耗与缓存诊断</span>
+            ${kindSelectHtml}
           </div>
           <div class="tl-head-right">
+            ${rangeSegHtml}
             <button type="button" class="tl-toggle-btn" id="btn-tl-toggle">收起 ${ico("chevUp", 12)}</button>
           </div>
         </div>
         <div class="tl-controls">
           <div class="tl-scope-row">${scopePills}</div>
-          ${S.timelineSubtab === "curves" ? `<div class="tl-filters">
-            <div class="seg" title="展示口径">
-              ${[["tokens:fresh", "有效Token"], ["tokens:total", "含缓存"], ["tokens:usd", "等效$"], ["quota", "额度%"]].map(([id, lbl]) => (
-                `<button type="button" class="${curKindKey === id ? "active" : ""}" data-tl-kind="${id}">${lbl}</button>`
-              )).join("")}
-            </div>
-            ${dayToggleHtml}
-            <div class="seg" title="时间范围">
-              ${["1h", "6h", "24h", "7d", "14d", "30d"].map((rk) => (
-                `<button type="button" class="${S.timelineRange === rk ? "active" : ""}" data-tl-range="${rk}">${rk}</button>`
-              )).join("")}
-            </div>
-          </div>` : ""}
         </div>
         ${bodyHtml}
       </section>`;
@@ -5398,7 +5471,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       if (segPt && segPt.segId === sid) {
         el.setAttribute("cx", segPt.cx.toFixed(1));
         el.setAttribute("cy", segPt.actY.toFixed(1));
-        el.setAttribute("stroke", "var(--warn)");
+        el.setAttribute("stroke", S.tlGapZoom && S.tlLeftMode === "theo" ? "var(--danger)" : "var(--warn)");
         el.classList.add("is-on");
       } else {
         el.classList.remove("is-on");
@@ -5449,11 +5522,182 @@ container holding the app. Specify either width or maxWidth, and either height o
     const readout = document.getElementById("tl-hover-readout");
     if (!readout || !S.timelineData) return;
     const pmap = buildPrivacyMap(S.snap);
+    const active = Number.isInteger(idx) && idx >= 0 && Boolean((S.timelineData.buckets || [])[idx]);
+    readout.classList.toggle("is-active", active);
     readout.innerHTML = renderHoverReadoutHtml(S.timelineData, idx, pmap);
   }
 
   function anyModalOpen() {
-    return Boolean(S.aliasModalEmail || S.updateModalOpen);
+    return Boolean(S.aliasModalEmail || S.updateModalOpen || S.resetModalOpen);
+  }
+
+  function fmtResetStateBadge(state) {
+    if (state === "verified_reset") return { cls: "ok", text: "已实测命中" };
+    if (state === "propagated_pending") return { cls: "est", text: "已扩散·待校准" };
+    if (state === "needs_propagation") return { cls: "warn", text: "待扩散同步" };
+    return { cls: "", text: "待确认" };
+  }
+
+  function renderResetModalHtml(pmap) {
+    const data = S.resetData || {};
+    const off = data.official || {};
+    const lead = off.lead || { handle: "_mohansolo", name: "Varun Mohan", role: "Google DeepMind / Antigravity 负责人", url: "https://x.com/_mohansolo" };
+    const resets = off.resets || [];
+    const selected = data.selected_reset || resets.find((r) => r.id === S.resetSelectedId) || off.latest || null;
+    const probe = data.live_probe || null;
+    const audit = data.audit || {};
+    const counts = audit.counts || {};
+    const rows = audit.accounts || [];
+    const needCount = Number(counts.needs_propagation || 0);
+    const revertCount = Number(audit.revertible_count || 0);
+    const leadUrl = SAFE_ABS_URL_RE.test(String(lead.url || "")) ? lead.url : "https://x.com/_mohansolo";
+    const postUrl = SAFE_ABS_URL_RE.test(String(selected?.source_url || "")) ? selected.source_url : leadUrl;
+
+    let statusPill = `<span class="rst-pill">${S.resetLoading ? "正在拉取 X 动态…" : "等待调研"}</span>`;
+    if (selected) {
+      const elapsedH = Math.max(0, (Date.now() - Number(selected.announced_ms || 0)) / 3600000);
+      const cls = elapsedH < 24 ? "ok" : "";
+      statusPill = `<span class="rst-pill ${cls}">${esc(off.status_code || "MONITORING")} · 距今 ${elapsedH < 1 ? `${Math.max(1, Math.round(elapsedH * 60))}m` : `${elapsedH.toFixed(1)}h`}</span>`;
+    }
+
+    const statsParts = [];
+    if (off.last_interval_days != null) statsParts.push(`距前次 ${off.last_interval_days}d`);
+    if (off.avg_interval_days != null) statsParts.push(`均值 ${off.avg_interval_days}d`);
+    if (off.total_resets) statsParts.push(`历史 ${off.total_resets} 次`);
+    if (off.drop_likelihood_pct != null) statsParts.push(`再 Reset 概率 ${off.drop_likelihood_pct}%`);
+    if (off.from_cache) statsParts.push(off.stale ? "离线缓存" : "缓存命中");
+
+    const quoteHtml = selected
+      ? `
+        <div class="rst-quote">
+          ${selected.text_zh ? `<div class="rst-quote-zh">${esc(selected.text_zh)}</div>` : ""}
+          ${selected.text ? `<div class="rst-quote-en">${esc(selected.text)}</div>` : ""}
+          <div class="rst-chips">
+            ${(selected.models || []).map((m) => `<span class="daily-mod-chip">${esc(m)}</span>`).join("")}
+            ${selected.likes ? `<span class="daily-mod-chip">❤ ${esc(selected.likes)}</span>` : ""}
+            ${selected.views ? `<span class="daily-mod-chip">👁 ${esc(Math.round(selected.views / 10000))}w</span>` : ""}
+          </div>
+        </div>
+        <div class="rst-meta-row">
+          <span>X 发布：${esc(fmtDateTime(selected.announced_ms))} · 本地推断生效起点：${esc(audit.effective_ms ? fmtDateTime(audit.effective_ms) : fmtDateTime(selected.announced_ms))}</span>
+          <a href="#" class="upd-md-link" data-upd-link="${esc(postUrl)}">在 X 查看原帖 ↗</a>
+        </div>`
+      : `<div class="rst-quote"><div class="rst-quote-en">${S.resetLoading ? "正在从 X (@_mohansolo) 追踪源加载最新公告…" : esc(off.error || "暂未获取到官方 Reset 公告")}</div></div>`;
+
+    let probeHtml = "";
+    if (probe && probe.connected) {
+      const pName = pubName(probe.email, String(probe.email || "").split("@")[0], pmap);
+      const bankedCnt = (probe.banked_resets || []).length;
+      const lagDiff = (probe.status_5h != null && probe.realtime_5h != null)
+        ? `${((probe.status_5h - probe.realtime_5h) * 100 >= 0 ? "+" : "")}${((probe.status_5h - probe.realtime_5h) * 100).toFixed(1)}%`
+        : "—";
+      probeHtml = `
+        <div class="rst-probe-grid">
+          <div class="rst-probe-cell" title="RetrieveUserQuotaSummary(forceRefresh=true)">
+            <span class="rst-probe-k">实时 Summary · ${esc(pName)}</span>
+            <span class="rst-probe-v">${probe.realtime_5h != null ? fmtPct(probe.realtime_5h) : "—"} / 1w ${probe.realtime_wk != null ? fmtPct(probe.realtime_wk) : "—"}</span>
+            <span class="rst-probe-s">5h 刷新 ${probe.realtime_reset_ms ? fmtTime(probe.realtime_reset_ms) : "—"}</span>
+          </div>
+          <div class="rst-probe-cell" title="对比 5 分钟 GetUserStatus(clientModelConfigs) 缓存偏差">
+            <span class="rst-probe-k">5m Status 缓存偏差</span>
+            <span class="rst-probe-v">${probe.status_5h != null ? fmtPct(probe.status_5h) : "—"} (${lagDiff})</span>
+            <span class="rst-probe-s">单飞缓存 ${probe.cached_5h != null ? fmtPct(probe.cached_5h) : "—"}</span>
+          </div>
+          <div class="rst-probe-cell" title="RetrieveUserQuotaSummary bankedResets 字段">
+            <span class="rst-probe-k">BankedQuotaReset</span>
+            <span class="rst-probe-v">${bankedCnt} 个备用重置券</span>
+            <span class="rst-probe-s">${bankedCnt ? "检测到可查 Reset" : "当前由服务端直刷"}</span>
+          </div>
+        </div>`;
+    } else if (probe && probe.error) {
+      probeHtml = `<div class="banner is-warn">${ico("alert", 13)}<span>本地 Language Server 探测跳过：${esc(maskText(probe.error, pmap))}</span></div>`;
+    }
+
+    const acctRowsHtml = rows.length
+      ? rows.map((r) => {
+          const name = pubName(r.email, r.display_name, pmap);
+          const badge = fmtResetStateBadge(r.correlation_state);
+          const rowCls = r.correlation_state === "needs_propagation" ? "is-need" : r.correlation_state === "propagated_pending" ? "is-est" : "";
+          const q5 = r.frac_5h != null ? fmtPct(r.frac_5h) : "—";
+          const q1 = r.frac_1w != null ? fmtPct(r.frac_1w) : "—";
+          const sbTag = r.split_brain ? `<span class="daily-mod-chip" title="本次 Reset 期间捕获到 ${r.split_brain.cycles} 轮双轨 resetTime 震荡，已由清洗器收敛">双轨 ${r.split_brain.cycles} 轮</span>` : "";
+          const hitTag = r.observed_hit?.hit_ms ? `<span class="daily-mod-chip">命中 ${fmtTime(r.observed_hit.hit_ms)}</span>` : "";
+          return `
+            <div class="rst-acct-row ${rowCls}">
+              <div class="rst-acct-top">
+                <div class="rst-lead-who">
+                  <span class="rst-acct-name">${esc(name)}</span>
+                  ${r.is_current ? '<span class="chip-sm live">当前在线</span>' : `<span class="chip-sm">${fmtAgo(r.last_seen_ms)}</span>`}
+                  <span class="chip-sm">5h ${q5} · 1w ${q1}${r.weekly_estimated ? "(推算)" : ""}</span>
+                </div>
+                <span class="rst-pill ${badge.cls}">${badge.text}</span>
+              </div>
+              <div class="rst-acct-sub">
+                <span>${esc(maskText(r.reason, pmap))}</span>
+                <div class="rst-chips">${hitTag}${sbTag}</div>
+              </div>
+            </div>`;
+        }).join("")
+      : '<div class="tl-empty">暂无已追踪账号</div>';
+
+    const histHtml = resets.length
+      ? resets.map((r) => {
+          const isSel = selected && r.id === selected.id;
+          return `
+            <button type="button" class="rst-hist-item ${isSel ? "is-selected" : ""}" data-reset-pick="${esc(r.id)}">
+              <div class="rst-hist-top">
+                <strong>${esc(fmtDateTime(r.announced_ms))}</strong>
+                <div class="rst-chips">
+                  ${r.delta_days_from_prev != null ? `<span class="daily-mod-chip">+${r.delta_days_from_prev}d</span>` : ""}
+                  ${(r.models || []).slice(0, 3).map((m) => `<span class="daily-mod-chip">${esc(m)}</span>`).join("")}
+                </div>
+              </div>
+              <div class="rst-hist-txt">${esc(r.text_zh || r.text)}</div>
+            </button>`;
+        }).join("")
+      : "";
+
+    const errBanner = S.resetErr || off.warning;
+
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-dialog rst-dialog" role="dialog" aria-modal="true" aria-label="X 官方 Reset 调研与全账号扩散">
+          <div class="modal-head">
+            <span class="modal-title">Reset 调研 · X 负责人追踪与全账号扩散</span>
+            <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
+          </div>
+          <div class="rst-lead-card">
+            <div class="rst-lead-head">
+              <div class="rst-lead-who">
+                <span class="rst-lead-name">${esc(lead.name)}</span>
+                <a href="#" class="rst-handle" data-upd-link="${esc(leadUrl)}">@${esc(lead.handle)}</a>
+                <span class="chip-sm">${esc(lead.role)}</span>
+              </div>
+              ${statusPill}
+            </div>
+            ${quoteHtml}
+            ${statsParts.length ? `<div class="rst-meta-row"><span>${esc(statsParts.join(" · "))}</span></div>` : ""}
+          </div>
+          ${probeHtml}
+          ${S.resetNotice ? `<div class="upd-notice">${esc(maskText(S.resetNotice, pmap))}</div>` : ""}
+          ${errBanner ? `<div class="banner is-warn">${ico("alert", 13)}<span>${esc(maskText(errBanner, pmap))}</span></div>` : ""}
+          <div class="rst-sec-hd">
+            <span>全账号 Reset 对照 (${rows.length})</span>
+            <div class="rst-chips">
+              <span class="rst-pill ok">实测 ${counts.verified_reset || 0}</span>
+              <span class="rst-pill est">推算 ${counts.propagated_pending || 0}</span>
+              <span class="rst-pill warn">待扩散 ${needCount}</span>
+            </div>
+          </div>
+          <div class="rst-acct-list">${acctRowsHtml}</div>
+          ${histHtml ? `<div class="rst-sec-hd"><span>@_mohansolo 历史全局 Reset 记录 (${resets.length})</span></div><div class="rst-hist-list">${histHtml}</div>` : ""}
+          <div class="modal-actions">
+            ${revertCount > 0 ? `<button type="button" class="btn sm" id="btn-reset-revert" ${S.resetPropagating || S.resetLoading ? "disabled" : ""}>撤销推算 (${revertCount})</button>` : ""}
+            <button type="button" class="btn sm ${S.resetLoading ? "spinning" : ""}" id="btn-reset-refresh" ${S.resetLoading || S.resetPropagating ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.resetLoading ? "调研中…" : "重新调研"}</span></button>
+            <button type="button" class="btn sm accent-cta" id="btn-reset-propagate" ${!selected || needCount === 0 || S.resetPropagating || S.resetLoading ? "disabled" : ""}>${ico("radar", 12)}<span>${S.resetPropagating ? "扩散中…" : needCount > 0 ? `扩散到所有账号 (${needCount})` : "全部账号已同步"}</span></button>
+          </div>
+        </div>
+      </div>`;
   }
 
   function updateInstallCmd(info) {
@@ -5520,6 +5764,12 @@ container holding the app. Specify either width or maxWidth, and either height o
   }
 
   function renderModals() {
+    if (S.resetModalOpen) {
+      const pmap = buildPrivacyMap(S.snap);
+      modalRoot.innerHTML = renderResetModalHtml(pmap);
+      convertTitles(modalRoot);
+      return;
+    }
     if (S.updateModalOpen) {
       modalRoot.innerHTML = renderUpdateModalHtml();
       convertTitles(modalRoot);
@@ -5698,7 +5948,6 @@ container holding the app. Specify either width or maxWidth, and either height o
         timeline_token_unit: S.timelineTokenUnit,
         timeline_range: S.timelineRange,
         timeline_granularity: S.timelineGranularity,
-        timeline_subtab: S.timelineSubtab,
         timeline_show_theo: S.timelineShowTheo
       }
     }).catch(() => {});
@@ -5720,7 +5969,7 @@ container holding the app. Specify either width or maxWidth, and either height o
           metric: S.timelineMetric,
           token_unit: S.timelineTokenUnit,
           range_key: S.timelineRange,
-          granularity: S.timelineGranularity
+          granularity: effectiveTlGranularity()
         }
       });
       if (reqId !== S.timelineSeq) return;
@@ -5745,128 +5994,6 @@ container holding the app. Specify either width or maxWidth, and either height o
     }
   }
 
-  async function fetchDailyMatrix(silent = false) {
-    if (!S.timelineOpen) return;
-    const reqId = ++S.dailySeq;
-    if (!silent) {
-      S.dailyLoading = true;
-      S.dailyErr = "";
-      if (!anyModalOpen()) render();
-    }
-    try {
-      const res = await app.callServerTool({
-        name: "get_account_daily_breakdown",
-        arguments: { days: S.dailyDays, scope: S.timelineScope }
-      });
-      if (reqId !== S.dailySeq) return;
-      if (res?.isError) {
-        S.dailyErr = res.content?.[0]?.text || "每日明细加载失败";
-      } else if (res?.structuredContent) {
-        S.dailyData = res.structuredContent;
-        S.dailyErr = "";
-        S.dailyLastFetchAt = Date.now();
-      }
-    } catch (e) {
-      if (reqId !== S.dailySeq) return;
-      S.dailyErr = String(e?.message || e);
-    } finally {
-      if (reqId === S.dailySeq) {
-        S.dailyLoading = false;
-        if (!anyModalOpen()) render();
-      }
-    }
-  }
-
-  async function fetchGapsReport(silent = false) {
-    if (!S.timelineOpen) return;
-    const reqId = ++S.gapsSeq;
-    if (!silent) {
-      S.gapsLoading = true;
-      S.gapsErr = "";
-      if (!anyModalOpen()) render();
-    }
-    try {
-      const res = await app.callServerTool({
-        name: "get_cache_gap_report",
-        arguments: {
-          scope: S.timelineScope,
-          range_key: S.gapsRangeKey,
-          cause_filter: S.gapsCauseFilter,
-          limit: 25
-        }
-      });
-      if (reqId !== S.gapsSeq) return;
-      if (res?.isError) {
-        S.gapsErr = res.content?.[0]?.text || "差距榜加载失败";
-      } else if (res?.structuredContent) {
-        S.gapsData = res.structuredContent;
-        S.gapsErr = "";
-        S.gapsLastFetchAt = Date.now();
-      }
-    } catch (e) {
-      if (reqId !== S.gapsSeq) return;
-      S.gapsErr = String(e?.message || e);
-    } finally {
-      if (reqId === S.gapsSeq) {
-        S.gapsLoading = false;
-        if (!anyModalOpen()) render();
-      }
-    }
-  }
-
-  async function fetchConversationDetail(cid) {
-    if (!cid) return;
-    S.gapsDetailLoadingCid = cid;
-    if (!anyModalOpen()) render();
-    try {
-      const res = await app.callServerTool({
-        name: "get_conversation_gap_detail",
-        arguments: { cid }
-      });
-      if (res?.structuredContent?.found) {
-        S.gapsDetailCache[cid] = res.structuredContent;
-      }
-    } catch {} finally {
-      if (S.gapsDetailLoadingCid === cid) S.gapsDetailLoadingCid = "";
-      if (!anyModalOpen()) render();
-    }
-  }
-
-  async function assignConversationsAccount(cids, email) {
-    if (!cids?.length || S.claimingBusy) return;
-    S.claimingBusy = true;
-    render();
-    try {
-      const res = await app.callServerTool({
-        name: "set_conversation_account",
-        arguments: { cids, email }
-      });
-      if (res?.isError) {
-        showToast(res.content?.[0]?.text || "认领失败");
-        return;
-      }
-      cids.forEach((cid) => delete S.gapsDetailCache[cid]);
-      showToast(email === "__clear__" ? "已恢复自动归属" : `已认领 ${cids.length} 个对话`);
-      await Promise.all([
-        fetchTimeline(true),
-        S.timelineSubtab === "daily" ? fetchDailyMatrix(true) : Promise.resolve(),
-        S.timelineSubtab === "gaps" ? fetchGapsReport(true) : Promise.resolve()
-      ]);
-      if (S.gapsSelectedCid && cids.includes(S.gapsSelectedCid)) {
-        await fetchConversationDetail(S.gapsSelectedCid);
-      }
-    } finally {
-      S.claimingBusy = false;
-      render();
-    }
-  }
-
-  function refreshActiveSubtab(silent = false) {
-    if (!S.timelineOpen) return;
-    fetchTimeline(silent);
-    if (S.timelineSubtab === "daily") fetchDailyMatrix(silent);
-    else if (S.timelineSubtab === "gaps") fetchGapsReport(silent);
-  }
 
   function formatUpdateToolError(err) {
     const msg = String(err?.message || err || "");
@@ -5900,6 +6027,88 @@ container holding the app. Specify either width or maxWidth, and either height o
         const updBtn = document.getElementById("btn-update");
         if (updBtn && S.snap) render();
       }
+    }
+  }
+
+  async function fetchResetResearch(force = true, resetId = "") {
+    if (S.resetLoading) return;
+    S.resetLoading = true;
+    S.resetErr = "";
+    if (!force && resetId) S.resetSelectedId = resetId;
+    renderModals();
+    try {
+      const res = await app.callServerTool({
+        name: "research_quota_reset",
+        arguments: { force: Boolean(force), probe_ls: true, reset_id: String(resetId || S.resetSelectedId || "") }
+      });
+      const sc = res?.structuredContent;
+      if (res?.isError || !sc) {
+        S.resetErr = res?.content?.[0]?.text || "Reset 调研失败";
+      } else {
+        S.resetData = sc;
+        S.resetSelectedId = sc.selected_reset?.id || sc.official?.latest?.id || "";
+      }
+    } catch (e) {
+      S.resetErr = formatUpdateToolError(e);
+    } finally {
+      S.resetLoading = false;
+      render();
+    }
+  }
+
+  async function propagateResetToAllNow() {
+    if (S.resetPropagating) return;
+    S.resetPropagating = true;
+    S.resetErr = "";
+    S.resetNotice = "";
+    renderModals();
+    try {
+      const res = await app.callServerTool({
+        name: "propagate_global_reset",
+        arguments: { reset_id: String(S.resetSelectedId || ""), force_fetch: false }
+      });
+      const sc = res?.structuredContent;
+      if (res?.isError || !sc?.ok) {
+        S.resetErr = sc?.error || res?.content?.[0]?.text || "扩散失败";
+      } else {
+        if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+        S.resetData = { ...(S.resetData || {}), official: sc.official || S.resetData?.official, audit: sc.audit || S.resetData?.audit };
+        S.resetNotice = sc.message || "已扩散到所有待更新账号";
+        showToast(sc.applied_count ? `已将全局 Reset 扩散到 ${sc.applied_count} 个账号` : "全部账号已是最新状态");
+      }
+    } catch (e) {
+      S.resetErr = formatUpdateToolError(e);
+    } finally {
+      S.resetPropagating = false;
+      render();
+    }
+  }
+
+  async function revertResetPropagationNow() {
+    if (S.resetPropagating) return;
+    S.resetPropagating = true;
+    S.resetErr = "";
+    S.resetNotice = "";
+    renderModals();
+    try {
+      const res = await app.callServerTool({
+        name: "revert_global_reset_propagation",
+        arguments: { reset_id: "" }
+      });
+      const sc = res?.structuredContent;
+      if (res?.isError || !sc?.ok) {
+        S.resetErr = sc?.error || res?.content?.[0]?.text || "撤销失败";
+      } else {
+        if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+        S.resetData = { ...(S.resetData || {}), official: sc.official || S.resetData?.official, audit: sc.audit || S.resetData?.audit };
+        S.resetNotice = sc.message || "已撤销未实测推算";
+        showToast("已恢复扩散前原始快照");
+      }
+    } catch (e) {
+      S.resetErr = formatUpdateToolError(e);
+    } finally {
+      S.resetPropagating = false;
+      render();
     }
   }
 
@@ -5943,7 +6152,7 @@ container holding the app. Specify either width or maxWidth, and either height o
     }
     syncPrefsFromSnap(sc);
     if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
-      refreshActiveSubtab(Boolean(S.timelineData));
+      fetchTimeline(Boolean(S.timelineData));
     }
   }
 
@@ -5973,6 +6182,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       sc.connected, sc.status_state, sc.current, sc.config,
       (sc.accounts || []).map((a) => [
         a.email, a.alias, a.pinned, a.status,
+        a.global_reset_sync?.reset_id, a.global_reset_sync?.verified_live,
         a.weekly_info?.fraction, a.weekly_info?.reset_ms,
         a.pools?.gemini?.fraction, a.pools?.gemini?.reset_ms, a.pools?.gemini?.burn?.rate_per_hour
       ])
@@ -5994,7 +6204,7 @@ container holding the app. Specify either width or maxWidth, and either height o
           if (!anyModalOpen()) render();
         }
         if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
-          refreshActiveSubtab(Boolean(S.timelineData));
+          fetchTimeline(Boolean(S.timelineData));
         }
       }
     } catch (e) {
@@ -6018,15 +6228,25 @@ container holding the app. Specify either width or maxWidth, and either height o
     });
   }
 
+  function applyTimelineKind(k) {
+    const nextMetric = k === "quota" ? "quota" : "tokens";
+    const nextUnit = k.startsWith("tokens:") ? k.split(":")[1] : S.timelineTokenUnit;
+    if (nextMetric !== S.timelineMetric || nextUnit !== S.timelineTokenUnit) {
+      S.timelineMetric = nextMetric;
+      S.timelineTokenUnit = nextUnit;
+      S.timelineDirty = true;
+      S.tlTheoSegIdx = -1;
+      clearTimelineHoverState();
+      saveTimelinePrefs();
+      fetchTimeline(false);
+    }
+  }
+
   root.addEventListener("change", (e) => {
     const sel = e.target;
     if (!sel) return;
-    if (sel.id === "daily-claim-acct") {
-      S.claimTargetEmail = sel.value;
-      return;
-    }
-    if (sel.dataset?.gapAssignCid) {
-      assignConversationsAccount([sel.dataset.gapAssignCid], sel.value);
+    if (sel.id === "tl-kind-select" || sel.dataset?.tlKindSelect) {
+      applyTimelineKind(sel.value);
     }
   });
 
@@ -6069,18 +6289,7 @@ container holding the app. Specify either width or maxWidth, and either height o
       render();
       return;
     }
-    if (!btn) {
-      const gapRow = e.target.closest?.("[data-gap-cid]");
-      if (gapRow && e.target.tagName !== "SELECT" && e.target.tagName !== "OPTION") {
-        const cid = gapRow.dataset.gapCid;
-        S.gapsSelectedCid = S.gapsSelectedCid === cid ? "" : cid;
-        render();
-        if (S.gapsSelectedCid && !S.gapsDetailCache[S.gapsSelectedCid]) {
-          fetchConversationDetail(S.gapsSelectedCid);
-        }
-      }
-      return;
-    }
+    if (!btn) return;
 
     if (btn.id === "btn-privacy") {
       S.privacyMode = !S.privacyMode;
@@ -6109,6 +6318,14 @@ container holding the app. Specify either width or maxWidth, and either height o
     if (btn.id === "btn-settings") {
       S.settingsOpen = !S.settingsOpen;
       render();
+      return;
+    }
+    if (btn.id === "btn-reset-research") {
+      S.resetModalOpen = true;
+      S.resetErr = "";
+      S.resetNotice = "";
+      renderModals();
+      fetchResetResearch(!S.resetData || !S.resetData.official?.ok, S.resetSelectedId);
       return;
     }
     if (btn.id === "btn-update" || btn.id === "btn-settings-update") {
@@ -6140,24 +6357,10 @@ container holding the app. Specify either width or maxWidth, and either height o
       clearTimelineHoverState();
       render();
       saveTimelinePrefs();
-      if (S.timelineOpen) refreshActiveSubtab(!S.timelineData ? false : true);
+      if (S.timelineOpen) fetchTimeline(Boolean(S.timelineData));
       return;
     }
-    if (btn.dataset.tlSubtab) {
-      const nextTab = btn.dataset.tlSubtab;
-      if (nextTab !== S.timelineSubtab || !S.timelineOpen) {
-        S.timelineOpen = true;
-        S.timelineSubtab = nextTab;
-        S.timelineDirty = true;
-        clearTimelineHoverState();
-        render();
-        saveTimelinePrefs();
-        if (nextTab === "daily") fetchDailyMatrix(Boolean(S.dailyData));
-        else if (nextTab === "gaps") fetchGapsReport(Boolean(S.gapsData));
-        else fetchTimeline(Boolean(S.timelineData));
-      }
-      return;
-    }
+
     if (btn.dataset.tlScopeIdx !== undefined) {
       const idx = Number(btn.dataset.tlScopeIdx);
       const nextScope = idx < 0 ? "all" : (S.acctList[idx]?.email || "all");
@@ -6168,7 +6371,7 @@ container holding the app. Specify either width or maxWidth, and either height o
         S.tlTheoSegIdx = -1;
         clearTimelineHoverState();
         saveTimelinePrefs();
-        refreshActiveSubtab(false);
+        fetchTimeline(false);
       }
       return;
     }
@@ -6190,24 +6393,13 @@ container holding the app. Specify either width or maxWidth, and either height o
       clearTimelineHoverState();
       saveTimelinePrefs();
       if (changed) {
-        await refreshActiveSubtab(false);
+        await fetchTimeline(false);
       }
       requestAnimationFrame(() => document.getElementById("tl-panel")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
       return;
     }
     if (btn.dataset.tlKind) {
-      const k = btn.dataset.tlKind;
-      const nextMetric = k === "quota" ? "quota" : "tokens";
-      const nextUnit = k.startsWith("tokens:") ? k.split(":")[1] : S.timelineTokenUnit;
-      if (nextMetric !== S.timelineMetric || nextUnit !== S.timelineTokenUnit) {
-        S.timelineMetric = nextMetric;
-        S.timelineTokenUnit = nextUnit;
-        S.timelineDirty = true;
-        S.tlTheoSegIdx = -1;
-        clearTimelineHoverState();
-        saveTimelinePrefs();
-        fetchTimeline(false);
-      }
+      applyTimelineKind(btn.dataset.tlKind);
       return;
     }
     if (btn.dataset.tlDay) {
@@ -6222,6 +6414,9 @@ container holding the app. Specify either width or maxWidth, and either height o
     if (btn.dataset.tlRange) {
       if (btn.dataset.tlRange !== S.timelineRange) {
         S.timelineRange = btn.dataset.tlRange;
+        if (S.timelineRange !== "24h" && S.timelineRange !== "7d") {
+          S.timelineGranularity = "auto";
+        }
         S.timelineDirty = true;
         S.tlTheoSegIdx = -1;
         clearTimelineHoverState();
@@ -6260,89 +6455,28 @@ container holding the app. Specify either width or maxWidth, and either height o
       }
       return;
     }
-    if (btn.dataset.dailyDays) {
-      const d = Number(btn.dataset.dailyDays);
-      if (d && d !== S.dailyDays) {
-        S.dailyDays = d;
-        fetchDailyMatrix(false);
+    if (btn.dataset.tlGzoom !== undefined) {
+      const nextGz = btn.dataset.tlGzoom === "0" ? false : (btn.dataset.tlGzoom === "1" ? true : !S.tlGapZoom);
+      if (nextGz !== S.tlGapZoom || (btn.dataset.tlGzoom !== "0" && btn.dataset.tlGzoom !== "1")) {
+        S.tlGapZoom = nextGz;
+        clearTimelineHoverState();
+        render();
       }
       return;
     }
-    if (btn.dataset.dailyToggle) {
-      const k = btn.dataset.dailyToggle;
-      if (S.dailyExpandedKeys.has(k)) S.dailyExpandedKeys.delete(k);
-      else S.dailyExpandedKeys.add(k);
-      render();
-      return;
-    }
-    if (btn.dataset.dailyExpandAll !== undefined) {
-      if (btn.dataset.dailyExpandAll === "1") {
-        S.dailyExpandedKeys.add("all");
-        (S.dailyData?.accounts || []).forEach((a) => S.dailyExpandedKeys.add(a.key));
-      } else {
-        S.dailyExpandedKeys.clear();
-      }
-      render();
-      return;
-    }
-    if (btn.id === "btn-claim-all-unattr") {
-      const cids = (S.dailyData?.unattributed_cids || []).map((u) => u.cid).filter(Boolean);
-      if (cids.length && S.claimTargetEmail) {
-        await assignConversationsAccount(cids, S.claimTargetEmail);
-      }
-      return;
-    }
-    if (btn.dataset.claimCid) {
-      if (S.claimTargetEmail) {
-        await assignConversationsAccount([btn.dataset.claimCid], S.claimTargetEmail);
-      }
-      return;
-    }
-    if (btn.dataset.gapsRange) {
-      if (btn.dataset.gapsRange !== S.gapsRangeKey) {
-        S.gapsRangeKey = btn.dataset.gapsRange;
-        fetchGapsReport(false);
-      }
-      return;
-    }
-    if (btn.dataset.gapsCause) {
-      if (btn.dataset.gapsCause !== S.gapsCauseFilter) {
-        S.gapsCauseFilter = btn.dataset.gapsCause;
-        fetchGapsReport(false);
-      }
-      return;
-    }
-    if (btn.dataset.jumpGapsCause || btn.dataset.jumpGapsScope) {
-      S.timelineOpen = true;
-      S.timelineSubtab = "gaps";
-      S.timelineDirty = true;
-      if (btn.dataset.jumpGapsScope && btn.dataset.jumpGapsScope !== "all") {
-        S.timelineScope = btn.dataset.jumpGapsScope;
-      }
-      if (btn.dataset.jumpGapsCause) S.gapsCauseFilter = btn.dataset.jumpGapsCause;
-      if (btn.dataset.jumpGapsCid) S.gapsSelectedCid = btn.dataset.jumpGapsCid;
-      render();
-      saveTimelinePrefs();
-      await fetchGapsReport(false);
-      if (btn.dataset.jumpGapsCid && !S.gapsDetailCache[btn.dataset.jumpGapsCid]) {
-        fetchConversationDetail(btn.dataset.jumpGapsCid);
-      }
-      return;
-    }
+
     if (btn.dataset.pricingMode) {
       S.pricingMode = btn.dataset.pricingMode;
-      S.gapsDetailCache = {};
       await callTool("set_quota_config", { pricing_mode: S.pricingMode });
       showToast(`计价口径设为 ${btn.dataset.pricingMode === "standard" ? "正式定价" : btn.dataset.pricingMode === "promo" ? "Promo优惠价" : "自动切换"}`);
-      if (S.timelineOpen) refreshActiveSubtab(false);
+      if (S.timelineOpen) fetchTimeline(false);
       return;
     }
     if (btn.dataset.cacheTtl) {
       S.cacheTtlSec = Number(btn.dataset.cacheTtl);
-      S.gapsDetailCache = {};
       await callTool("set_quota_config", { cache_ttl_sec: S.cacheTtlSec });
       showToast(`缓存窗口设为 ${S.cacheTtlSec <= 300 ? "5m 严格" : "1h 告警"}`);
-      if (S.timelineOpen) refreshActiveSubtab(false);
+      if (S.timelineOpen) fetchTimeline(false);
       return;
     }
     if (btn.dataset.pollSet) {
@@ -6460,7 +6594,25 @@ container holding the app. Specify either width or maxWidth, and either height o
     if (target?.id === "modal-backdrop" || btn?.id === "btn-modal-close" || btn?.id === "btn-modal-close-2") {
       S.aliasModalEmail = "";
       S.updateModalOpen = false;
+      S.resetModalOpen = false;
       render();
+      return;
+    }
+    if (btn?.id === "btn-reset-refresh") {
+      await fetchResetResearch(true, S.resetSelectedId);
+      return;
+    }
+    if (btn?.id === "btn-reset-propagate") {
+      await propagateResetToAllNow();
+      return;
+    }
+    if (btn?.id === "btn-reset-revert") {
+      await revertResetPropagationNow();
+      return;
+    }
+    if (btn?.dataset?.resetPick) {
+      S.resetNotice = "";
+      await fetchResetResearch(false, btn.dataset.resetPick);
       return;
     }
     if (btn?.id === "btn-upd-check") {
@@ -6507,6 +6659,7 @@ container holding the app. Specify either width or maxWidth, and either height o
     if (e.key === "Escape" && anyModalOpen()) {
       S.aliasModalEmail = "";
       S.updateModalOpen = false;
+      S.resetModalOpen = false;
       render();
     }
   });
@@ -6539,8 +6692,9 @@ container holding the app. Specify either width or maxWidth, and either height o
     onHostContext(app.getHostContext());
     await pollSnapshot();
     setTimeout(() => { checkPluginUpdate(false, true).catch(() => {}); }, 450);
-    setInterval(pollSnapshot, 3000);
-    setInterval(tickClocks, 1000);
+    setInterval(() => { if (!document.hidden) pollSnapshot(); }, 10000);
+    setInterval(() => { if (!document.hidden) tickClocks(); }, 1000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSnapshot(); });
   })().catch((e) => {
     S.err = String(e?.message || e);
     render();

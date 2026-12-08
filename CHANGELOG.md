@@ -2,6 +2,18 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.2.0] - 2026-12-06
+
+### Added
+- **X 官方 Reset 调研与全账号一键扩散**：
+  - 新增 `scripts/quota_matrix/reset_audit.py` 与 MCP 工具 `research_quota_reset`、`propagate_global_reset`、`revert_global_reset_propagation`：自动追踪 Antigravity 负责人 Varun Mohan（`@_mohansolo`）发布的官方全局 Reset 公告与历史记录（`varunreset.com` / `api.fxtwitter.com`，内置本地缓存 `reset_research.json`）。
+  - 在 `ls_client.py` 新增三源实测探测（`probe_quota_sources`：对比单飞 `RetrieveUserQuotaSummary`、5m `GetUserStatus` 缓存偏差与 `BankedQuotaReset` 备用重置券）。
+  - 结合账号最后活跃时间、本地实测跳变（含早于 X 公告约 `18m+` 的灰度推送检测）与双轨分裂统计，区分「已实测命中 / 已扩散待校准 / 待扩散同步」，支持一键扩散解除离线陈旧锁定、展示 `Reset推算` / `推算已满` 卡片徽标，并支持一键撤回未校准扩散与切号实测后自动转正（`verified_live`）。
+- **顶栏 `Reset调研` 快捷入口与专属弹窗**：顶栏新增 `(()) Reset调研` 按钮（存在未同步或待校准账号时高亮提示），点击即打开 X 公告原文与中文摘要、LS 三源探针、全账号对照矩阵及历史全局 Reset 列表。
+
+### Fixed
+- **双轨分裂振荡时间线毛刺剥离**：在 `timeline.py`（`_clean_quota_history`）新增全局推送窗口前后 `±3600s` 双轨分裂振荡清洗逻辑，自动平滑同一轮回落中的跨轨锯齿毛刺（如 `0.86 <-> 0.88` 交替回弹），不再误判为多次虚假消耗或重置。
+
 ## [3.1.2] - 2026-12-02
 
 ### Added

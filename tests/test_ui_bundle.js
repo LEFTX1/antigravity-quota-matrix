@@ -14,7 +14,16 @@ const repoRoot = path.resolve(__dirname, "..");
 const bundlePath = path.join(repoRoot, "ui", "app.html");
 
 // 1. Verify ui/app.html matches styles.css + vendor SDK + app.js
-execFileSync("python", [path.join(repoRoot, "scripts", "build_ui.py"), "--check"], { stdio: "inherit" });
+const binCandidates = [
+  path.join(repoRoot, "bin", process.platform === "win32" ? "quota-matrix.exe" : "quota-matrix"),
+  path.join(repoRoot, "target", "release", process.platform === "win32" ? "quota-matrix.exe" : "quota-matrix"),
+];
+const prebuiltBin = binCandidates.find((p) => fs.existsSync(p));
+if (prebuiltBin) {
+  execFileSync(prebuiltBin, ["--check-ui"], { stdio: "inherit" });
+} else {
+  execFileSync("cargo", ["run", "--quiet", "--", "--check-ui"], { cwd: repoRoot, stdio: "inherit" });
+}
 
 const bundle = fs.readFileSync(bundlePath, "utf-8");
 const scriptMatches = [...bundle.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -218,7 +227,15 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
           getHostContext: () => ({ theme: "dark" }),
           getHostCapabilities: () => ({ openLinks: true }),
           callServerTool: async ({ name }) => ({
-            structuredContent: name === "get_usage_timeline" ? tlFixture : name === "check_plugin_update" ? updateFixture : snap
+            structuredContent: name === "get_usage_timeline"
+              ? tlFixture
+              : name === "check_plugin_update"
+                ? updateFixture
+                : name === "research_quota_reset"
+                  ? (opts.resetResearch || { ok: true, official: { ok: false, resets: [] }, audit: { accounts: [], counts: {} } })
+                  : name === "propagate_global_reset"
+                    ? (opts.propagateResult || { ok: true, applied_count: 1, snapshot: snap })
+                    : snap
           })
         };
         return fakeApp;
@@ -238,14 +255,23 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   if (opts.openUpdateModal) {
     appEl._trigger("click", { target: { closest: () => ({ id: "btn-update", dataset: {} }) } });
   }
+  if (opts.openResetModal) {
+    appEl._trigger("click", { target: { closest: () => ({ id: "btn-reset-research", dataset: {} }) } });
+    if (opts.clickPropagate) {
+      return new Promise((resolve) => setImmediate(() => setImmediate(() => {
+        modalEl._trigger("click", { target: { closest: (sel) => (sel === "button" ? { id: "btn-reset-propagate", dataset: {} } : null) } });
+        setImmediate(() => setImmediate(() => resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML })));
+      })));
+    }
+  }
   const clickDs = opts.clickDataset || (opts.relayLanes ? { tlRstyle: "lanes" } : null);
   if (clickDs) {
     return new Promise((resolve) => setImmediate(() => setImmediate(() => {
       appEl._trigger("click", { target: { closest: (sel) => (sel === "button" ? { dataset: clickDs } : null) } });
-      resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML });
+      setImmediate(() => setImmediate(() => resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML })));
     })));
   }
-  if (snap.config.timeline_open || opts.runTimers || opts.openUpdateModal) {
+  if (snap.config.timeline_open || opts.runTimers || opts.openUpdateModal || opts.openResetModal) {
     return new Promise((resolve) => setImmediate(() => setImmediate(() => resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML }))));
   }
   return appEl.innerHTML;
@@ -386,16 +412,40 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     }
   };
   const { html: htmlTheoSeg } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
-  assert(htmlTheoSeg.includes("分段花费：实际 vs 理论"), "Default segmented actual-vs-theo title missing");
-  assert(htmlTheoSeg.includes("分段对照") && htmlTheoSeg.includes("全段归一化") && htmlTheoSeg.includes('data-tl-seg="0"') && htmlTheoSeg.includes('data-tl-seg="1"'), "Segmented capsule index bar missing");
-  assert(htmlTheoSeg.includes(">100%<") && htmlTheoSeg.includes(">50%<") && htmlTheoSeg.includes('class="tl-seg-reset"') && htmlTheoSeg.includes('class="tl-norm-tag"'), "Normalized 0-100% single-chart view with divider missing");
-  assert(htmlTheoSeg.includes('class="tl-spend-line is-theo-dash"'), "Actual spend curve must use staggered dashed class in theo mode");
-  assert(htmlTheoSeg.includes('class="tl-rate-line is-theo-dash"'), "Actual rate curve must use staggered dashed class in rate comparison mode");
-  assert(htmlTheoSeg.includes("50%") && htmlTheoSeg.includes("100%"), "Normalized segment fit indicators missing");
+  assert(htmlTheoSeg.includes("分段浪费差值") && htmlTheoSeg.includes("基线 0") && htmlTheoSeg.includes('stroke="var(--danger)"') && htmlTheoSeg.includes('data-tl-gzoom="1"'), "Default magnified diff view must highlight baseline-0 divergence loss");
+  assert(htmlTheoSeg.includes("分段") && htmlTheoSeg.includes("全部 (2段)") && htmlTheoSeg.includes('data-tl-seg="0"') && htmlTheoSeg.includes('data-tl-seg="1"'), "Segmented capsule index bar missing");
+  assert(!htmlTheoSeg.includes("全段归一化") && !htmlTheoSeg.includes(">100%<"), "Unfair per-segment 0-100% normalization must be removed");
+  assert(htmlTheoSeg.includes("贴合50%") && htmlTheoSeg.includes("贴合100%"), "Segment fit percentage badges missing");
+  assert(htmlTheoSeg.includes("总Token (含缓存)") && htmlTheoSeg.includes("新增 Token (In+Out)") && htmlTheoSeg.includes("等效花费 ($)") && htmlTheoSeg.includes("5h 额度消耗 (%)") && htmlTheoSeg.includes("新增 (In+Out)"), "Truthful token unit labels missing");
+  assert(!htmlTheoSeg.includes('class="tl-comp-strip"') && !htmlTheoSeg.includes("悬停看明细") && htmlTheoSeg.includes('class="tl-kpi-meta"') && htmlTheoSeg.includes('class="tl-kpi-bar"') && htmlTheoSeg.includes('id="tl-kind-select"'), "Compact KPI metadata, 3px bar, compact kind select, and removed idle strip/hint checks failed");
+  const headLeftChunk = htmlTheoSeg.slice(htmlTheoSeg.indexOf('class="tl-head-left"'), htmlTheoSeg.indexOf('class="tl-head-right"'));
+  const headRightChunk = htmlTheoSeg.slice(htmlTheoSeg.indexOf('class="tl-head-right"'), htmlTheoSeg.indexOf('class="tl-controls"'));
+  const controlsChunk = htmlTheoSeg.slice(htmlTheoSeg.indexOf('class="tl-controls"'), htmlTheoSeg.indexOf('class="tl-kpis'));
+  assert(headLeftChunk.includes('id="tl-kind-select"') && !headLeftChunk.includes("口径 ·"), "Metric selector belongs cleanly in header-left without repetitive prefix");
+  assert(headRightChunk.includes('class="seg tl-time-seg"') && headRightChunk.includes('data-tl-range="24h"') && headRightChunk.includes('data-tl-day="1"'), "Day granularity toggle belongs inside unified header-right time bar in 24h view");
+  assert(!controlsChunk.includes("data-tl-day") && !controlsChunk.includes("tl-kind-select") && controlsChunk.includes('class="tl-scope-row"'), "Scope row must stay dedicated to account pills");
+  const { html: htmlRange1h } = await renderWithState("all", false, (s) => {
+    s.config.timeline_open = true;
+    s.config.timeline_range = "1h";
+    s.config.timeline_granularity = "day";
+  });
+  assert(!htmlRange1h.includes('data-tl-day="1"') && !htmlRange1h.includes("按天"), "1h view must never display meaningless '按天' toggle");
   assert(!htmlTheoSeg.includes("主要浪费原因") && htmlTheoSeg.includes('class="tl-kpis is-3"'), "Top-right waste cause KPI card must be removed in tokens view");
-  assert(htmlTheoSeg.includes('class="tl-anom-mark') && htmlTheoSeg.includes('class="tl-anom-bar"') && htmlTheoSeg.includes("偏离标记 (1)"), "Chart divergence markers and marker bar missing");
+  assert(htmlTheoSeg.includes('class="tl-anom-mark') && !htmlTheoSeg.includes('class="tl-anom-bar"'), "Chart divergence markers must render without duplicate bottom anomaly chip bar");
   assert(!/class="tl-anom-mark[^"]*"[^>]*data-tip=/.test(htmlTheoSeg), "Chart divergence marks must not emit floating data-tip popups");
   assert(!htmlTheoSeg.includes('class="tl-anom-drawer"'), "Divergence detail drawer must remain collapsed until clicked");
+
+  const { html: htmlTheoDual } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlGzoom: "0" } });
+  assert(htmlTheoDual.includes("分段花费：实际 vs 理论"), "Dual-curve actual-vs-theo title missing when switching off diff zoom");
+  assert(
+    htmlTheoDual.includes(">320K<") && htmlTheoDual.includes(">2M<") && htmlTheoDual.includes('class="tl-seg-axis"') && htmlTheoDual.includes('class="tl-seg-hd-txt"')
+      && !htmlTheoDual.includes('class="tl-seg-grid"') && !htmlTheoDual.includes('class="tl-seg-card"') && !htmlTheoDual.includes('class="tl-sub-axis-txt"'),
+    "Unified full-width multi-segment chart with independent full-size Y-axes missing"
+  );
+  const segEndDots = [...htmlTheoDual.matchAll(/<circle cx="[^"]+" cy="([^"]+)" r="3\.2" fill="var\(--warn\)"/g)].map((m) => Number(m[1]));
+  assert(segEndDots.length === 2 && segEndDots[0] < 70 && segEndDots[1] < 70, `Both smaller 300K segment and larger 1.9M segment must scale near full plot height under independent Y-axes: dots=${JSON.stringify(segEndDots)}`);
+  assert(htmlTheoDual.includes('class="tl-spend-line is-theo-dash"'), "Actual spend curve must use staggered dashed class in theo dual mode");
+  assert(htmlTheoDual.includes('class="tl-rate-line is-theo-dash"'), "Actual rate curve must use staggered dashed class in rate comparison mode");
 
   const { html: htmlAnomOpen } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlAnom: "1" } });
   assert(htmlAnomOpen.includes('class="tl-anom-drawer"') && htmlAnomOpen.includes("SecretAlpha 拼豆调试"), "Clicking divergence marker must expand detail card with conversation title");
@@ -413,11 +463,10 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   assert(htmlAnomPriv.includes("换号重装 · 3m45s"), "Privacy mode switch label fallback missing");
 
   const { html: htmlTheoZoom2 } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlSeg: "1" } });
-  assert(htmlTheoZoom2.includes("第2段：实际 vs 理论") && htmlTheoZoom2.includes(">2.4M<") && htmlTheoZoom2.includes('class="tl-seg-rate-spot"'), "Clicking segment pill must zoom left chart to single-segment absolute Y-axis and highlight rate window");
+  assert(htmlTheoZoom2.includes("第2段：浪费差值") && htmlTheoZoom2.includes('class="tl-seg-rate-spot"'), "Clicking segment pill must zoom left chart to single-segment tight Y-axis and highlight rate window");
 
   const { html: htmlTheoCum } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; }, { clickDataset: { tlTstyle: "cum" } });
-  assert(htmlTheoCum.includes("累计花费：实际 vs 理论"), "Toggling to cumulative view must update title");
-  assert(htmlTheoCum.includes('class="tl-spend-line is-theo-dash"'), "Cumulative view must preserve staggered dashed lines");
+  assert(htmlTheoCum.includes("累计浪费差值"), "Toggling to cumulative view must update title");
   tlFixture.buckets = origBuckets;
   tlFixture.summary = origTlSummary;
 
@@ -426,6 +475,75 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     assert(!htmlTlPriv.includes(secret), `Privacy leak detected for: ${secret}`);
   });
   assert(htmlTlPriv.includes("账号 1") && htmlTlPriv.includes("账号 2"), "Privacy placeholders missing");
+
+  // Single-account single-family composition strip + 5h full-cycle badge test
+  const origScopeSummary = tlFixture.summary;
+  const origScope = tlFixture.scope;
+  tlFixture.scope = "mid_yellow@example.com";
+  tlFixture.summary = {
+    ...origScopeSummary,
+    covered_quota_5h_pct: 100,
+    total_tokens_per_full_cycle: 11000000,
+    usd_per_full_cycle: 4.5,
+    calls_per_full_cycle: 20,
+    scope_family_count: 1
+  };
+  const { html: htmlSingleFam } = await renderWithState("all", false, (s) => {
+    s.config.timeline_open = true;
+    s.config.timeline_scope = "mid_yellow@example.com";
+  });
+  assert(htmlSingleFam.includes("仅1家族") && htmlSingleFam.includes("单轮11M"), "Single-family badge and per-cycle capacity KPI meta missing");
+  tlFixture.scope = origScope;
+  tlFixture.summary = origScopeSummary;
+
+  // Capacity mode (tokens:total default): green 'should' > orange 'actual', red gap, Y-axis fits 'should'
+  const capBaseMs = origBuckets[0].start_ms;
+  tlFixture.token_unit = "total";
+  tlFixture.buckets = [
+    { start_ms: capBaseMs, end_ms: capBaseMs + 600000, total: 50000000, cum: 50000000, theo_total: 60000000, theo_cum: 60000000, waste: 10000000, rate_per_hour: 50000000, rate_smooth: 50000000, theo_rate_per_hour: 60000000, theo_rate_smooth: 60000000, calls: 10, input: 3000000, cache: 46000000, output: 1000000, theo_input: 1000000, theo_cache: 48000000, waste_tokens: 2000000, waste_usd: 1.5, miss_events: 1, top_cause: "cold_reload", max_mult: 3.0, causes: [{ cause: "cold_reload", label: "冷重装", events: 1, waste_tokens: 2000000, waste_usd: 1.5, pct: 100 }], by_account: { "mid_yellow@example.com": 50000000 }, dominant_key: "mid_yellow@example.com", anomalies: [] },
+    { start_ms: capBaseMs + 600000, end_ms: capBaseMs + 1200000, total: 50000000, cum: 100000000, theo_total: 60000000, theo_cum: 120000000, waste: 10000000, rate_per_hour: 50000000, rate_smooth: 50000000, theo_rate_per_hour: 60000000, theo_rate_smooth: 60000000, calls: 10, input: 3000000, cache: 46000000, output: 1000000, theo_input: 1000000, theo_cache: 48000000, waste_tokens: 2000000, waste_usd: 1.5, miss_events: 0, top_cause: "", max_mult: 1.0, causes: [], by_account: { "mid_yellow@example.com": 50000000 }, dominant_key: "mid_yellow@example.com", anomalies: [] }
+  ];
+  tlFixture.summary = {
+    ...origTlSummary,
+    theo_direction: "capacity",
+    total_spend: 100000000,
+    theo_total: 120000000,
+    waste_total: 20000000,
+    waste_pct: 16.7,
+    realization_pct: 83.3,
+    avg_rate_per_hour: 50000000,
+    theo_avg_rate_per_hour: 60000000,
+    peak_rate_per_hour: 50000000,
+    miss_events: 1,
+    token_totals: { ...origTlSummary.token_totals, input: 6000000, cache: 92000000, output: 2000000, total: 100000000, theo_input: 2000000, theo_cache: 96000000, waste_tokens: 4000000 }
+  };
+  const { html: htmlCap } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; s.config.timeline_token_unit = "total"; });
+  assert(htmlCap.includes("实际总量") && htmlCap.includes("应有 120M") && htmlCap.includes("少 -20M") && htmlCap.includes("兑现 83.3%"), "Capacity KPI summary labels missing");
+  assert(htmlCap.includes("分段少用差值") && htmlCap.includes("基线 0") && htmlCap.includes('stroke="var(--danger)"'), "Default magnified capacity diff view missing");
+  assert(htmlCap.includes("-10M") && !htmlCap.includes("全段归一化"), "Capacity divergence badge should display negative capacity loss");
+  const { html: htmlCapDual } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; s.config.timeline_token_unit = "total"; }, { clickDataset: { tlGzoom: "0" } });
+  assert(htmlCapDual.includes("分段用量：应有 vs 实际") && htmlCapDual.includes("产出速率") && htmlCapDual.includes('class="tl-gap-diff-area"'), "Capacity dual-curve titles and red loss shading missing");
+  const capOkDotY = Number((htmlCapDual.match(/<circle cx="[^"]+" cy="([^"]+)" r="2\.6" fill="var\(--ok\)"/) || [])[1]);
+  const capWarnDotY = Number((htmlCapDual.match(/<circle cx="[^"]+" cy="([^"]+)" r="3\.2" fill="var\(--warn\)"/) || [])[1]);
+  assert(Number.isFinite(capOkDotY) && Number.isFinite(capWarnDotY) && capOkDotY < capWarnDotY - 5, `In capacity mode green should-have curve (${capOkDotY}) must sit visually higher than orange actual curve (${capWarnDotY})`);
+
+  // Quota dual-curve mode: actual quota > lossless quota when cache misses
+  tlFixture.metric = "quota";
+  tlFixture.value_unit = "pct";
+  tlFixture.buckets = [
+    { start_ms: capBaseMs, end_ms: capBaseMs + 600000, total: 20, cum: 20, theo_total: 15, theo_cum: 15, waste: 5, rate_per_hour: 40, rate_smooth: 40, theo_rate_per_hour: 30, theo_rate_smooth: 30, calls: 5, waste_tokens: 500000, miss_events: 1, top_cause: "cold_reload", causes: [{ cause: "cold_reload", waste_tokens: 500000, pct: 100 }], by_account: { "mid_yellow@example.com": 20 }, dominant_key: "mid_yellow@example.com", anomalies: [] },
+    { start_ms: capBaseMs + 600000, end_ms: capBaseMs + 1200000, total: 20, cum: 40, theo_total: 15, theo_cum: 30, waste: 5, rate_per_hour: 40, rate_smooth: 40, theo_rate_per_hour: 30, theo_rate_smooth: 30, calls: 5, waste_tokens: 0, miss_events: 0, top_cause: "", causes: [], by_account: { "mid_yellow@example.com": 20 }, dominant_key: "mid_yellow@example.com", anomalies: [] }
+  ];
+  tlFixture.summary = { ...origTlSummary, theo_direction: "cost", total_spend: 40, theo_total: 30, waste_total: 10, waste_pct: 25, avg_rate_per_hour: 40, theo_avg_rate_per_hour: 30, cache_hit_pct: 91.2, theo_cache_hit_pct: 97.5 };
+  const { html: htmlQuotaDual } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; s.config.timeline_metric = "quota"; });
+  assert(htmlQuotaDual.includes("5h 实耗") && htmlQuotaDual.includes("无损 30%") && htmlQuotaDual.includes("多耗 +10%"), "Quota lossless comparison labels missing");
+  assert(htmlQuotaDual.includes("分段多烧差值") && htmlQuotaDual.includes("耗池速率"), "Quota chart default diff and rate titles missing");
+
+  tlFixture.metric = "tokens";
+  tlFixture.token_unit = "fresh";
+  tlFixture.value_unit = "tokens";
+  tlFixture.buckets = origBuckets;
+  tlFixture.summary = origTlSummary;
 
   const { html: htmlNew, modalHtml } = await renderWithState("all", false, null, {
     openUpdateModal: true,
@@ -454,6 +572,133 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     /\.tl-hover-bar\s*\{[^}]*flex-wrap:\s*nowrap/s.test(builtCssHtml),
     "Hover readout bar must have fixed single-line height and nowrap to prevent chart jitter"
   );
+
+  // Removed Daily/Gaps subtabs: header must stay single-view, legacy subtab config falls back to curves,
+  // and chart anomaly drawer retains forensic detail without jump buttons.
+  assert(
+    !htmlCap.includes("每日明细") && !htmlCap.includes("异常对话") && !htmlCap.includes("曲线对照") && !htmlCap.includes("tl-subtab-list"),
+    "Daily/Gaps subtab navigation must be completely removed from timeline header"
+  );
+  tlFixture.token_unit = "total";
+  tlFixture.buckets = [
+    {
+      start_ms: capBaseMs, end_ms: capBaseMs + 600000,
+      total: 50000000, cum: 50000000, theo_total: 60000000, theo_cum: 60000000, waste: 10000000,
+      rate_per_hour: 50000000, rate_smooth: 50000000, theo_rate_per_hour: 60000000, theo_rate_smooth: 60000000,
+      calls: 10, input: 3000000, cache: 46000000, output: 1000000, theo_input: 1000000, theo_cache: 48000000,
+      waste_tokens: 2000000, waste_usd: 1.5, miss_events: 1, top_cause: "cold_reload", max_mult: 3.0,
+      causes: [{ cause: "cold_reload", label: "冷重装", events: 1, waste_tokens: 2000000, waste_usd: 1.5, pct: 100 }],
+      by_account: { "mid_yellow@example.com": 50000000 }, dominant_key: "mid_yellow@example.com",
+      anomalies: [{ ts_ms: capBaseMs + 120000, cid: "cid-gap-1", title: "SecretAnom Conv", cause: "cold_reload", prev_ctx: 120000, in_t: 450000, ca_t: 0, waste_tokens: 330000, waste_usd: 1.5, prompt: "SecretAnom Prompt text" }]
+    }
+  ];
+  tlFixture.summary = {
+    ...origTlSummary,
+    theo_direction: "capacity",
+    total_spend: 50000000,
+    theo_total: 60000000,
+    waste_total: 10000000,
+    waste_pct: 16.7,
+    realization_pct: 83.3,
+    miss_events: 1
+  };
+  const { html: htmlLegacyDaily } = await renderWithState("all", false, (s) => {
+    s.config.timeline_open = true;
+    s.config.timeline_subtab = "daily";
+  }, { clickDataset: { tlAnom: "0" } });
+  assert(
+    htmlLegacyDaily.includes("分段少用差值") && htmlLegacyDaily.includes("tl-anom-drawer") && htmlLegacyDaily.includes("SecretAnom Prompt text"),
+    "Legacy subtab config must render curves view and inline anomaly forensic drawer"
+  );
+  assert(
+    !htmlLegacyDaily.includes("异常榜") && !htmlLegacyDaily.includes("取证 →") && !htmlLegacyDaily.includes("data-tl-subtab") && !htmlLegacyDaily.includes("每日明细"),
+    "Removed subtabs and jump links must not render in chart view or anomaly drawer"
+  );
+  const { html: htmlAnomLegacyPriv } = await renderWithState("all", true, (s) => {
+    s.config.timeline_open = true;
+    s.config.timeline_subtab = "gaps";
+  }, { clickDataset: { tlAnom: "0" } });
+  assert(!htmlAnomLegacyPriv.includes("SecretAnom"), "Privacy mode must mask conversation title and prompt inside inline anomaly drawer");
+  tlFixture.buckets = origBuckets;
+  tlFixture.summary = origTlSummary;
+
+  // Reset Research (@_mohansolo) + all-account diffusion UI + privacy test
+  const resetResearchFixture = {
+    ok: true,
+    official: {
+      ok: true,
+      status_code: "FRESH_RESET",
+      total_resets: 9,
+      last_interval_days: 4.7,
+      avg_interval_days: 6.2,
+      drop_likelihood_pct: 3,
+      lead: { handle: "_mohansolo", name: "Varun Mohan", role: "Antigravity 负责人", url: "https://x.com/_mohansolo" },
+      latest: {
+        id: "2129336314948681895",
+        announced_ms: now - 3600000,
+        source_url: "https://x.com/_mohansolo/status/2129336314948681895",
+        author: "_mohansolo",
+        text: "Resetting Gemini quota for everyone!",
+        text_zh: "已重置全员 Gemini 配额",
+        models: ["Gemini"]
+      },
+      resets: [
+        { id: "2129336314948681895", announced_ms: now - 3600000, models: ["Gemini"], text_zh: "已重置全员 Gemini 配额", delta_days_from_prev: 4.7 }
+      ]
+    },
+    selected_reset: {
+      id: "2129336314948681895",
+      announced_ms: now - 3600000,
+      source_url: "https://x.com/_mohansolo/status/2129336314948681895",
+      text: "Resetting Gemini quota for everyone!",
+      text_zh: "已重置全员 Gemini 配额",
+      models: ["Gemini"]
+    },
+    live_probe: {
+      connected: true,
+      email: "locked_cur@example.com",
+      realtime_5h: 0.76,
+      realtime_wk: 0.85,
+      realtime_reset_ms: overnightMs,
+      cached_5h: 0.76,
+      status_5h: 0.80,
+      banked_resets: []
+    },
+    audit: {
+      counts: { verified_reset: 1, propagated_pending: 0, needs_propagation: 1, unknown: 0 },
+      revertible_count: 0,
+      effective_ms: now - 4200000,
+      accounts: [
+        { email: "locked_cur@example.com", display_name: "SecretAlpha", is_current: true, last_seen_ms: now - 3000, frac_5h: 0.76, frac_1w: 0.85, correlation_state: "verified_reset", reason: "本地实时命中 Reset", split_brain: { cycles: 26 } },
+        { email: "cool_soon@example.com", display_name: "cool_soon", is_current: false, last_seen_ms: now - 120000, frac_5h: 0.0, frac_1w: 0.0, correlation_state: "needs_propagation", reason: "早于 Reset" }
+      ]
+    }
+  };
+  const { html: htmlRstBtn, modalHtml: rstModalHtml } = await renderWithState("all", false, null, {
+    openResetModal: true,
+    resetResearch: resetResearchFixture,
+    clickPropagate: true,
+    propagateResult: {
+      ok: true,
+      applied_count: 1,
+      message: "已扩散 1 个账号",
+      official: resetResearchFixture.official,
+      audit: { ...resetResearchFixture.audit, counts: { verified_reset: 1, propagated_pending: 1, needs_propagation: 0, unknown: 0 }, revertible_count: 1 },
+      snapshot: {
+        ...fixture,
+        fleet: { ...fixture.fleet, reset_est_accounts: 1 },
+        accounts: fixture.accounts.map((a, idx) => idx === 1 ? { ...a, status: "refreshed", global_reset_sync: { reset_id: "2129336314948681895", verified_live: false }, weekly_info: { ...a.weekly_info, fraction: 1.0, estimated: true }, pools: { gemini: { fraction: 1.0, raw_fraction: 1.0, reset_ms: 0, window: "5h", is_refreshed: false, is_weekly_out: false, burn: null } } } : a)
+      }
+    }
+  });
+  assert(htmlRstBtn.includes('id="btn-reset-research"') && htmlRstBtn.includes("Reset推算"), "Topbar Reset调研 button or card Reset推算 chip missing");
+  assert(rstModalHtml.includes("@_mohansolo") && rstModalHtml.includes("Varun Mohan") && rstModalHtml.includes("双轨 26 轮") && rstModalHtml.includes("已扩散 1 个账号"), "Reset research modal content missing");
+
+  const { modalHtml: rstPrivModal } = await renderWithState("all", true, null, {
+    openResetModal: true,
+    resetResearch: resetResearchFixture
+  });
+  assert(!rstPrivModal.includes("SecretAlpha") && !rstPrivModal.includes("locked_cur@example.com") && rstPrivModal.includes("账号 1"), "Privacy mode leaked identity inside Reset modal");
 
   console.log("UI_BUNDLE_TESTS_OK");
 })();

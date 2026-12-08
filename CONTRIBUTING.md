@@ -10,11 +10,14 @@
 
 - `scripts/quota_matrix/constants.py`：仅放常量、阈值、正则与默认配置 Schema；纯辅助校验函数应短小无副作用。
 - `scripts/quota_matrix/storage.py`：仅负责数据目录解析（支持 `QUOTA_MATRIX_DATA_DIR` 测试隔离）、文件锁 `state_lock`、滚动日志、Schema 归一化与持久化。
-- `scripts/quota_matrix/ls_client.py`：仅负责本地 Language Server 端点探测、HTTP 请求与原始响应解析（`parse_status` 保持纯函数或可注入 `now` 以便单测）。
-- `scripts/quota_matrix/analytics.py`：仅负责有效池归并（含周限联动归零）、平滑燃速估算、调度评分与快照格式化；禁止直接做网络请求或阻塞 I/O。
+- `scripts/quota_matrix/ls_client.py`：仅负责本地 Language Server 端点探测、HTTP 请求与原始响应解析（`parse_status`、`probe_quota_sources` 等保持纯函数或可注入时间以便单测）。
+- `scripts/quota_matrix/analytics.py`：仅负责有效池归并（含周限联动归零与 `global_reset_sync` 推算标记）、平滑燃速估算、调度评分与快照格式化；禁止直接做网络请求或阻塞 I/O。
 - `scripts/quota_matrix/token_log.py`：仅负责读取本机转录步级 Token 账本与只读统计；禁止网络请求与状态写操作。
-- `scripts/quota_matrix/timeline.py`：仅负责按时段归并单账号或全部账号的 Token/额度花费与速率序列。
-- `scripts/quota_core.py`：轻量化门面与 `--hook` CLI 入口，协调 `ls_client`、`storage`、`analytics`、`timeline`，并保持对外导出符号兼容。
+- `scripts/quota_matrix/cache_diag.py`：仅负责步级理论缓存对比与浪费归因（`model_switch`、`idle_ttl_300s`、`boundary_cut`、`cold_reload`、`cache_evict`）。
+- `scripts/quota_matrix/timeline.py`：仅负责按时段归并单账号或全部账号的 Token/额度花费、速率序列与双轨分裂历史清洗（`_clean_quota_history`）。
+- `scripts/quota_matrix/reset_audit.py`：仅负责 X 官方 `@_mohansolo` 全局 Reset 跟踪（含本地缓存）、账号实测相关性审计及全账号安全扩散/回滚。
+- `scripts/quota_matrix/updater.py`：仅负责 GitHub 发布版检测与安全原地更新（严格保留本地 `data/` 目录）。
+- `scripts/quota_core.py`：轻量化门面与 `--hook` CLI 入口，协调上述领域模块并保持对外导出符号兼容。
 - `scripts/mcp_server.py`：FastMCP 工具注册、资源服务（固定 `APP_URI = "ui://quota-matrix/app.html"`）与后台保底轮询。
 - `scripts/build_ui.py`：将 `ui/styles.css`、`ui/vendor/ext-apps-sdk.js`、`ui/app.js` 确定性地打包为 `ui/app.html`；提交前必须确保 `--check` 通过。
 - `ui/`：零外部构建工具，样式 tokens 统一放在顶部暗/亮主题变量中；所有卡片与列表均需兼容超窄边栏（`265px`）至宽屏全窗（`1100px+`）。
