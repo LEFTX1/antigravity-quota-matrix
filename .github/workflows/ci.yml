@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Rust unit & integration tests
+        run: cargo test --manifest-path rust/Cargo.toml --verbose
+
+      - name: Verify ui/app.html bundle & UI tests
+        run: node scripts/test_ui_bundle.js
+
+      - name: Verify release build compiles
+        run: cargo check --release --manifest-path rust/Cargo.toml

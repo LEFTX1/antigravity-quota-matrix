@@ -4019,7 +4019,7 @@
     const cmds = info?.commands || {};
     if (isWin && cmds.windows) return cmds.windows;
     if (!isWin && cmds.unix) return cmds.unix;
-    return cmds.windows || cmds.agy || `irm ${DEFAULT_REPO_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/install.ps1 | iex`;
+    return cmds.windows || cmds.agy || `irm ${DEFAULT_REPO_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/scripts/install.ps1 | iex`;
   }
 
   function renderUpdateModalHtml() {

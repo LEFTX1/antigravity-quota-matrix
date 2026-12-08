@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="84" height="84" alt="Antigravity 额度监控 Logo" />
+<img src="docs/assets/logo.svg" width="84" height="84" alt="Antigravity 额度监控 Logo" />
 
 # Antigravity 额度监控 (Quota Monitor)
 
@@ -15,28 +15,28 @@
 ## 实机界面预览 · Visual Preview
 
 <p align="center">
-  <img src="docs/preview-overview.png" alt="Antigravity Quota Monitor v3.2.0 Overview Dashboard" width="100%" />
+  <img src="docs/assets/preview-overview.png" alt="Antigravity Quota Monitor v3.2.0 Overview Dashboard" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/preview-reset-research.png" alt="X Global Reset Research and All-Account Propagation Modal" width="100%" /><br />
+  <img src="docs/assets/preview-reset-research.png" alt="X Global Reset Research and All-Account Propagation Modal" width="100%" /><br />
   <sub><strong>🔭 X 官方 Reset 调研 &amp; 全账号一键扩散（v3.2.0）</strong><br />追踪 <code>@_mohansolo</code> 全局 Reset 公告与历史记录 · 对比本地三源探测与各号实测命中/双轨分裂状态 · 一键扩散离线旧号并支持随时撤回</sub>
 </p>
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/preview-timeline.png" alt="Actual vs Theoretical Cache Dual-Curves & 5h Waterline" width="100%" /><br />
+      <img src="docs/assets/preview-timeline.png" alt="Actual vs Theoretical Cache Dual-Curves & 5h Waterline" width="100%" /><br />
       <sub><strong>📈 实际 vs 理论缓存双曲线 &amp; 5h 额度水位</strong><br />剥离切模型/冷重装/超 5m TTL 浪费 · 一键切换速率对比与 5h 额度剩余水位线</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/preview-cache-diag.png" alt="Inline Anomaly Hover & Prompt Forensics Drawer" width="100%" /><br />
+      <img src="docs/assets/preview-cache-diag.png" alt="Inline Anomaly Hover & Prompt Forensics Drawer" width="100%" /><br />
       <sub><strong>🔍 点击异常标记直出 Prompt 逐轮取证</strong><br />定位掉缓存根因与美元浪费估算 · 展开对应对话标题、上下文跳变与触发 Prompt</sub>
     </td>
   </tr>
   <tr>
     <td align="center" colspan="2">
-      <img src="docs/preview-focus-privacy.png" alt="Focus Light View and Privacy Masking Mode" width="100%" /><br />
+      <img src="docs/assets/preview-focus-privacy.png" alt="Focus Light View and Privacy Masking Mode" width="100%" /><br />
       <sub><strong>🌗 窄栏聚焦（暖白主题） &amp; 一键防录屏隐私脱敏</strong><br />侧边栏紧凑聚焦当前/推荐接力号 · 脱敏模式彻底隐藏邮箱与头像，同时清晰标注 <code>Reset推算</code> 待校准账号</sub>
     </td>
   </tr>
@@ -65,23 +65,23 @@ Please install the Google Antigravity plugin from https://github.com/LEFTX1/anti
 #### Windows (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/scripts/install.ps1 | iex
 ```
 
 #### macOS / Linux (Bash)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/scripts/install.sh | bash
 ```
 
 #### Antigravity CLI (`agy`)
 
 ```bash
 agy plugin install https://github.com/LEFTX1/antigravity-quota-matrix
-python -m pip install -r requirements.txt
+cargo build --release --manifest-path ~/.gemini/config/plugins/quota-matrix/rust/Cargo.toml
 ```
 
-> 安装与升级均会保留本地 `~/.gemini/config/plugins/quota-matrix/data/state.json`。安装后在 Antigravity **Customizations > Installed** 重载插件或重启客户端即可生效。
+> **纯原生 Rust 二进制（零 Python 依赖）**，安装与升级均会保留本地 `~/.gemini/config/plugins/quota-matrix/data/state.json`。安装后在 Antigravity **Customizations > Installed** 重载插件或重启客户端即可生效。
 
 ---
 
@@ -110,26 +110,22 @@ python -m pip install -r requirements.txt
 
 ```text
 antigravity-quota-matrix/
-├── assets/logo.svg            # 插件图标
-├── docs/                      # 预览截图（preview-*.png）与赞助二维码资源
-├── scripts/
-│   ├── quota_matrix/          # 核心领域包（constants / storage / ls_client / analytics / timeline / token_log / cache_diag / reset_audit / updater）
-│   ├── quota_core.py          # 公共入口门面、Tick 与 Hook CLI（--hook）
-│   ├── mcp_server.py          # FastMCP Server 与后台保底轮询
-│   └── build_ui.py            # 单文件前端打包器（支持 --check 一致性校验）
-├── skills/quota-matrix/       # Agent Skill 描述
-├── tests/                     # Python unittest + Node UI 自动化测试集
+├── .github/                   # CI 工作流（ci.yml）与贡献指南（CONTRIBUTING.md）
+├── docs/                      # CHANGELOG.md 与视觉资源（docs/assets/logo.svg, preview-*.png）
+├── rust/                      # 纯原生 Rust 后端 Crate（Cargo.toml, Cargo.lock, src/）
+│   └── src/                   # constants / storage / ls_client / analytics / timeline / token_log / cache_diag / reset_audit / updater / build_ui / mcp_stdio
+├── scripts/                   # 跨平台安装脚本（install.ps1, install.sh）与前端自动化校验（test_ui_bundle.js）
+├── skills/quota-matrix/       # Agent Skill 描述（SKILL.md）
 ├── ui/
 │   ├── vendor/ext-apps-sdk.js # MCP Ext-Apps SDK
 │   ├── styles.css             # 极简暗炭 / 暖白双主题响应式样式
 │   ├── app.js                 # 前端状态机与无框架视图渲染
-│   └── app.html               # 由 build_ui.py 生成的单文件产物
-├── CONTRIBUTING.md            # 代码风格、模块边界与提交流程规范
+│   └── app.html               # 由 --build-ui 生成的单文件产物
 ├── hooks.json                 # Antigravity 生命周期 Hook 声明
 ├── mcp_config.json            # MCP stdio 启动配置
 ├── plugin.json                # Antigravity 插件清单
-├── pyproject.toml             # Python 项目元信息与检查配置
-└── requirements.txt           # 运行时依赖（mcp>=1.2.0）
+├── LICENSE
+└── README.md
 ```
 
 ---
@@ -160,20 +156,20 @@ antigravity-quota-matrix/
 
 ## 开发与测试 / Development & Testing
 
-改动前端源码（`ui/styles.css` 或 `ui/app.js`）后，须重新生成单文件产物 [app.html](ui/app.html) 并运行完整校验；具体规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+改动前端源码（`ui/styles.css` 或 `ui/app.js`）后，须重新生成单文件产物 [app.html](ui/app.html) 并运行完整校验；具体规范见 [CONTRIBUTING.md](.github/CONTRIBUTING.md)。
 
 ```bash
-# 1. 打包前端产物（或使用 --check 校验一致性）
-python scripts/build_ui.py
-python scripts/build_ui.py --check
+# 1. 打包前端产物（或使用 --check-ui 校验一致性）
+cargo run --manifest-path rust/Cargo.toml -- --build-ui
+cargo run --manifest-path rust/Cargo.toml -- --check-ui
 
-# 2. 静态语法检查
-python -m compileall -q scripts tests
+# 2. 运行 Rust 单元测试与发布版构建
+cargo test --manifest-path rust/Cargo.toml
+cargo build --release --manifest-path rust/Cargo.toml
+
+# 3. 运行前端自动化测试
 node --check ui/app.js
-
-# 3. 运行 Python 与前端自动化测试
-python -m unittest discover -s tests -v
-node tests/test_ui_bundle.js
+node scripts/test_ui_bundle.js
 ```
 
 ---
@@ -194,12 +190,12 @@ node tests/test_ui_bundle.js
   <table>
     <tr>
       <td align="center">
-        <img src="./docs/alipay.jpg" width="220" alt="支付宝 Alipay" />
+        <img src="docs/assets/alipay.jpg" width="220" alt="支付宝 Alipay" />
         <br />
         <sub><b>支付宝 (Alipay)</b></sub>
       </td>
       <td align="center">
-        <img src="./docs/wechat.png" width="220" alt="微信支付 WeChat Pay" />
+        <img src="docs/assets/wechat.png" width="220" alt="微信支付 WeChat Pay" />
         <br />
         <sub><b>微信支付 (WeChat Pay)</b></sub>
       </td>

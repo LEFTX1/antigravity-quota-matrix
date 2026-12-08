@@ -16,13 +16,13 @@ const bundlePath = path.join(repoRoot, "ui", "app.html");
 // 1. Verify ui/app.html matches styles.css + vendor SDK + app.js
 const binCandidates = [
   path.join(repoRoot, "bin", process.platform === "win32" ? "quota-matrix.exe" : "quota-matrix"),
-  path.join(repoRoot, "target", "release", process.platform === "win32" ? "quota-matrix.exe" : "quota-matrix"),
+  path.join(repoRoot, "rust", "target", "release", process.platform === "win32" ? "quota-matrix.exe" : "quota-matrix"),
 ];
 const prebuiltBin = binCandidates.find((p) => fs.existsSync(p));
 if (prebuiltBin) {
   execFileSync(prebuiltBin, ["--check-ui"], { stdio: "inherit" });
 } else {
-  execFileSync("cargo", ["run", "--quiet", "--", "--check-ui"], { cwd: repoRoot, stdio: "inherit" });
+  execFileSync("cargo", ["run", "--manifest-path", path.join(repoRoot, "rust", "Cargo.toml"), "--quiet", "--", "--check-ui"], { cwd: repoRoot, stdio: "inherit" });
 }
 
 const bundle = fs.readFileSync(bundlePath, "utf-8");

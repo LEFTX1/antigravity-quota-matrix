@@ -21,13 +21,10 @@ const MANAGED_FILES: &[&str] = &[
     "plugin.json",
     "mcp_config.json",
     "hooks.json",
-    "install.sh",
-    "install.ps1",
     "README.md",
-    "CHANGELOG.md",
     "LICENSE",
 ];
-const MANAGED_DIRS: &[&str] = &["assets", "bin", "scripts", "skills", "rules", "ui"];
+const MANAGED_DIRS: &[&str] = &["bin", "docs", "rust", "scripts", "skills", "rules", "ui"];
 const STALE_PRUNE_EXTS: &[&str] = &[
     ".py", ".ps1", ".sh", ".bat", ".exe", ".js", ".css", ".html", ".json", ".md", ".svg",
 ];
@@ -163,8 +160,8 @@ fn install_commands(repo_slug: &str) -> Value {
     let repo_url = format!("https://github.com/{repo_slug}");
     let raw_base = format!("https://raw.githubusercontent.com/{repo_slug}/main");
     json!({
-        "windows": format!("irm {raw_base}/install.ps1 | iex"),
-        "unix": format!("curl -fsSL {raw_base}/install.sh | bash"),
+        "windows": format!("irm {raw_base}/scripts/install.ps1 | iex"),
+        "unix": format!("curl -fsSL {raw_base}/scripts/install.sh | bash"),
         "agy": format!("agy plugin install {repo_url}"),
     })
 }
@@ -314,10 +311,14 @@ where
         .trim()
         .to_string();
     let has_update = is_newer_version(&latest_ver, &disk_ver);
-    let changelog_url = format!("{raw_base}/CHANGELOG.md");
-    let notes = fetch_fn(&changelog_url, 5.0)
-        .ok()
-        .map(|md| extract_changelog_section(&md, &latest_ver))
+    let notes = ["docs/CHANGELOG.md", "CHANGELOG.md"]
+        .into_iter()
+        .find_map(|rel| {
+            fetch_fn(&format!("{raw_base}/{rel}"), 5.0)
+                .ok()
+                .map(|md| extract_changelog_section(&md, &latest_ver))
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_default();
 
     let out = json!({
@@ -520,9 +521,14 @@ where
         .and_then(|v| v.as_str())
         .unwrap_or(&prev_ver)
         .to_string();
-    let notes = fs::read_to_string(root.join("CHANGELOG.md"))
-        .ok()
-        .map(|md| extract_changelog_section(&md, &new_ver))
+    let notes = ["docs/CHANGELOG.md", "CHANGELOG.md"]
+        .into_iter()
+        .find_map(|rel| {
+            fs::read_to_string(root.join(rel))
+                .ok()
+                .map(|md| extract_changelog_section(&md, &new_ver))
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_default();
     let _ = fs::remove_dir_all(&stage_dir);
 

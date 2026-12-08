@@ -1,5 +1,5 @@
 ﻿# Antigravity Quota Monitor (quota-matrix) — Windows One-Line Installer
-# Usage: irm https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/scripts/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
@@ -25,7 +25,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
-    $CopyFiles = @("plugin.json", "README.md", "CHANGELOG.md", "LICENSE", "Cargo.toml", "mcp_config.json", "hooks.json")
+    $CopyFiles = @("plugin.json", "README.md", "LICENSE", "mcp_config.json", "hooks.json")
     foreach ($f in $CopyFiles) {
         $s = Join-Path $SrcDir $f
         if (Test-Path $s) {
@@ -33,7 +33,7 @@ try {
         }
     }
 
-    $CopyDirs = @("assets", "bin", "skills", "src", "ui")
+    $CopyDirs = @("bin", "docs", "rust", "scripts", "skills", "ui")
     foreach ($d in $CopyDirs) {
         $s = Join-Path $SrcDir $d
         $dest = Join-Path $TargetDir $d
@@ -77,10 +77,10 @@ try {
     if (-not (Test-Path $BinPath) -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
         Write-Host "    Building Rust binary via cargo build --release ..."
         Push-Location $TargetDir
-        cargo build --release
-        if ($LASTEXITCODE -eq 0 -and (Test-Path "target\release\quota-matrix.exe")) {
+        cargo build --release --manifest-path rust/Cargo.toml
+        if ($LASTEXITCODE -eq 0 -and (Test-Path "rust\target\release\quota-matrix.exe")) {
             New-Item -ItemType Directory -Force -Path "bin" | Out-Null
-            Copy-Item "target\release\quota-matrix.exe" $BinPath -Force
+            Copy-Item "rust\target\release\quota-matrix.exe" $BinPath -Force
         }
         Pop-Location
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Antigravity Quota Monitor (quota-matrix) — macOS / Linux Installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-quota-matrix/main/scripts/install.sh | bash
 
 set -euo pipefail
 
@@ -34,13 +34,13 @@ fi
 
 mkdir -p "${TARGET_DIR}"
 
-for f in plugin.json README.md CHANGELOG.md LICENSE Cargo.toml mcp_config.json hooks.json; do
+for f in plugin.json README.md LICENSE mcp_config.json hooks.json; do
   if [ -f "${SRC_DIR}/${f}" ]; then
     cp -f "${SRC_DIR}/${f}" "${TARGET_DIR}/${f}"
   fi
 done
 
-for d in assets bin skills src ui; do
+for d in bin docs rust scripts skills ui; do
   if [ -d "${SRC_DIR}/${d}" ]; then
     rm -rf "${TARGET_DIR:?}/${d}"
     cp -R "${SRC_DIR}/${d}" "${TARGET_DIR}/${d}"
@@ -51,7 +51,7 @@ echo "    Installed plugin files to: ${TARGET_DIR}"
 
 if [ ! -x "${TARGET_DIR}/bin/quota-matrix" ] && command -v cargo >/dev/null 2>&1; then
   echo "    Building native binary via cargo build --release ..."
-  (cd "${TARGET_DIR}" && cargo build --release && mkdir -p bin && cp -f target/release/quota-matrix bin/quota-matrix)
+  (cd "${TARGET_DIR}" && cargo build --release --manifest-path rust/Cargo.toml && mkdir -p bin && cp -f rust/target/release/quota-matrix bin/quota-matrix)
 fi
 
 REFRESHED=0

@@ -1,19 +1,10 @@
 # Runtime local data & logs (never commit user emails or tokens)
 data/
 
-# Python caches & packaging
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-.pytest_cache/
-.ruff_cache/
-.venv/
+# Rust build output & local native binaries
+target/
+/bin/
 
 # OS & editor clutter
 .DS_Store
 Thumbs.db
-
-# Rust build output & local native binaries
-/target/
-/bin/
