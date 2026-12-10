@@ -1,6 +1,7 @@
+use crate::agy_client::probe_agy_quota;
 use crate::analytics::{display_name_for, effective_pool, get_snapshot};
 use crate::constants::WEEKLY_LIMIT_FRACTION;
-use crate::ls_client::probe_quota_sources;
+use crate::core::apply_record;
 use crate::proxy::build_external_agent;
 use crate::storage::{get_data_dir, load_state, now_epoch, save_state, state_lock};
 use chrono::DateTime;
@@ -533,6 +534,20 @@ fn pick_reset_item<'a>(official: &'a Value, reset_id: &str) -> Option<&'a Value>
 pub fn research_quota_reset(force: bool, probe_ls: bool, reset_id: &str) -> Value {
     let now = now_epoch();
     let official = fetch_varun_resets(force);
+    let mut live_probe = if probe_ls {
+        probe_agy_quota(18.0)
+    } else {
+        Value::Null
+    };
+    if let Some(rec) = live_probe
+        .as_object_mut()
+        .and_then(|o| o.remove("_record"))
+    {
+        let _g = state_lock();
+        let mut st = load_state();
+        apply_record(&mut st, &rec, now, None);
+        save_state(&st);
+    }
     let st = load_state();
     let selected = pick_reset_item(&official, reset_id).cloned().unwrap_or(Value::Null);
     let audit = if selected.is_object() {
@@ -545,11 +560,6 @@ pub fn research_quota_reset(force: bool, probe_ls: bool, reset_id: &str) -> Valu
             "counts": {"verified_reset": 0, "propagated_pending": 0, "needs_propagation": 0},
             "accounts": [],
         })
-    };
-    let live_probe = if probe_ls {
-        probe_quota_sources(5.0)
-    } else {
-        Value::Null
     };
 
     json!({

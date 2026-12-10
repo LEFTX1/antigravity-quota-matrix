@@ -52,8 +52,8 @@ fn read_lf(path: &Path) -> Result<String, String> {
 pub fn render_app_html(plugin_root: &Path) -> Result<String, String> {
     let ui_dir = plugin_root.join("ui");
     let logo_path = {
-        let p = plugin_root.join("docs").join("assets").join("logo.svg");
-        if p.is_file() { p } else { plugin_root.join("assets").join("logo.svg") }
+        let p = plugin_root.join("assets").join("logo.svg");
+        if p.is_file() { p } else { plugin_root.join("docs").join("assets").join("logo.svg") }
     };
     let logo_svg = read_lf(&logo_path)?;
     let styles = read_lf(&ui_dir.join("styles.css"))?;

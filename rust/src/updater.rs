@@ -1,4 +1,3 @@
-use crate::ls_client::discover_endpoints;
 use crate::proxy::build_external_agent;
 use crate::storage::{get_data_dir, now_epoch, plugin_root};
 use serde_json::{json, Value};
@@ -24,7 +23,7 @@ const MANAGED_FILES: &[&str] = &[
     "README.md",
     "LICENSE",
 ];
-const MANAGED_DIRS: &[&str] = &["bin", "docs", "rust", "scripts", "skills", "rules", "ui"];
+const MANAGED_DIRS: &[&str] = &["assets", "bin", "docs", "rust", "scripts", "skills", "rules", "ui"];
 const STALE_PRUNE_EXTS: &[&str] = &[
     ".py", ".ps1", ".sh", ".bat", ".exe", ".js", ".css", ".html", ".json", ".md", ".svg",
 ];
@@ -166,31 +165,9 @@ fn install_commands(repo_slug: &str) -> Value {
     })
 }
 
-pub fn trigger_mcp_server_refresh(server_name: &str) -> bool {
-    let eps = discover_endpoints();
-    if eps.is_empty() {
-        return false;
-    }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(3))
-        .build();
-    for ep in eps {
-        let url = format!(
-            "http://{}:{}/exa.language_server_pb.LanguageServerService/RefreshMcpServers",
-            ep.host, ep.port
-        );
-        let body_str = json!({"serverName": server_name}).to_string();
-        if let Ok(r) = agent
-            .post(&url)
-            .set("Content-Type", "application/json")
-            .set("x-codeium-csrf-token", &ep.csrf_token)
-            .send_string(&body_str)
-        {
-            if r.status() == 200 {
-                return true;
-            }
-        }
-    }
+/// Intentionally does not invoke private internal Language Server RPCs.
+/// Users reload the plugin in Antigravity Customizations or restart the client.
+pub fn trigger_mcp_server_refresh(_server_name: &str) -> bool {
     false
 }
 

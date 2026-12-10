@@ -9,6 +9,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const UNATTRIBUTED_KEY: &str = "__unattributed__";
+const ATTR_PAD_SEC: i64 = 180;
 
 #[derive(Clone, Debug)]
 pub struct AccountSpan {
@@ -17,8 +18,46 @@ pub struct AccountSpan {
     pub end: i64,
 }
 
-pub fn build_account_spans(st: &Value) -> Vec<AccountSpan> {
+fn infer_history_spans(st: &Value) -> Vec<(i64, i64, String, i32)> {
     let mut out = Vec::new();
+    let Some(accts) = st.get("accounts").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    for (email, acct) in accts {
+        let em = email.trim();
+        if em.is_empty() {
+            continue;
+        }
+        let Some(hist) = acct.get("history").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let mut ts_list: Vec<i64> = hist
+            .iter()
+            .filter_map(|h| h.get("ts").and_then(|v| v.as_i64()).filter(|&t| t > 0))
+            .collect();
+        if ts_list.is_empty() {
+            continue;
+        }
+        ts_list.sort_unstable();
+        ts_list.dedup();
+        let mut seg_s = ts_list[0];
+        let mut seg_e = ts_list[0];
+        for &ts in &ts_list[1..] {
+            if ts - seg_e <= 1800 {
+                seg_e = ts;
+            } else {
+                out.push((seg_s, seg_e, em.to_string(), 0));
+                seg_s = ts;
+                seg_e = ts;
+            }
+        }
+        out.push((seg_s, seg_e, em.to_string(), 0));
+    }
+    out
+}
+
+pub fn build_account_spans(st: &Value) -> Vec<AccountSpan> {
+    let mut raw: Vec<(i64, i64, String, i32)> = Vec::new();
     if let Some(arr) = st.get("spans").and_then(|v| v.as_array()) {
         for item in arr {
             let em = item
@@ -32,38 +71,86 @@ pub fn build_account_spans(st: &Value) -> Vec<AccountSpan> {
             let s = item.get("start").and_then(|v| v.as_i64()).unwrap_or(0);
             let e = item.get("end").and_then(|v| v.as_i64()).unwrap_or(s);
             if s > 0 {
-                out.push(AccountSpan {
-                    email: em.to_string(),
-                    start: s.min(e),
-                    end: s.max(e),
-                });
+                raw.push((s.min(e), s.max(e), em.to_string(), 1));
             }
         }
     }
-    out.sort_by_key(|sp| (sp.start, sp.end));
-    out
+    raw.extend(infer_history_spans(st));
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    raw.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.3.cmp(&a.3)).then_with(|| a.1.cmp(&b.1)));
+
+    let mut merged: Vec<(i64, i64, String, i32)> = Vec::with_capacity(raw.len());
+    for (mut s0, s1, em, pri) in raw {
+        if let Some(prev) = merged.last_mut() {
+            if prev.2 == em && s0 <= prev.1 + SPAN_MERGE_GAP_SEC {
+                prev.1 = prev.1.max(s1);
+                prev.3 = prev.3.max(pri);
+                continue;
+            }
+            if s0 <= prev.1 {
+                if prev.3 > pri {
+                    s0 = prev.1 + 1;
+                    if s0 > s1 {
+                        continue;
+                    }
+                } else if pri > prev.3 {
+                    prev.1 = s0 - 1;
+                    if prev.0 > prev.1 {
+                        merged.pop();
+                    }
+                } else {
+                    let mid = (prev.1 + s0) / 2;
+                    prev.1 = mid;
+                    s0 = mid + 1;
+                    if s0 > s1 {
+                        continue;
+                    }
+                }
+            }
+        }
+        if s0 <= s1 {
+            merged.push((s0, s1, em, pri));
+        }
+    }
+
+    merged
+        .into_iter()
+        .filter(|x| x.0 <= x.1)
+        .map(|(start, end, email, _)| AccountSpan { email, start, end })
+        .collect()
 }
 
 pub fn attribute_timestamp(ts: i64, spans: &[AccountSpan]) -> String {
-    for sp in spans.iter().rev() {
+    if spans.is_empty() {
+        return UNATTRIBUTED_KEY.to_string();
+    }
+    // Binary search last span with start <= ts
+    let pos = spans.partition_point(|sp| sp.start <= ts);
+    if pos > 0 {
+        let idx = pos - 1;
+        let sp = &spans[idx];
         if ts >= sp.start && ts <= sp.end {
             return sp.email.clone();
         }
-    }
-    // Tight boundary tolerance (<=15s) when hook timestamps sit right on the edge
-    let mut best: Option<(i64, &str)> = None;
-    for sp in spans {
-        let dist = if ts < sp.start {
-            sp.start - ts
-        } else {
-            ts - sp.end
-        };
-        if dist <= 15 && best.map(|b| dist < b.0).unwrap_or(true) {
-            best = Some((dist, sp.email.as_str()));
+        let mut right_lim = sp.end + ATTR_PAD_SEC;
+        if idx + 1 < spans.len() {
+            right_lim = right_lim.min((sp.end + spans[idx + 1].start) / 2);
+        }
+        if ts <= right_lim {
+            return sp.email.clone();
         }
     }
-    if let Some((_, em)) = best {
-        return em.to_string();
+    if pos < spans.len() {
+        let next_sp = &spans[pos];
+        let mut left_lim = next_sp.start - ATTR_PAD_SEC;
+        if pos > 0 {
+            left_lim = left_lim.max((spans[pos - 1].end + next_sp.start) / 2 + 1);
+        }
+        if ts >= left_lim {
+            return next_sp.email.clone();
+        }
     }
     UNATTRIBUTED_KEY.to_string()
 }
@@ -284,7 +371,7 @@ pub fn build_usage_timeline(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn build_usage_timeline_from_sources(
     st: &Value,
     raw_scope: &str,
@@ -408,22 +495,20 @@ pub fn build_usage_timeline_from_ref(
         color_map.insert(em.clone(), idx);
     }
 
-    // Track quota deltas & coverage window per account
+    // Track quota deltas & coverage window per account (plus fleet-wide quota spend for scope_share_pct)
+    let mut fleet_quota_by_acct: HashMap<String, f64> = HashMap::new();
     let mut quota_spent_by_acct: HashMap<String, f64> = HashMap::new();
     let mut hist_cov_by_acct: HashMap<String, (i64, i64, f64)> = HashMap::new(); // (min_ts, max_ts, pct)
     let mut quota_waterlines: Map<String, Value> = Map::new();
 
     for (em, acct) in raw_accts {
-        if scope != "all" && scope != em {
-            continue;
-        }
         let deltas = extract_quota_deltas(acct);
-        let mut acct_q_sum = 0.0f64;
+        let mut fleet_q_sum = 0.0f64;
         for (t0, t1, pct) in &deltas {
             let mid = (t0 + t1) / 2;
             if mid >= win_start && mid < win_end {
-                acct_q_sum += *pct;
-                if metric == "quota" {
+                fleet_q_sum += *pct;
+                if metric == "quota" && (scope == "all" || scope == em) {
                     if let Some(bi) = bucket_index_for(mid) {
                         buckets[bi].quota_spent += *pct;
                         *buckets[bi].by_acct_val.entry(em.clone()).or_insert(0.0) += *pct;
@@ -431,12 +516,41 @@ pub fn build_usage_timeline_from_ref(
                 }
             }
         }
-        if acct_q_sum > 0.0 {
-            quota_spent_by_acct.insert(em.clone(), acct_q_sum);
+        if fleet_q_sum > 0.0 {
+            fleet_quota_by_acct.insert(em.clone(), fleet_q_sum);
+            if scope == "all" || scope == em {
+                quota_spent_by_acct.insert(em.clone(), fleet_q_sum);
+            }
+        }
+        if scope != "all" && scope != em {
+            continue;
         }
 
         if let Some(hist) = acct.get("history").and_then(|v| v.as_array()) {
-            let cleaned = clean_quota_history(hist);
+            let mut cleaned = clean_quota_history(hist);
+            let last_seen = acct
+                .get("last_seen")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .round() as i64;
+            if last_seen >= win_start && last_seen <= win_end.min(now_s) {
+                if let Some(ep) = crate::analytics::effective_pool(acct, now) {
+                    let is_wk = ep.get("window").and_then(|v| v.as_str()) == Some("weekly");
+                    let is_ref = ep.get("is_refreshed").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if !is_wk && !is_ref {
+                        let frac = ep.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let rst = ep.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i64;
+                        if cleaned.last().map(|p| last_seen - p.ts > 60).unwrap_or(true) {
+                            cleaned.push(CleanHistPt {
+                                ts: last_seen,
+                                g: frac,
+                                gr: rst,
+                                gw: "5h".to_string(),
+                            });
+                        }
+                    }
+                }
+            }
             let mut in_win: Vec<&CleanHistPt> = cleaned
                 .iter()
                 .filter(|p| p.ts >= win_start && p.ts <= win_end)
@@ -498,6 +612,7 @@ pub fn build_usage_timeline_from_ref(
         cov_theo_in: i64,
         cov_theo_ca: i64,
     }
+    let mut fleet_token_by_acct: HashMap<String, f64> = HashMap::new();
     let mut share_by_acct: HashMap<String, ShareAccum> = HashMap::new();
     let mut conv_anomalies_in_bucket: Vec<HashSet<String>> = vec![HashSet::new(); n_buckets];
     let mut bucket_switches: Vec<Vec<(String, String)>> = vec![Vec::new(); n_buckets];
@@ -514,14 +629,25 @@ pub fn build_usage_timeline_from_ref(
             return;
         };
         let (acct_key, _) = attribute_conv_info(cid, bin_ep, st, &spans);
-        if scope != "all" && scope != acct_key {
-            return;
-        }
         let calls = b_arr[1];
         let in_t = b_arr[2];
         let ca_t = b_arr[3];
         let out_t = b_arr[4];
         let act_usd_m = b_arr[5];
+        let b_val_for_fleet = match metric {
+            "tokens" => match token_unit {
+                "fresh" => (in_t + out_t) as f64,
+                "usd" => act_usd_m as f64 / 1e6,
+                _ => (in_t + ca_t + out_t) as f64,
+            },
+            _ => 0.0,
+        };
+        if metric == "tokens" && b_val_for_fleet > 0.0 {
+            *fleet_token_by_acct.entry(acct_key.clone()).or_insert(0.0) += b_val_for_fleet;
+        }
+        if scope != "all" && scope != acct_key {
+            return;
+        }
         let theo_in = *b_arr.get(6).unwrap_or(&in_t);
         let theo_ca = *b_arr.get(7).unwrap_or(&ca_t);
         let theo_usd_m = *b_arr.get(8).unwrap_or(&act_usd_m);
@@ -596,9 +722,16 @@ pub fn build_usage_timeline_from_ref(
                     let s_in = arr[6].as_i64().unwrap_or(0);
                     let s_ca = arr[7].as_i64().unwrap_or(0);
                     let mult_x10 = arr[8].as_i64().unwrap_or(10);
+                    let step_idx = arr[9].as_i64().unwrap_or(0);
                     let mod_s = arr[10].as_str().unwrap_or("");
                     let prompt = arr[11].as_str().unwrap_or("");
                     let prev_mod_s = arr.get(12).and_then(|v| v.as_str()).unwrap_or(mod_s);
+                    let cause_str = idx_to_cause(c_idx);
+                    let cause_lbl = CAUSE_NAMES
+                        .iter()
+                        .find(|&&(k, _)| k == cause_str)
+                        .map(|x| x.1)
+                        .unwrap_or(cause_str);
 
                     let (to_acct, _) = attribute_conv_info(cid, ats, st, &spans);
                     let pre_ts = (ats - gap_sec.max(10)).max(0);
@@ -618,15 +751,19 @@ pub fn build_usage_timeline_from_ref(
                         "cid": cid,
                         "title": title,
                         "prompt": prompt,
-                        "cause": idx_to_cause(c_idx),
+                        "cause": cause_str,
+                        "label": cause_lbl,
                         "waste_tokens": w_in,
                         "waste_usd": (w_usd_m as f64) / 1e6,
                         "ts_ms": ats * 1000,
                         "prev_ctx": prev_ctx,
                         "in_t": s_in,
                         "ca_t": s_ca,
+                        "dt_sec": gap_sec,
                         "gap_sec": gap_sec,
+                        "mult": (mult_x10 as f64) / 10.0,
                         "mult_x10": mult_x10,
+                        "step_idx": step_idx,
                         "model": mod_s,
                         "prev_model": prev_mod_s,
                         "account_key": to_acct,
@@ -723,8 +860,16 @@ pub fn build_usage_timeline_from_ref(
     let mut rate_raw = Vec::with_capacity(n_buckets);
     let mut theo_rate_raw = Vec::with_capacity(n_buckets);
 
+    let mut eff_secs = Vec::with_capacity(n_buckets);
     for (i, bw) in buckets.iter().enumerate() {
-        let dur_h = ((bw.end_s - bw.start_s).max(1) as f64) / 3600.0;
+        let full_s = (bw.end_s - bw.start_s).max(1) as f64;
+        let eff_s = if now_s > bw.start_s && now_s < bw.end_s {
+            ((now_s - bw.start_s) as f64).clamp(60.0_f64.min(full_s), full_s)
+        } else {
+            full_s
+        };
+        eff_secs.push(eff_s);
+        let dur_h = eff_s / 3600.0;
         let qa = bw.in_t as f64 + 0.1 * (bw.ca_t as f64) + 8.0 * (bw.out_t as f64);
         let qt = bw.theo_in as f64 + 0.1 * (bw.theo_ca as f64) + 8.0 * (bw.out_t as f64);
         let (act, theo) = if metric == "quota" {
@@ -775,7 +920,9 @@ pub fn build_usage_timeline_from_ref(
     let mut total_calls = 0i64;
     let mut total_miss = 0i64;
     let mut active_buckets = 0i64;
+    let mut active_sec_sum = 0.0f64;
     let mut peak_rate = 0.0f64;
+    let mut latest_active_rate = 0.0f64;
     let mut global_causes: HashMap<String, (i64, i64, i64)> = HashMap::new();
     let mut handoffs = 0i64;
     let mut prev_dom_real = String::new();
@@ -797,6 +944,10 @@ pub fn build_usage_timeline_from_ref(
         total_miss += bw.miss_events;
         if act > 0.0 || bw.calls > 0 {
             active_buckets += 1;
+            active_sec_sum += eff_secs[i];
+            if act > 0.0 {
+                latest_active_rate = rate_raw[i];
+            }
         }
         peak_rate = peak_rate.max(rate_raw[i]);
 
@@ -856,13 +1007,30 @@ pub fn build_usage_timeline_from_ref(
             .to_string();
 
         let mut diag_notes = Vec::new();
-        let distinct_convs = conv_anomalies_in_bucket[i].len();
-        if distinct_convs >= 2 {
-            diag_notes.push(format!("同窗 {distinct_convs} 个对话触发缓存重算"));
+        if !bucket_switches[i].is_empty() {
+            diag_notes.push("触发原因：本时段发生切换账号（跨账号 KV Cache 不互通）".to_string());
+        } else {
+            let distinct_convs = conv_anomalies_in_bucket[i].len();
+            if distinct_convs >= 2 {
+                diag_notes.push(format!("同窗 {distinct_convs} 个对话触发缓存重算"));
+            }
         }
-        if let Some((from_a, to_a)) = bucket_switches[i].first() {
-            diag_notes.push(format!("切换账号 {from_a} -> {to_a}"));
-        }
+
+        let mut sorted_anoms = bw.anomalies.clone();
+        sorted_anoms.sort_by(|a, b| {
+            b["waste_tokens"]
+                .as_i64()
+                .unwrap_or(0)
+                .cmp(&a["waste_tokens"].as_i64().unwrap_or(0))
+                .then_with(|| {
+                    b["ts_ms"]
+                        .as_i64()
+                        .unwrap_or(0)
+                        .cmp(&a["ts_ms"].as_i64().unwrap_or(0))
+                })
+        });
+        let anom_total_cnt = sorted_anoms.len();
+        sorted_anoms.truncate(8);
 
         let mut by_acct_json = Map::new();
         for (k, v) in &bw.by_acct_val {
@@ -910,7 +1078,8 @@ pub fn build_usage_timeline_from_ref(
             "top_cause": top_cause,
             "causes": b_causes,
             "diag_notes": diag_notes,
-            "anomalies": bw.anomalies,
+            "anomalies": sorted_anoms,
+            "anomaly_total_count": anom_total_cnt,
             "miss_events": bw.miss_events,
             "max_mult_x10": bw.max_mult_x10,
         }));
@@ -1052,11 +1221,15 @@ pub fn build_usage_timeline_from_ref(
         (100.0, 0.0)
     };
 
-    let active_dur_sec = active_buckets * bucket_sec;
-    let active_hours = (active_dur_sec.max(bucket_sec) as f64) / 3600.0;
-    let avg_rate = cum_act / active_hours;
-    let theo_avg_rate = cum_theo / active_hours;
-    let latest_rate = rate_raw.last().copied().unwrap_or(0.0);
+    let active_dur_sec = if active_sec_sum > 0.0 {
+        active_sec_sum.round() as i64
+    } else {
+        active_buckets * bucket_sec
+    };
+    let active_hours = (active_dur_sec.max(60) as f64) / 3600.0;
+    let avg_rate = if cum_act > 0.0 { cum_act / active_hours } else { 0.0 };
+    let theo_avg_rate = if cum_theo > 0.0 { cum_theo / active_hours } else { 0.0 };
+    let latest_rate = latest_active_rate;
     let cache_hit_pct = if total_in + total_ca > 0 {
         (total_ca as f64 / (total_in + total_ca) as f64) * 100.0
     } else {
@@ -1068,10 +1241,33 @@ pub fn build_usage_timeline_from_ref(
         0.0
     };
     let tot_tokens_all = total_in + total_ca + total_out;
-    let attributed_pct = if tot_share_val > 0.0 {
+    let (fleet_tot_val, fleet_attr_val): (f64, f64) = if metric == "quota" {
+        let s: f64 = fleet_quota_by_acct.values().sum();
+        (s, s)
+    } else {
+        let mut tot_f = 0.0f64;
+        let mut att_f = 0.0f64;
+        for (k, &v) in &fleet_token_by_acct {
+            tot_f += v;
+            if k != UNATTRIBUTED_KEY {
+                att_f += v;
+            }
+        }
+        (tot_f, att_f)
+    };
+    let attributed_pct = if fleet_tot_val > 0.0 {
+        (fleet_attr_val / fleet_tot_val * 100.0).clamp(0.0, 100.0)
+    } else if tot_share_val > 0.0 {
         (attr_val / tot_share_val * 100.0).clamp(0.0, 100.0)
     } else {
         100.0
+    };
+    let scope_share_pct = if scope == "all" {
+        100.0
+    } else if fleet_tot_val > 0.0 {
+        (cum_act / fleet_tot_val * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
     };
 
     let q_spent_all: f64 = quota_spent_by_acct.values().sum();
@@ -1165,7 +1361,7 @@ pub fn build_usage_timeline_from_ref(
         "active_duration_sec": active_dur_sec,
         "active_buckets": active_buckets,
         "attributed_pct": (attributed_pct * 10.0).round() / 10.0,
-        "scope_share_pct": (attributed_pct * 10.0).round() / 10.0,
+        "scope_share_pct": (scope_share_pct * 10.0).round() / 10.0,
         "scope_family_count": scope_family_count,
         "account_handoffs": handoffs,
         "miss_events": total_miss,
@@ -1662,10 +1858,13 @@ pub fn build_conversation_gap_detail(
                         "cause": c,
                         "waste_tokens": w_in,
                         "waste_usd": (w_usd * 1000.0).round() / 1000.0,
+                        "dt_sec": arr[4].as_i64().unwrap_or(0),
                         "gap_sec": arr[4].as_i64().unwrap_or(0),
                         "prev_ctx": arr[5].as_i64().unwrap_or(0),
                         "in_t": arr[6].as_i64().unwrap_or(0),
                         "ca_t": arr[7].as_i64().unwrap_or(0),
+                        "mult": (arr[8].as_i64().unwrap_or(10) as f64) / 10.0,
+                        "step_idx": arr[9].as_i64().unwrap_or(0),
                         "model": arr[10].as_str().unwrap_or(""),
                         "prompt": txt,
                     }));
@@ -1936,6 +2135,15 @@ mod tests {
         assert_eq!(detail["found"], true);
         assert_eq!(detail["account_key"], "alpha@example.com");
         assert_eq!(detail["prompts"][0]["text"], "Fix cache drift");
+
+        // Verify scope_share_pct reflects share of fleet rather than always 100%
+        let tl_alpha = build_usage_timeline(&load_state(), "alpha@example.com", "tokens", "fresh", "24h", "auto", Some(now));
+        let tl_beta = build_usage_timeline(&load_state(), "beta@example.com", "tokens", "fresh", "24h", "auto", Some(now));
+        let alpha_share = tl_alpha["summary"]["scope_share_pct"].as_f64().unwrap();
+        let beta_share = tl_beta["summary"]["scope_share_pct"].as_f64().unwrap();
+        assert!(alpha_share > 70.0 && alpha_share < 90.0);
+        assert!(beta_share > 10.0 && beta_share < 30.0);
+        assert!((alpha_share + beta_share - 100.0).abs() < 0.5);
 
         env::remove_var(DATA_DIR_ENV);
         env::remove_var(TRANSCRIPT_ROOTS_ENV);

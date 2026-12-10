@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "3.2.0";
+  const APP_VERSION = "3.3.0";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -24,6 +24,7 @@
     hostTheme: "dark",
     sortMode: "smart",
     sortDirty: false,
+    calHorizon: "auto",
     viewMode: "all",
     viewDirty: false,
     privacyMode: false,
@@ -44,6 +45,7 @@
     resetSelectedId: "",
     resetNotice: "",
     resetErr: "",
+    hudBusy: false,
     timelineOpen: false,
     timelineDirty: false,
     timelineScope: "all",
@@ -69,10 +71,823 @@
     tlShowWaterline: false,
     timelineLayout: null,
     timelineLastFetchAt: 0,
-    timelineSeq: 0
+    timelineSeq: 0,
+    updCopiedUntil: 0,
+    privacyMorphPending: false,
+    dualLimitedExpanded: false,
+    lastOpenModalKind: ""
   };
 
   let toastTimer = null;
+  let updCopyTimer = null;
+
+  // ── QMMotion: Analytical Spring Solver, Sliding Indicators, Drawers & FLIP ─
+  const QMMotion = (() => {
+    const SPRINGS = {
+      selection: { stiffness: 320, damping: 30 },
+      highlight: { stiffness: 500, damping: 40 },
+      height: { stiffness: 300, damping: 35 },
+      number: { stiffness: 130, damping: 24 },
+      pop: { stiffness: 420, damping: 26 }
+    };
+
+    let reducedMotion = false;
+    try {
+      const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
+      reducedMotion = Boolean(mql.matches);
+      mql.addEventListener?.("change", (ev) => { reducedMotion = Boolean(ev.matches); });
+    } catch {}
+
+    const isBrowser = () => Boolean(
+      typeof window !== "undefined"
+      && typeof window.getComputedStyle === "function"
+      && typeof performance !== "undefined"
+      && typeof performance.now === "function"
+      && typeof requestAnimationFrame === "function"
+      && typeof cancelAnimationFrame === "function"
+    );
+
+    const canAnimate = () => isBrowser() && !reducedMotion;
+
+    // Privacy-safe deterministic FNV-1a key (never leaks email/alias substrings into DOM)
+    function hashKey(str) {
+      let h = 0x811c9dc5;
+      const s = String(str || "");
+      for (let i = 0; i < s.length; i += 1) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return "k" + (h >>> 0).toString(36);
+    }
+
+    // Exact closed-form damped harmonic oscillator (unit mass m = 1)
+    function solveSpring(x0, v0, stiffness, damping, tSec) {
+      if (tSec <= 0) return { x: x0, v: v0 };
+      const w0 = Math.sqrt(stiffness);
+      const zeta = damping / (2 * w0);
+      if (zeta < 0.9999) {
+        const wd = w0 * Math.sqrt(1 - zeta * zeta);
+        const env = Math.exp(-zeta * w0 * tSec);
+        const A = x0;
+        const B = (v0 + zeta * w0 * x0) / wd;
+        const cos = Math.cos(wd * tSec);
+        const sin = Math.sin(wd * tSec);
+        const x = env * (A * cos + B * sin);
+        const v = env * ((-zeta * w0 * A + wd * B) * cos + (-zeta * w0 * B - wd * A) * sin);
+        return { x, v };
+      }
+      if (zeta <= 1.0001) {
+        const env = Math.exp(-w0 * tSec);
+        const A = x0;
+        const B = v0 + w0 * x0;
+        const x = env * (A + B * tSec);
+        const v = env * (B - w0 * (A + B * tSec));
+        return { x, v };
+      }
+      const sq = Math.sqrt(zeta * zeta - 1);
+      const r1 = -w0 * (zeta - sq);
+      const r2 = -w0 * (zeta + sq);
+      const c2 = (v0 - r1 * x0) / (r2 - r1);
+      const c1 = x0 - c2;
+      const e1 = Math.exp(r1 * tSec);
+      const e2 = Math.exp(r2 * tSec);
+      return { x: c1 * e1 + c2 * e2, v: c1 * r1 * e1 + c2 * r2 * e2 };
+    }
+
+    const indCache = new Map();     // segGroup -> { x, y, w, h, vx, vy, vw, vh }
+    const indRafs = new Map();      // segGroup -> rafId
+    const numCache = new Map();     // numKey -> { val, text }
+    const numRafs = new Map();      // numKey -> rafId
+    const barCache = new Map();     // barKey -> pct
+    const icoCache = new Map();     // icoKey -> state
+    const flipPrev = new Map();     // flipId -> DOMRect
+    let drawerPrevH = { tl: null, tlOpen: false, settings: null, settingsOpen: false, anom: null, anomOpen: false, dualFoldOpen: false };
+    let tlHeightRaf = 0;
+    let tlLiveState = null;         // { h, v }
+    let tlResizeObs = null;
+    let rootResizeObs = null;
+    let settingsRaf = 0;
+    let anomRaf = 0;
+    let dualFoldRaf = 0;
+    let bootNumRaf = 0;
+    let modalTriggerEl = null;
+    let modalOriginCss = "50% 50%";
+    let modalExitTimer = 0;
+    let capturedFocus = null;
+    let hadRenderedOnce = false;
+
+    function suppressThemeTransitions(fn) {
+      const docEl = document.documentElement;
+      if (!isBrowser() || !docEl?.classList) {
+        fn();
+        return;
+      }
+      docEl.classList.add("qm-no-trans");
+      fn();
+      void docEl.offsetHeight;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          docEl.classList.remove("qm-no-trans");
+        });
+      });
+    }
+
+    function describeFocusTarget(el) {
+      if (!el || !root || typeof root.contains !== "function" || !root.contains(el)) return null;
+      if (el.id) return `#${el.id}`;
+      const attrs = [
+        "data-view-set", "data-theme-set", "data-tl-range", "data-tl-day",
+        "data-tl-lmode", "data-tl-rmode", "data-tl-rstyle", "data-tl-tstyle",
+        "data-tl-gzoom", "data-tl-scope-idx", "data-tl-seg", "data-sort-mode",
+        "data-poll-set", "data-cal-horizon", "data-hud-pill-item", "data-hud-side-follow",
+        "data-hud-ctx-scale", "data-pricing-mode", "data-cache-ttl", "data-toggle-dual-fold"
+      ];
+      for (const a of attrs) {
+        const v = el.getAttribute?.(a);
+        if (v !== null && v !== undefined) return `[${a}="${String(v).replace(/"/g, '\\"')}"]`;
+      }
+      return null;
+    }
+
+    function captureBeforeRender(scope) {
+      if (!isBrowser() || !scope) return;
+      capturedFocus = describeFocusTarget(document.activeElement);
+
+      // Snapshot indicator boxes (preserving live velocity if mid-flight)
+      scope.querySelectorAll?.("[data-seg-group]").forEach((grp) => {
+        const gid = grp.dataset?.segGroup;
+        if (!gid) return;
+        if (indRafs.has(gid)) {
+          cancelAnimationFrame(indRafs.get(gid));
+          indRafs.delete(gid);
+          return; // indCache already holds live position & velocity
+        }
+        const itemSel = grp.dataset?.segItem ? `${grp.dataset.segItem}.active` : ".active";
+        const act = grp.querySelector?.(itemSel);
+        if (act) {
+          indCache.set(gid, {
+            x: act.offsetLeft, y: act.offsetTop,
+            w: act.offsetWidth, h: act.offsetHeight,
+            vx: 0, vy: 0, vw: 0, vh: 0
+          });
+        }
+      });
+
+      // Snapshot card rects for FLIP
+      flipPrev.clear();
+      scope.querySelectorAll?.("[data-flip-id]").forEach((el) => {
+        const id = el.dataset?.flipId;
+        if (id && typeof el.getBoundingClientRect === "function") {
+          flipPrev.set(id, el.getBoundingClientRect());
+        }
+      });
+
+      // Snapshot collapsible container heights
+      const tlEl = document.getElementById("tl-panel");
+      if (tlEl && typeof tlEl.getBoundingClientRect === "function") {
+        drawerPrevH.tl = tlLiveState ? tlLiveState.h : tlEl.getBoundingClientRect().height;
+        drawerPrevH.tlOpen = !tlEl.classList.contains("is-collapsed");
+      } else {
+        drawerPrevH.tl = null;
+      }
+      const setEl = document.getElementById("settings-panel");
+      drawerPrevH.settings = setEl && typeof setEl.getBoundingClientRect === "function" ? setEl.getBoundingClientRect().height : 0;
+      drawerPrevH.settingsOpen = Boolean(setEl);
+
+      const anomEl = scope.querySelector?.(".tl-anom-drawer");
+      drawerPrevH.anom = anomEl && typeof anomEl.getBoundingClientRect === "function" ? anomEl.getBoundingClientRect().height : 0;
+      drawerPrevH.anomOpen = Boolean(anomEl);
+
+      const dualEl = document.getElementById("dual-fold-body");
+      drawerPrevH.dualFoldOpen = Boolean(dualEl);
+
+      // Snapshot active number values & bars
+      scope.querySelectorAll?.("[data-num-key]").forEach((el) => {
+        const k = el.dataset?.numKey;
+        const v = Number(el.dataset?.numVal);
+        if (k && Number.isFinite(v) && !numRafs.has(k)) {
+          numCache.set(k, { val: v, text: el.textContent });
+        }
+      });
+      scope.querySelectorAll?.("[data-bar-key]").forEach((el) => {
+        const k = el.dataset?.barKey;
+        const p = Number(el.dataset?.barPct);
+        if (k && Number.isFinite(p)) barCache.set(k, p);
+      });
+    }
+
+    function placeIndicator(ind, x, y, w, h) {
+      ind.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
+      ind.style.width = `${w.toFixed(2)}px`;
+      ind.style.height = `${h.toFixed(2)}px`;
+    }
+
+    function syncIndicators(scope, allowAnimate = true) {
+      if (!isBrowser() || !scope) return;
+      scope.querySelectorAll?.("[data-seg-group]").forEach((grp) => {
+        const gid = grp.dataset?.segGroup;
+        if (!gid) return;
+        const itemSel = grp.dataset?.segItem ? `${grp.dataset.segItem}.active` : ".active";
+        const act = grp.querySelector?.(itemSel);
+        let ind = grp.querySelector?.(":scope > .qm-seg-indicator");
+        if (!act) {
+          if (ind) ind.remove();
+          delete grp.dataset.segReady;
+          return;
+        }
+        if (!ind) {
+          ind = document.createElement("span");
+          ind.className = "qm-seg-indicator";
+          ind.setAttribute("aria-hidden", "true");
+          if (typeof grp.insertBefore === "function") grp.insertBefore(ind, grp.firstChild);
+        }
+        grp.dataset.segReady = "1";
+
+        const tx = act.offsetLeft;
+        const ty = act.offsetTop;
+        const tw = act.offsetWidth;
+        const th = act.offsetHeight;
+        const prev = indCache.get(gid);
+
+        if (indRafs.has(gid)) {
+          cancelAnimationFrame(indRafs.get(gid));
+          indRafs.delete(gid);
+        }
+
+        const moved = prev && (
+          Math.abs(prev.x - tx) > 0.6
+          || Math.abs(prev.y - ty) > 0.6
+          || Math.abs(prev.w - tw) > 0.6
+          || Math.abs(prev.h - th) > 0.6
+        );
+
+        if (!allowAnimate || !canAnimate() || !moved || !hadRenderedOnce) {
+          placeIndicator(ind, tx, ty, tw, th);
+          delete ind.dataset.sliding;
+          indCache.set(gid, { x: tx, y: ty, w: tw, h: th, vx: 0, vy: 0, vw: 0, vh: 0 });
+          return;
+        }
+
+        const dx0 = prev.x - tx;
+        const dy0 = prev.y - ty;
+        const dw0 = prev.w - tw;
+        const dh0 = prev.h - th;
+        const vx0 = prev.vx || 0;
+        const vy0 = prev.vy || 0;
+        const vw0 = prev.vw || 0;
+        const vh0 = prev.vh || 0;
+        const { stiffness, damping } = SPRINGS.selection;
+        const t0 = performance.now();
+        ind.dataset.sliding = "1";
+        placeIndicator(ind, prev.x, prev.y, prev.w, prev.h);
+
+        const step = (now) => {
+          if (!ind.isConnected) {
+            indRafs.delete(gid);
+            return;
+          }
+          const tSec = Math.min(2, (now - t0) / 1000);
+          const sx = solveSpring(dx0, vx0, stiffness, damping, tSec);
+          const sy = solveSpring(dy0, vy0, stiffness, damping, tSec);
+          const sw = solveSpring(dw0, vw0, stiffness, damping, tSec);
+          const sh = solveSpring(dh0, vh0, stiffness, damping, tSec);
+          const cx = tx + sx.x;
+          const cy = ty + sy.x;
+          const cw = Math.max(4, tw + sw.x);
+          const ch = Math.max(4, th + sh.x);
+          placeIndicator(ind, cx, cy, cw, ch);
+          indCache.set(gid, { x: cx, y: cy, w: cw, h: ch, vx: sx.v, vy: sy.v, vw: sw.v, vh: sh.v });
+
+          const done = Math.abs(sx.x) < 0.25 && Math.abs(sy.x) < 0.25
+            && Math.abs(sw.x) < 0.25 && Math.abs(sh.x) < 0.25
+            && Math.abs(sx.v) < 2 && Math.abs(sy.v) < 2 && Math.abs(sw.v) < 2;
+          if (done || tSec >= 1.1) {
+            placeIndicator(ind, tx, ty, tw, th);
+            delete ind.dataset.sliding;
+            indCache.set(gid, { x: tx, y: ty, w: tw, h: th, vx: 0, vy: 0, vw: 0, vh: 0 });
+            indRafs.delete(gid);
+            return;
+          }
+          indRafs.set(gid, requestAnimationFrame(step));
+        };
+        indRafs.set(gid, requestAnimationFrame(step));
+      });
+    }
+
+    function springHeight(el, fromH, toH, springCfg, onRaf, onDone) {
+      if (!canAnimate() || !el || Math.abs(toH - fromH) < 2) {
+        if (el) { el.style.height = ""; el.style.overflow = ""; }
+        if (onDone) onDone();
+        return;
+      }
+      const x0 = fromH - toH;
+      const v0 = (el._qmVelH || 0);
+      const t0 = performance.now();
+      el.style.overflow = "hidden";
+      el.style.height = `${fromH.toFixed(1)}px`;
+
+      const tick = (now) => {
+        if (!el.isConnected) {
+          if (onDone) onDone();
+          return;
+        }
+        const tSec = Math.min(2, (now - t0) / 1000);
+        const s = solveSpring(x0, v0, springCfg.stiffness, springCfg.damping, tSec);
+        const h = Math.max(0, toH + s.x);
+        el.style.height = `${h.toFixed(1)}px`;
+        el._qmVelH = s.v;
+        if (el.id === "tl-panel") tlLiveState = { h, v: s.v };
+
+        if ((Math.abs(s.x) < 0.4 && Math.abs(s.v) < 3) || tSec >= 0.9) {
+          el.style.height = "";
+          el.style.overflow = "";
+          el._qmVelH = 0;
+          if (el.id === "tl-panel") tlLiveState = null;
+          if (onDone) onDone();
+          return;
+        }
+        onRaf(requestAnimationFrame(tick));
+      };
+      onRaf(requestAnimationFrame(tick));
+    }
+
+    function playDrawers(scope) {
+      if (!canAnimate() || !hadRenderedOnce) return;
+
+      // 1. Timeline drawer expand / content resize
+      if (tlResizeObs) { try { tlResizeObs.disconnect(); } catch {} tlResizeObs = null; }
+      if (tlHeightRaf) { cancelAnimationFrame(tlHeightRaf); tlHeightRaf = 0; }
+      const tlEl = document.getElementById("tl-panel");
+      if (tlEl && drawerPrevH.tl !== null) {
+        const isNowOpen = !tlEl.classList.contains("is-collapsed");
+        const targetH = tlEl.getBoundingClientRect().height;
+        if (Math.abs(targetH - drawerPrevH.tl) >= 6 && (isNowOpen || drawerPrevH.tlOpen !== isNowOpen)) {
+          springHeight(tlEl, drawerPrevH.tl, targetH, SPRINGS.height, (id) => { tlHeightRaf = id; });
+          const bodyEl = tlEl.querySelector?.(".tl-drawer-body");
+          if (bodyEl && isNowOpen && !drawerPrevH.tlOpen && typeof bodyEl.animate === "function") {
+            bodyEl.animate(
+              [
+                { opacity: 0, transform: "translateY(8px)", filter: "blur(2px)" },
+                { opacity: 1, transform: "translateY(0)", filter: "blur(0px)" }
+              ],
+              { duration: 280, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "both" }
+            );
+          }
+        }
+        // Observe async height growth inside open timeline panel (e.g. chart mount)
+        const innerBody = tlEl.querySelector?.(".tl-drawer-body");
+        if (isNowOpen && innerBody && typeof ResizeObserver === "function") {
+          let lastInnerH = innerBody.offsetHeight;
+          tlResizeObs = new ResizeObserver(() => {
+            if (!tlEl.isConnected || !innerBody.isConnected) return;
+            const nextInnerH = innerBody.offsetHeight;
+            if (Math.abs(nextInnerH - lastInnerH) >= 4) {
+              lastInnerH = nextInnerH;
+              syncIndicators(tlEl, false);
+            }
+          });
+          tlResizeObs.observe(innerBody);
+        }
+      }
+
+      // 2. Settings popover enter
+      if (settingsRaf) { cancelAnimationFrame(settingsRaf); settingsRaf = 0; }
+      const setEl = document.getElementById("settings-panel");
+      if (setEl && !drawerPrevH.settingsOpen) {
+        const targetH = setEl.getBoundingClientRect().height;
+        springHeight(setEl, 0, targetH, SPRINGS.height, (id) => { settingsRaf = id; });
+        if (typeof setEl.animate === "function") {
+          setEl.animate(
+            [
+              { opacity: 0, transform: "translateY(-6px) scale(0.985)", filter: "blur(2px)" },
+              { opacity: 1, transform: "translateY(0) scale(1)", filter: "blur(0px)" }
+            ],
+            { duration: 240, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "both" }
+          );
+        }
+      }
+
+      // 3. Inline anomaly forensic drawer enter
+      if (anomRaf) { cancelAnimationFrame(anomRaf); anomRaf = 0; }
+      const anomEl = scope.querySelector?.(".tl-anom-drawer");
+      if (anomEl && !drawerPrevH.anomOpen) {
+        const targetH = anomEl.getBoundingClientRect().height;
+        springHeight(anomEl, 0, targetH, SPRINGS.height, (id) => { anomRaf = id; });
+        if (typeof anomEl.animate === "function") {
+          anomEl.animate(
+            [
+              { opacity: 0, transform: "translateY(6px)", filter: "blur(2px)" },
+              { opacity: 1, transform: "translateY(0)", filter: "blur(0px)" }
+            ],
+            { duration: 240, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "both" }
+          );
+        }
+      }
+
+      // 4. Dual-limited folded account cards drawer enter
+      if (dualFoldRaf) { cancelAnimationFrame(dualFoldRaf); dualFoldRaf = 0; }
+      const dualEl = document.getElementById("dual-fold-body");
+      if (dualEl && !drawerPrevH.dualFoldOpen) {
+        const targetH = dualEl.getBoundingClientRect().height;
+        springHeight(dualEl, 0, targetH, SPRINGS.height, (id) => { dualFoldRaf = id; });
+        if (typeof dualEl.animate === "function") {
+          dualEl.animate(
+            [
+              { opacity: 0, transform: "translateY(8px)", filter: "blur(2px)" },
+              { opacity: 1, transform: "translateY(0)", filter: "blur(0px)" }
+            ],
+            { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" }
+          );
+        }
+      }
+    }
+
+    function collapseAndRun(el, targetH, onDone) {
+      if (!canAnimate() || !el || typeof el.getBoundingClientRect !== "function" || typeof el.animate !== "function") {
+        onDone();
+        return;
+      }
+      const curH = el.getBoundingClientRect().height;
+      if (curH <= targetH + 4) {
+        onDone();
+        return;
+      }
+      el.style.overflow = "hidden";
+      const anim = el.animate(
+        [
+          { height: `${curH.toFixed(1)}px`, opacity: 1 },
+          { height: `${Math.max(0, targetH).toFixed(1)}px`, opacity: targetH === 0 ? 0 : 0.94 }
+        ],
+        { duration: 160, easing: "cubic-bezier(0.33, 0.17, 0.67, 0.5)", fill: "forwards" }
+      );
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        onDone();
+      };
+      anim.onfinish = finish;
+      anim.oncancel = finish;
+      setTimeout(finish, 200);
+    }
+
+    function playBootEntrance(scope) {
+      if (!canAnimate() || hadRenderedOnce || !scope) return;
+      const nodes = [
+        scope.querySelector?.(".topbar"),
+        scope.querySelector?.(".avail-card"),
+        scope.querySelector?.(".tl-card"),
+        ...(scope.querySelectorAll?.(".acct-grid > .acct-card") || []),
+        scope.querySelector?.(".dual-fold"),
+        ...(scope.querySelectorAll?.(".focus-wrap > *") || [])
+      ].filter(Boolean);
+      const seen = new Set();
+      let order = 0;
+      nodes.forEach((el) => {
+        if (seen.has(el)) return;
+        seen.add(el);
+        const delay = Math.min(320, order * 42);
+        order += 1;
+        el.style.setProperty("--boot-delay", `${delay}ms`);
+        el.classList.add("qm-boot-stagger");
+        const clear = () => {
+          el.classList.remove("qm-boot-stagger");
+          el.style.removeProperty("--boot-delay");
+        };
+        el.addEventListener("animationend", clear, { once: true });
+        setTimeout(clear, delay + 500);
+      });
+    }
+
+    function playFlipAndBars(scope) {
+      if (!canAnimate()) return;
+
+      if (!hadRenderedOnce) {
+        // First-open simultaneous silky progress-bar sweep from 0%
+        scope.querySelectorAll?.("[data-bar-key]").forEach((el, idx) => {
+          const k = el.dataset?.barKey;
+          const nextPct = Number(el.dataset?.barPct);
+          if (k && Number.isFinite(nextPct)) barCache.set(k, nextPct);
+          if (Number.isFinite(nextPct) && nextPct > 0 && typeof el.animate === "function") {
+            el.animate(
+              [{ width: "0%" }, { width: `${nextPct}%` }],
+              { duration: 540, delay: Math.min(220, idx * 24), easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }
+            );
+          }
+        });
+        return;
+      }
+
+      // FLIP account cards on reorder/pin/sort/view shift
+      if (flipPrev.size > 0) {
+        scope.querySelectorAll?.("[data-flip-id]").forEach((el) => {
+          const id = el.dataset?.flipId;
+          const prev = id ? flipPrev.get(id) : null;
+          if (!prev || typeof el.getBoundingClientRect !== "function" || typeof el.animate !== "function") return;
+          const next = el.getBoundingClientRect();
+          const dx = prev.left - next.left;
+          const dy = prev.top - next.top;
+          if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
+            el.animate(
+              [
+                { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)` },
+                { transform: "translate3d(0, 0, 0)" }
+              ],
+              { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            );
+          }
+        });
+      }
+
+      // Smooth meter fill width glide when value changed across innerHTML swap
+      scope.querySelectorAll?.("[data-bar-key]").forEach((el) => {
+        const k = el.dataset?.barKey;
+        const nextPct = Number(el.dataset?.barPct);
+        const prevPct = k ? barCache.get(k) : undefined;
+        if (prevPct !== undefined && Number.isFinite(nextPct) && Math.abs(nextPct - prevPct) >= 1 && typeof el.animate === "function") {
+          el.animate(
+            [{ width: `${prevPct}%` }, { width: `${nextPct}%` }],
+            { duration: 360, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+          );
+        }
+        if (k && Number.isFinite(nextPct)) barCache.set(k, nextPct);
+      });
+    }
+
+    function formatRollingVal(val, el) {
+      const fmt = el.dataset?.numFmt || "int";
+      if (fmt === "pct") return `${Math.round(val)}%`;
+      if (fmt === "pct1") return `Cache ${val.toFixed(1)}%`;
+      if (fmt === "ratio") return `${Math.round(val)}/${el.dataset?.numTotal || 0} 可用`;
+      return String(Math.round(val));
+    }
+
+    function playNumbers(scope) {
+      if (!isBrowser() || !scope) return;
+      const bootBatch = [];
+      scope.querySelectorAll?.("[data-num-key]").forEach((el, idx) => {
+        const k = el.dataset?.numKey;
+        const nextVal = Number(el.dataset?.numVal);
+        const finalText = el.textContent;
+        if (!k || !Number.isFinite(nextVal) || nextVal < 0) return;
+
+        const prev = numCache.get(k);
+        numCache.set(k, { val: nextVal, text: finalText });
+
+        if (!canAnimate()) return;
+
+        // First-open simultaneous silky number roll-up from 0 across all cards & topbar!
+        if (!hadRenderedOnce) {
+          if (nextVal > 0) {
+            const isRatioChip = el.dataset?.numFmt === "ratio";
+            const textNode = isRatioChip ? [...el.childNodes].find((n) => n.nodeType === 3) : null;
+            const zeroStr = formatRollingVal(0, el);
+            if (textNode) textNode.nodeValue = zeroStr;
+            else el.textContent = zeroStr;
+            bootBatch.push({
+              el,
+              textNode,
+              target: nextVal,
+              finalText: isRatioChip ? finalText.trim() : finalText,
+              delayMs: Math.min(220, idx * 24)
+            });
+          }
+          return;
+        }
+
+        if (!prev || Math.abs(nextVal - prev.val) < 0.05) {
+          return;
+        }
+        if (numRafs.has(k)) {
+          cancelAnimationFrame(numRafs.get(k));
+          numRafs.delete(k);
+        }
+
+        // Count-badge pop bump when ready account count increases
+        if (el.dataset?.numFmt === "ratio" && nextVal > prev.val && typeof el.animate === "function") {
+          el.animate(
+            [{ transform: "scale(1.10)" }, { transform: "scale(1)" }],
+            { duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }
+          );
+        }
+
+        const startVal = prev.val;
+        const delta0 = startVal - nextVal;
+        const { stiffness, damping } = SPRINGS.number;
+        const t0 = performance.now();
+        const isRatioChip = el.dataset?.numFmt === "ratio";
+        const textNode = isRatioChip ? [...el.childNodes].find((n) => n.nodeType === 3) : null;
+
+        const step = (now) => {
+          if (!el.isConnected) {
+            numRafs.delete(k);
+            return;
+          }
+          const tSec = Math.min(1.5, (now - t0) / 1000);
+          const s = solveSpring(delta0, 0, stiffness, damping, tSec);
+          const cur = nextVal + s.x;
+          const str = formatRollingVal(cur, el);
+          if (textNode) textNode.nodeValue = str;
+          else el.textContent = str;
+
+          if ((Math.abs(s.x) < 0.08 && Math.abs(s.v) < 0.4) || tSec >= 0.75) {
+            if (textNode) textNode.nodeValue = finalText.trim();
+            else el.textContent = finalText;
+            numRafs.delete(k);
+            return;
+          }
+          numRafs.set(k, requestAnimationFrame(step));
+        };
+        numRafs.set(k, requestAnimationFrame(step));
+      });
+
+      if (bootBatch.length) {
+        if (bootNumRaf) cancelAnimationFrame(bootNumRaf);
+        const t0 = performance.now();
+        const durMs = 600;
+        const tickBoot = (now) => {
+          let any = false;
+          for (let i = 0; i < bootBatch.length; i += 1) {
+            const it = bootBatch[i];
+            if (!it.el.isConnected) continue;
+            const elapsed = now - t0 - it.delayMs;
+            if (elapsed <= 0) {
+              any = true;
+              continue;
+            }
+            const p = Math.min(1, elapsed / durMs);
+            const eased = 1 - Math.pow(1 - p, 4);
+            const out = p < 1 ? formatRollingVal(it.target * eased, it.el) : it.finalText;
+            if (it.textNode) it.textNode.nodeValue = out;
+            else it.el.textContent = out;
+            if (p < 1) any = true;
+          }
+          if (any) bootNumRaf = requestAnimationFrame(tickBoot);
+          else bootNumRaf = 0;
+        };
+        bootNumRaf = requestAnimationFrame(tickBoot);
+      }
+    }
+
+    function playIconSwaps(scope) {
+      if (!isBrowser() || !scope) return;
+      scope.querySelectorAll?.("[data-ico-key]").forEach((el) => {
+        const k = el.dataset?.icoKey;
+        const st = el.dataset?.icoState || "";
+        if (!k) return;
+        const prev = icoCache.get(k);
+        icoCache.set(k, st);
+        if (hadRenderedOnce && prev !== undefined && prev !== st) {
+          el.classList.add("qm-ico-swap");
+        }
+      });
+    }
+
+    function playPrivacyMorph(scope) {
+      if (!S.privacyMorphPending) return;
+      S.privacyMorphPending = false;
+      if (!canAnimate() || !scope) return;
+      scope.querySelectorAll?.(".avatar, .acct-name, .avail-ev-who, .tl-scope-pill, .tl-share-chip-name, .dual-fold-chip-name").forEach((el) => {
+        el.classList.add("qm-privacy-morph");
+      });
+    }
+
+    function ensureRootResizeObserver(scope) {
+      if (rootResizeObs || !isBrowser() || typeof ResizeObserver !== "function" || !scope) return;
+      rootResizeObs = new ResizeObserver(() => {
+        syncIndicators(scope, false);
+      });
+      rootResizeObs.observe(scope);
+    }
+
+    function afterRender(scope) {
+      if (!isBrowser() || !scope) return;
+      ensureRootResizeObserver(scope);
+
+      // Restore focus across re-renders if user was focused inside #app and no modal is open
+      if (capturedFocus && !anyModalOpen()) {
+        const target = scope.querySelector?.(capturedFocus);
+        if (target && typeof target.focus === "function" && document.activeElement !== target) {
+          try { target.focus({ preventScroll: true }); } catch {}
+        }
+      }
+      capturedFocus = null;
+
+      syncIndicators(scope, true);
+      playBootEntrance(scope);
+      playDrawers(scope);
+      playFlipAndBars(scope);
+      playNumbers(scope);
+      playIconSwaps(scope);
+      playPrivacyMorph(scope);
+      hadRenderedOnce = true;
+    }
+
+    function rememberTrigger(el) {
+      if (!isBrowser() || !el) return;
+      modalTriggerEl = el;
+      if (typeof el.getBoundingClientRect === "function") {
+        const r = el.getBoundingClientRect();
+        const vw = Math.max(1, window.innerWidth || 1);
+        const vh = Math.max(1, window.innerHeight || 1);
+        const rawX = ((r.left + r.width / 2) / vw) * 100;
+        const rawY = ((r.top + r.height / 2) / vh) * 100;
+        // Subtle origin bias toward trigger while keeping centered dialog visually balanced
+        const ox = Math.max(34, Math.min(66, 50 + (rawX - 50) * 0.36));
+        const oy = Math.max(30, Math.min(70, 50 + (rawY - 50) * 0.36));
+        modalOriginCss = `${ox.toFixed(1)}% ${oy.toFixed(1)}%`;
+      } else {
+        modalOriginCss = "50% 50%";
+      }
+    }
+
+    function onModalRendered(kind) {
+      const wasKind = S.lastOpenModalKind;
+      S.lastOpenModalKind = kind;
+      if (!isBrowser() || !kind) return;
+      const backdrop = document.getElementById("modal-backdrop");
+      const dialog = backdrop?.querySelector?.(".modal-dialog");
+      if (dialog) {
+        dialog.style.setProperty("--modal-origin", modalOriginCss);
+      }
+      if (wasKind !== kind && backdrop && dialog) {
+        backdrop.classList.add("is-entering");
+        dialog.classList.add("is-entering");
+        if (kind !== "alias") {
+          const focusable = dialog.querySelector?.("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), [tabindex='0']");
+          if (focusable && typeof focusable.focus === "function") {
+            requestAnimationFrame(() => { try { focusable.focus({ preventScroll: true }); } catch {} });
+          }
+        }
+      }
+      playIconSwaps(modalRoot);
+    }
+
+    function closeModalWithExit(clearAndRenderFn) {
+      clearTimeout(modalExitTimer);
+      try { hideTip(true, 420); } catch {}
+      const restore = () => {
+        const trig = modalTriggerEl;
+        modalTriggerEl = null;
+        if (isBrowser() && trig && trig.isConnected && typeof trig.focus === "function") {
+          requestAnimationFrame(() => { try { trig.focus({ preventScroll: true }); } catch {} });
+        }
+      };
+      if (!canAnimate()) {
+        S.lastOpenModalKind = "";
+        clearAndRenderFn();
+        restore();
+        return;
+      }
+      const backdrop = document.getElementById("modal-backdrop");
+      const dialog = backdrop?.querySelector?.(".modal-dialog");
+      if (!backdrop || !dialog) {
+        S.lastOpenModalKind = "";
+        clearAndRenderFn();
+        restore();
+        return;
+      }
+      backdrop.classList.remove("is-entering");
+      dialog.classList.remove("is-entering");
+      backdrop.classList.add("is-exiting");
+      dialog.classList.add("is-exiting");
+      modalExitTimer = setTimeout(() => {
+        S.lastOpenModalKind = "";
+        clearAndRenderFn();
+        restore();
+      }, 145);
+    }
+
+    function trapModalFocus(e) {
+      if (e.key !== "Tab" || !isBrowser()) return;
+      const dialog = modalRoot?.querySelector?.(".modal-dialog");
+      if (!dialog) return;
+      const items = [...dialog.querySelectorAll("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    return {
+      hashKey,
+      canAnimate,
+      suppressThemeTransitions,
+      captureBeforeRender,
+      afterRender,
+      collapseAndRun,
+      rememberTrigger,
+      onModalRendered,
+      closeModalWithExit,
+      trapModalFocus
+    };
+  })();
 
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
@@ -318,10 +1133,18 @@
     }
   }
 
-  function applyTheme() {
+  function applyTheme(suppressTrans = false) {
     const t = resolvedTheme();
-    document.documentElement.setAttribute("data-theme", t);
-    document.documentElement.style.colorScheme = t;
+    const prev = document.documentElement.getAttribute?.("data-theme");
+    const commit = () => {
+      document.documentElement.setAttribute("data-theme", t);
+      document.documentElement.style.colorScheme = t;
+    };
+    if (suppressTrans || (prev && prev !== t)) {
+      QMMotion.suppressThemeTransitions(commit);
+    } else {
+      commit();
+    }
   }
 
   function tlDayToggleAllowed() {
@@ -501,12 +1324,18 @@
     };
   }
 
-  /** 按“现在可用 -> 5h最快恢复 -> 周限最快解锁”顺序统一归并排列账号 */
+  /** 按“现在可用(5h优先, 同5h按1w充裕度优先) -> 5h最快恢复 -> 周限最快解锁”顺序统一归并排列账号 */
   function rankTimelineRows(accounts, now) {
     return accounts.map((a) => ({ a, ev: evalAccount(a, now) }))
       .sort((x, y) => {
         if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
-        if (x.ev.tier === 0) return (y.ev.frac5h || 0) - (x.ev.frac5h || 0);
+        if (x.ev.tier === 0) {
+          const d5 = (y.ev.frac5h || 0) - (x.ev.frac5h || 0);
+          if (Math.abs(d5) > 0.005) return d5;
+          const d1 = (y.ev.frac1w ?? 1) - (x.ev.frac1w ?? 1);
+          if (Math.abs(d1) > 0.005) return d1;
+          return (y.a.is_current ? 1 : 0) - (x.a.is_current ? 1 : 0);
+        }
         if (x.ev.tier === 1) return (x.ev.reset5h || 9e15) - (y.ev.reset5h || 9e15);
         return (x.ev.reset1w || 9e15) - (y.ev.reset1w || 9e15);
       });
@@ -578,7 +1407,8 @@
       update: '<circle cx="12" cy="12" r="9"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/>',
       copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
       external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
-      radar: '<path d="M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>'
+      radar: '<path d="M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>',
+      hud: '<rect x="2.5" y="4" width="19" height="16" rx="3"/><rect x="11" y="7" width="8" height="4.5" rx="1.5"/>'
     };
     return `<svg class="ui-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${map[name] || map.check}</svg>`;
   }
@@ -595,38 +1425,88 @@
     </svg>`;
   }
 
-  function sortAccounts(accounts) {
-    const arr = accounts.slice();
-    if (S.sortMode === "quota") {
-      return arr.sort((a, b) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        const sa = a.status === "week_locked" ? -1 : Number(a.pools?.gemini?.fraction ?? -0.5);
-        const sb = b.status === "week_locked" ? -1 : Number(b.pools?.gemini?.fraction ?? -0.5);
-        return sb - sa;
-      });
+  function effectiveRefreshMs(ev, now) {
+    if (ev.weekLocked) return ev.reset1w > now ? ev.reset1w : 9e15;
+    if (!ev.done5h && ev.reset5h > now && (ev.frac5h === null || ev.frac5h < 0.995)) {
+      return ev.reset5h;
     }
-    if (S.sortMode === "reset") {
-      return arr.sort((a, b) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        const ra = a.pools?.gemini?.reset_ms || 9e15;
-        const rb = b.pools?.gemini?.reset_ms || 9e15;
-        return ra - rb;
-      });
-    }
-    return arr.sort((a, b) => {
-      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-      return Number(b.dispatch_score || 0) - Number(a.dispatch_score || 0);
+    if (ev.reset1w > now) return ev.reset1w;
+    if (ev.reset5h > now) return ev.reset5h;
+    return 9e15;
+  }
+
+  function sortAccounts(accounts, now = Date.now()) {
+    const entries = accounts.map((a) => {
+      const ev = evalAccount(a, now);
+      return { a, ev, refreshMs: effectiveRefreshMs(ev, now) };
     });
+
+    const basePinCmp = (x, y) => {
+      if (Boolean(x.a.is_current) !== Boolean(y.a.is_current)) return x.a.is_current ? -1 : 1;
+      if (Boolean(x.a.pinned) !== Boolean(y.a.pinned)) return x.a.pinned ? -1 : 1;
+      return 0;
+    };
+
+    if (S.sortMode === "quota") {
+      entries.sort((x, y) => {
+        const bp = basePinCmp(x, y);
+        if (bp) return bp;
+        const sa = x.ev.weekLocked ? -1 : Number(x.ev.frac5h ?? -0.5);
+        const sb = y.ev.weekLocked ? -1 : Number(y.ev.frac5h ?? -0.5);
+        if (Math.abs(sb - sa) > 0.005) return sb - sa;
+        const w1a = x.ev.frac1w ?? -0.5;
+        const w1b = y.ev.frac1w ?? -0.5;
+        if (Math.abs(w1b - w1a) > 0.005) return w1b - w1a;
+        if (x.refreshMs !== y.refreshMs) return x.refreshMs - y.refreshMs;
+        return String(x.a.email || "").localeCompare(String(y.a.email || ""));
+      });
+      return entries.map((e) => e.a);
+    }
+
+    if (S.sortMode === "reset") {
+      entries.sort((x, y) => {
+        const bp = basePinCmp(x, y);
+        if (bp) return bp;
+        if (x.refreshMs !== y.refreshMs) return x.refreshMs - y.refreshMs;
+        if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
+        const w1d = (y.ev.frac1w ?? -1) - (x.ev.frac1w ?? -1);
+        if (Math.abs(w1d) > 0.005) return w1d;
+        return String(x.a.email || "").localeCompare(String(y.a.email || ""));
+      });
+      return entries.map((e) => e.a);
+    }
+
+    // Default "smart": Online first -> Pinned -> Tier (usable -> 5h cool -> week_locked) -> earliest refresh time
+    entries.sort((x, y) => {
+      const bp = basePinCmp(x, y);
+      if (bp) return bp;
+      if (x.ev.tier !== y.ev.tier) return x.ev.tier - y.ev.tier;
+      if (x.refreshMs !== y.refreshMs) return x.refreshMs - y.refreshMs;
+      const w1d = (y.ev.frac1w ?? -1) - (x.ev.frac1w ?? -1);
+      if (Math.abs(w1d) > 0.005) return w1d;
+      const f5d = (y.ev.frac5h ?? -1) - (x.ev.frac5h ?? -1);
+      if (Math.abs(f5d) > 0.005) return f5d;
+      return String(x.a.email || "").localeCompare(String(y.a.email || ""));
+    });
+    return entries.map((e) => e.a);
   }
 
   function renderTopbar(snap, pmap) {
     const fleet = snap.fleet || {};
     const state = snap.status_state || (snap.connected ? "connected" : "offline");
     const readyCount = fleet.ready_accounts || 0;
-    const pillCls = state === "connected" ? (readyCount > 0 ? "" : "is-empty") : state === "switching" ? "is-switching" : "is-offline";
+    const pillCls = state === "connected"
+      ? (readyCount > 0 ? "" : "is-empty")
+      : state === "switching"
+        ? "is-switching"
+        : "is-offline";
     const pillTxt = state === "connected"
       ? `${fleet.ready_accounts || 0}/${fleet.total_accounts || 0} 可用`
-      : state === "switching" ? "重连" : "离线";
+      : state === "switching"
+        ? "重连"
+        : state === "suspended"
+          ? "受限"
+          : "离线";
     const recName = fleet.recommended ? pubName(fleet.recommended.email, fleet.recommended.display_name, pmap) : "";
     const pillTip = `Gemini 算力 ${Number(fleet.gemini_capacity || 0).toFixed(2)}/${fleet.gemini_max || 0}`
       + (recName ? ` · 首选 ${recName}` : "");
@@ -653,33 +1533,56 @@
     const resetTip = hasResetEst
       ? `Reset 调研 (@_mohansolo) · 当前 ${fleet.reset_est_accounts} 个账号为全局 Reset 推算状态（待切号实测）`
       : "调研 X 负责人 (@_mohansolo) 发布的 Reset 信息并扩散到全部账号";
+    const hud = snap.hud || {};
+    const hudRunning = Boolean(hud.running);
+    const hudMin = Boolean(hudRunning && hud.minimized);
+    const hudVisible = Boolean(hudRunning && !hudMin);
+    const hudCls = hudVisible ? "is-on" : hudMin ? "is-min" : "";
+    const hudLbl = hudVisible ? "浮条已开" : hudMin ? "浮条已隐藏" : "右上角浮条";
+    const hudDot = hudVisible
+      ? '<span class="hud-live-dot"></span>'
+      : hudMin
+        ? '<span class="hud-live-dot is-min"></span>'
+        : "";
+    const hudTip = hudVisible
+      ? "右上角零侵入贴靠悬浮条已开启（实时显示账号 5h/1w + 对话上下文/速度/Token）· 点击彻底关闭"
+      : hudMin
+        ? "浮条已收起为顶部小三角（点击小三角或此按钮可随时恢复展开，右键小三角可彻底关闭）"
+        : "一键开启 Antigravity 右上角零侵入贴靠悬浮条（账号 5h/1w + 对话上下文/速度/Token，可自定义外显项）";
+
+    const readyAttrs = state === "connected"
+      ? ` data-num-key="fleet-ready" data-num-val="${readyCount}" data-num-fmt="ratio" data-num-total="${fleet.total_accounts || 0}"`
+      : "";
 
     return `
       <header class="topbar">
         <div class="brand-lockup">
           ${brandMark(24)}
           <h1>额度监控</h1>
-          <span class="status-dot-chip ${pillCls}" data-tip="${esc(pillTip)}"><span class="live-dot"></span>${esc(pillTxt)}</span>
+          <span class="status-dot-chip ${pillCls}" data-tip="${esc(pillTip)}"${readyAttrs}><span class="live-dot"></span>${esc(pillTxt)}</span>
         </div>
         <div class="actions">
-          <div class="seg-pill" role="tablist" aria-label="视图模式">
-            <button type="button" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">聚焦</button>
-            <button type="button" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="全景总览图">全景</button>
+          <div class="seg-pill" role="tablist" aria-label="视图模式" data-seg-group="view">
+            <button type="button" role="tab" aria-selected="${S.viewMode === "focus"}" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">聚焦</button>
+            <button type="button" role="tab" aria-selected="${S.viewMode === "all"}" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="全景总览图">全景</button>
           </div>
-          <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" title="${S.privacyMode ? "关闭隐私脱敏" : "隐私脱敏：录屏时遮挡账号与头像"}">
-            ${ico(S.privacyMode ? "eyeOff" : "eye", 13)}
+          <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" aria-pressed="${S.privacyMode}" aria-label="${S.privacyMode ? "关闭隐私脱敏" : "开启隐私脱敏"}" title="${S.privacyMode ? "关闭隐私脱敏" : "隐私脱敏：录屏时遮挡账号与头像"}">
+            <span class="qm-ico-wrap" data-ico-key="privacy" data-ico-state="${S.privacyMode ? "on" : "off"}">${ico(S.privacyMode ? "eyeOff" : "eye", 13)}</span>
           </button>
-          <div class="seg-pill" role="group" aria-label="外观模式">
-            <button type="button" class="seg-btn ico ${curTheme === "dark" ? "active" : ""}" data-theme-set="dark" title="暗炭模式">${ico("moon", 12)}</button>
-            <button type="button" class="seg-btn ico ${curTheme === "light" ? "active" : ""}" data-theme-set="light" title="暖白模式">${ico("sun", 12)}</button>
+          <div class="seg-pill" role="group" aria-label="外观模式" data-seg-group="theme">
+            <button type="button" aria-pressed="${curTheme === "dark"}" aria-label="暗炭模式" class="seg-btn ico ${curTheme === "dark" ? "active" : ""}" data-theme-set="dark" title="暗炭模式">${ico("moon", 12)}</button>
+            <button type="button" aria-pressed="${curTheme === "light"}" aria-label="暖白模式" class="seg-btn ico ${curTheme === "light" ? "active" : ""}" data-theme-set="light" title="暖白模式">${ico("sun", 12)}</button>
           </div>
+          <button type="button" class="btn hud-btn ${hudCls}" id="btn-hud-toggle" title="${esc(hudTip)}" ${S.hudBusy ? "disabled" : ""}>
+            <span class="qm-ico-wrap" data-ico-key="hud" data-ico-state="${hudVisible ? "on" : hudMin ? "min" : "off"}">${ico("hud", 13)}</span><span class="hud-btn-lbl">${hudLbl}</span>${hudDot}
+          </button>
           <button type="button" class="btn rst-btn ${hasResetEst ? "has-est" : ""} ${S.resetModalOpen ? "active-toggle" : ""} ${S.resetLoading ? "spinning" : ""}" id="btn-reset-research" title="${esc(resetTip)}">
             ${ico("radar", 13)}<span class="rst-btn-lbl">Reset调研</span>${hasResetEst ? '<span class="rst-dot"></span>' : ""}
           </button>
-          <button type="button" class="btn ${updBtnCls}${S.updateChecking ? " spinning" : ""}" id="btn-update" title="${esc(updTip)}">${updInner}</button>
-          <button type="button" class="btn icon-only ${S.settingsOpen ? "active-toggle" : ""}" id="btn-settings" title="设置">${ico("sliders", 13)}</button>
-          <button type="button" class="btn primary icon-only ${S.busy ? "spinning" : ""}" id="btn-refresh" title="立即强刷实时额度" ${S.busy ? "disabled" : ""}>
-            ${synced ? ico("check", 13) : ico("refresh", 13)}
+          <button type="button" class="btn ${updBtnCls}${S.updateChecking ? " spinning" : ""}" id="btn-update" aria-label="检查更新" title="${esc(updTip)}">${updInner}</button>
+          <button type="button" class="btn icon-only ${S.settingsOpen ? "active-toggle" : ""}" id="btn-settings" aria-expanded="${S.settingsOpen}" aria-label="设置" title="设置">${ico("sliders", 13)}</button>
+          <button type="button" class="btn primary icon-only ${S.busy ? "spinning" : ""} ${synced ? "is-synced" : ""}" id="btn-refresh" aria-label="立即强刷实时额度" title="立即强刷实时额度" ${S.busy ? "disabled" : ""}>
+            <span class="qm-ico-wrap" data-ico-key="refresh" data-ico-state="${synced ? "ok" : S.busy ? "busy" : "idle"}">${synced ? ico("check", 13) : ico("refresh", 13)}</span>
           </button>
         </div>
       </header>`;
@@ -694,26 +1597,55 @@
     const latestVer = upd?.latest_version || curVer;
     const curPrice = cfg.pricing_mode || S.pricingMode || "auto";
     const curTtl = Number(cfg.cache_ttl_sec || S.cacheTtlSec || 3600);
+    const curCtxScale = cfg.hud_ctx_scale === "1m" ? "1m" : "500k";
+    const curSideFollow = cfg.hud_side_follow !== false;
+    const pillOrder = ["q5", "q1", "ctx", "tps", "io"];
+    const curPillSet = new Set(Array.isArray(cfg.hud_pill_items) && cfg.hud_pill_items.length ? cfg.hud_pill_items : pillOrder);
     return `
-      <section class="settings-panel">
+      <section class="settings-panel" id="settings-panel" aria-label="面板设置">
         <div class="settings-row">
-          <span style="font-size:11.5px;color:var(--fg-muted)">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
+          <span class="settings-label">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
           <div class="settings-controls">
-            <div class="seg" title="对话 Hook 实时同步 + 后台保底轮询">
-              ${[10, 30, 60, 180].map((s) => `<button type="button" class="${Number(cfg.poll_interval || 30) === s ? "active" : ""}" data-poll-set="${s}">${s >= 60 ? `${s / 60}m` : `${s}s`}</button>`).join("")}
+            <div class="seg" data-seg-group="settings-poll" title="对话结束 Stop Hook 冷却间隔（0=仅手动，切号或强刷立即可达，无后台常驻轮询）">
+              ${[0, 60, 180, 300].map((s) => `<button type="button" class="${Number(cfg.poll_interval ?? 180) === s ? "active" : ""}" data-poll-set="${s}">${s === 0 ? "仅手动" : `${s / 60}m`}</button>`).join("")}
             </div>
-            <div class="seg" title="卡片排序方式">
-              ${[["smart", "智能"], ["quota", "余量"], ["reset", "刷新"]].map(([id, lbl]) => `<button type="button" class="${S.sortMode === id ? "active" : ""}" data-sort-mode="${id}">${lbl}</button>`).join("")}
+            <div class="seg" data-seg-group="settings-sort" title="卡片排序方式（在线账号始终置顶）">
+              ${[
+                ["smart", "智能", "在线最前 · 按可用/冷却/周限分层，层内按刷新时间由近到远"],
+                ["reset", "刷新", "在线最前 · 全部卡片严格按最近刷新时间由近到远"],
+                ["quota", "余量", "在线最前 · 按剩余额度降序，同余量按刷新时间由近到远"]
+              ].map(([id, lbl, tip]) => `<button type="button" class="${S.sortMode === id ? "active" : ""}" data-sort-mode="${id}" title="${tip}">${lbl}</button>`).join("")}
             </div>
           </div>
         </div>
         <div class="settings-row settings-divider">
-          <span style="font-size:11.5px;color:var(--fg-muted)">缓存对照基准 · 计价与 TTL</span>
+          <span class="settings-label">右上角浮条 · 外显项与上限尺度</span>
           <div class="settings-controls">
-            <div class="seg" title="12/01 起 Carbon/Argon 自动切换正式价格，或手动强制对比">
+            <div class="seg" title="自定义悬浮胶囊外显内容（至少保留 1 项，实时生效）">
+              ${[
+                ["q5", "5h"],
+                ["q1", "1w"],
+                ["ctx", "上下文"],
+                ["tps", "速度"],
+                ["io", "Token"]
+              ].map(([id, lbl]) => `<button type="button" aria-pressed="${curPillSet.has(id)}" class="${curPillSet.has(id) ? "active" : ""}" data-hud-pill-item="${id}">${lbl}</button>`).join("")}
+            </div>
+            <button type="button" role="switch" aria-checked="${curSideFollow}" class="qm-switch-btn ${curSideFollow ? "active" : ""}" data-hud-side-follow="1" title="鼠标移入或聚焦主/侧边对话输入框时，自动切换浮条展示对应对话数据">
+              <span>侧边跟随</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
+            <div class="seg" data-seg-group="settings-ctx" title="上下文百分比分母：500K 自动压缩线 或 1M 模型上限">
+              ${[["500k", "500K压缩"], ["1m", "1M上限"]].map(([id, lbl]) => `<button type="button" class="${curCtxScale === id ? "active" : ""}" data-hud-ctx-scale="${id}">${lbl}</button>`).join("")}
+            </div>
+          </div>
+        </div>
+        <div class="settings-row settings-divider">
+          <span class="settings-label">缓存对照基准 · 计价与 TTL</span>
+          <div class="settings-controls">
+            <div class="seg" data-seg-group="settings-pricing" title="12/01 起 Carbon/Argon 自动切换正式价格，或手动强制对比">
               ${[["auto", "自动定价"], ["promo", "优惠价"], ["standard", "正式价"]].map(([id, lbl]) => `<button type="button" class="${curPrice === id ? "active" : ""}" data-pricing-mode="${id}">${lbl}</button>`).join("")}
             </div>
-            <div class="seg" title="缓存判定活跃窗口：5m(仅捕捉短暂抖动) 或 1h(含5m-1h闲置过期告警)">
+            <div class="seg" data-seg-group="settings-ttl" title="缓存判定活跃窗口：5m(仅捕捉短暂抖动) 或 1h(含5m-1h闲置过期告警)">
               ${[[300, "5m严格"], [3600, "1h告警"]].map(([sec, lbl]) => `<button type="button" class="${curTtl === sec ? "active" : ""}" data-cache-ttl="${sec}">${lbl}</button>`).join("")}
             </div>
           </div>
@@ -730,6 +1662,29 @@
           </button>
         </div>
       </section>`;
+  }
+
+  const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+  function localDayIndex(ms) {
+    const d = new Date(ms);
+    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+  }
+
+  function availRelDayLabel(d) {
+    if (d <= 0) return "今天";
+    if (d === 1) return "明天";
+    if (d === 2) return "后天";
+    return `${d}天后`;
+  }
+
+  function availDayHeatClass(availCount, total) {
+    if (!total || availCount <= 0) return "hm-locked";
+    const r = availCount / total;
+    if (r >= 0.999) return "hm-ok-4";
+    if (r >= 0.7) return "hm-ok-3";
+    if (r >= 0.4) return "hm-warn-2";
+    return "hm-warn-1";
   }
 
   function renderAvailTimeline(accounts, now, pmap) {
@@ -755,191 +1710,333 @@
       summaryHtml = `<span class="avail-summary danger">周限最早 <span class="avail-summary-clock">${fmtTime(next.ev.reset1w)}</span> 解锁 · ${esc(nextName)} (<span data-week-reset-short="${next.ev.reset1w}">${fmtWeekShort(next.ev.reset1w - now)}</span>)</span>`;
     }
 
-    const railHtml = items.map(({ a, ev }, idx) => {
-      const name = pubName(a.email, a.display_name, pmap);
-      const prev = idx > 0 ? items[idx - 1].ev : null;
-      const isGap = Boolean(prev && prev.tier < 2 && ev.tier === 2);
+    // Build real 7-column wrapping calendar days (7 days or 14 days = 2x7 rows, never squished horizontally!)
+    const todayDate = new Date(now);
+    const todayIdx = localDayIndex(now);
+    const dayOffOf = (ms) => (ms && ms > now ? Math.max(0, localDayIndex(ms) - todayIdx) : -1);
 
-      let clockCls = "wk";
-      let clockTxt = "待同步";
-      let dotCls = "danger";
-      let quotaPart = `<span class="avail-qtxt danger">周限</span>`;
-      let timePart = "";
-      let tip = name;
+    let maxUnlockOff = 0;
+    let week2Events = 0;
+    const rowsMeta = items.map(({ a, ev }) => {
+      const unlock5hDay = ev.tier === 1 && ev.reset5h > now ? dayOffOf(ev.reset5h) : -1;
+      const unlock1wDay = ev.tier === 2 && ev.reset1w > now ? dayOffOf(ev.reset1w) : -1;
+      const wkResetDay = ev.reset1w > now ? dayOffOf(ev.reset1w) : -1;
+      if (unlock5hDay > maxUnlockOff && unlock5hDay <= 13) maxUnlockOff = unlock5hDay;
+      if (unlock1wDay > maxUnlockOff && unlock1wDay <= 13) maxUnlockOff = unlock1wDay;
+      if ((unlock1wDay >= 7 && unlock1wDay <= 13) || (ev.usableNow && wkResetDay >= 7 && wkResetDay <= 13)) {
+        week2Events += 1;
+      }
+      return { a, ev, unlock5hDay, unlock1wDay, wkResetDay };
+    });
 
-      if (ev.usableNow) {
-        clockCls = "now";
-        clockTxt = "现在可用";
-        const t5 = quotaTier5h(ev.frac5h);
-        dotCls = t5.cls;
-        quotaPart = `<span class="avail-qtxt ${t5.cls}">5h ${fmtPct(ev.frac5h)}</span>`;
-        if (ev.burn?.eta_deplete_ms) {
-          timePart = `${fmtHm(ev.burn.eta_deplete_ms)}尽`;
-        } else if (ev.frac1w !== null && ev.reset1w > now) {
-          const t1 = quotaTier1w(ev.frac1w);
-          timePart = `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`;
+    const showTwoWeeks = S.calHorizon === "14d" || (S.calHorizon === "auto" && maxUnlockOff >= 7);
+    const numWeeks = showTwoWeeks ? 2 : 1;
+    const totalDays = numWeeks * 7;
+    const total = items.length;
+    const allDays = [];
+
+    for (let d = 0; d < totalDays; d++) {
+      const dt = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + d);
+      const md = pad2(dt.getMonth() + 1) + "/" + pad2(dt.getDate());
+      const wk = WEEKDAYS_ZH[dt.getDay()];
+      const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
+      const rel = availRelDayLabel(d);
+      const unlocks = [];
+      const refreshes = [];
+      let availCount = 0;
+      let todayCoolLater = 0;
+
+      for (const rm of rowsMeta) {
+        const nm = pubName(rm.a.email, rm.a.display_name, pmap);
+        if (rm.ev.usableNow) {
+          availCount += 1;
+          if (d > 0 && rm.wkResetDay === d) {
+            refreshes.push({ name: nm, hm: fmtHm(rm.ev.reset1w), kind: "refresh", isCurrent: Boolean(rm.a.is_current) });
+          }
+        } else if (rm.ev.tier === 1) {
+          if (rm.unlock5hDay === d) {
+            unlocks.push({ name: nm, hm: fmtHm(rm.ev.reset5h), kind: "5h", isCurrent: Boolean(rm.a.is_current) });
+            if (d === 0) todayCoolLater += 1;
+          }
+          if (d > 0 && rm.unlock5hDay >= 0 && rm.unlock5hDay <= d) {
+            availCount += 1;
+          }
+        } else if (rm.ev.tier === 2) {
+          if (rm.unlock1wDay === d) {
+            unlocks.push({ name: nm, hm: fmtHm(rm.ev.reset1w), kind: "unlock", isCurrent: Boolean(rm.a.is_current) });
+          }
+          if (rm.unlock1wDay >= 0 && rm.unlock1wDay <= d) {
+            availCount += 1;
+          }
         }
-        tip = `${name} · 现在可用（5h ${fmtPct(ev.frac5h)}）`;
-      } else if (ev.tier === 1) {
-        clockCls = "soon";
-        clockTxt = ev.reset5h > now ? fmtTime(ev.reset5h) : "待同步";
-        const t1 = (ev.frac1w !== null && ev.reset1w > now) ? quotaTier1w(ev.frac1w) : { cls: "warn" };
-        dotCls = t1.cls;
-        quotaPart = (ev.frac1w !== null && ev.reset1w > now)
-          ? `<span class="avail-qtxt ${t1.cls}">1w ${fmtPct(ev.frac1w)}</span>`
-          : `<span class="avail-qtxt warn">5h恢复</span>`;
-        timePart = ev.reset5h > now ? `<span data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>` : "";
-        tip = ev.reset5h > now
-          ? `${name} · ${fmtTime(ev.reset5h)}（${fmtClockPlain(ev.reset5h - now)}后）5h 满血恢复`
-          : `${name} · 5h 冷却中`;
-      } else {
-        clockCls = "wk";
-        clockTxt = ev.reset1w > now ? fmtTime(ev.reset1w) : "周限制";
-        dotCls = "danger";
-        quotaPart = ev.frac1w !== null ? `<span class="avail-qtxt danger">1w ${fmtPct(ev.frac1w)}</span>` : `<span class="avail-qtxt danger">周限</span>`;
-        timePart = ev.reset1w > now ? `<span data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>` : "";
-        tip = ev.reset1w > now
-          ? `${name} · 已达周限（1w ${ev.frac1w !== null ? fmtPct(ev.frac1w) : "0%"}），将于 ${fmtTime(ev.reset1w)} 解锁`
-          : `${name} · 已达周限`;
       }
 
-      const subHtml = timePart ? `${quotaPart}<span>·</span>${timePart}` : quotaPart;
+      unlocks.sort((x, y) => String(x.hm).localeCompare(String(y.hm)));
+      refreshes.sort((x, y) => String(x.hm).localeCompare(String(y.hm)));
+      const prevCnt = d > 0 ? allDays[d - 1].availCount : availCount;
+      const delta = d > 0 ? availCount - prevCnt : 0;
+      const dotCls = availCount >= total
+        ? "ok"
+        : availCount > 0
+          ? (delta > 0 ? "ok" : availCount >= Math.ceil(total * 0.5) ? "ok" : "warn")
+          : todayCoolLater > 0
+            ? "cool"
+            : "danger";
 
-      return `
-        <div class="avail-item ${isGap ? "is-gap" : ""} ${a.is_current ? "is-cur" : ""}" data-tip="${esc(tip)}">
-          <span class="avail-clock ${clockCls}">${esc(clockTxt)}</span>
-          <div class="avail-pin-row"><span class="avail-dot ${dotCls}"></span></div>
-          <div class="avail-info">
-            <div class="avail-who">
-              <span class="avail-name">${esc(name)}</span>
-              ${a.is_current ? `<span class="avail-tag-cur">在线</span>` : ""}
+      allDays.push({
+        d, md, wk, isWeekend, rel, availCount, todayCoolLater, delta, dotCls, unlocks, refreshes,
+        heatCls: availDayHeatClass(availCount, total),
+      });
+    }
+
+    const dayTooltip = (dy) => {
+      const parts = [`${dy.rel} · ${dy.md} ${dy.wk}`, `可用 ${dy.availCount}/${total}`];
+      if (dy.unlocks.length) {
+        parts.push(`解锁 ${dy.unlocks.length} 个：` + dy.unlocks.map((u) => `${u.name} ${u.hm}${u.kind === "5h" ? "(5h)" : ""}`).join("、"));
+      } else if (dy.d > 0 && dy.availCount < total) {
+        parts.push("当日无新增解锁");
+      }
+      if (dy.refreshes.length) {
+        parts.push(`周额满血刷新 ${dy.refreshes.length} 个：` + dy.refreshes.map((r) => `${r.name} ${r.hm}`).join("、"));
+      }
+      return parts.join(" · ");
+    };
+
+    // Render each 7-day calendar week with its own perfectly-aligned connected curve + 7 spacious day tiles
+    const svgW = 1000;
+    const svgH = 74;
+    const yTop = 26;
+    const yBot = 62;
+    const countToY = (cnt) => yBot - (Math.max(0, Math.min(total, cnt)) / Math.max(1, total)) * (yBot - yTop);
+
+    const weeksHtml = [];
+    for (let w = 0; w < numWeeks; w++) {
+      const slice = allDays.slice(w * 7, w * 7 + 7);
+      const weekHasNonTodayEvents = slice.some((dy) => dy.d > 0 && (dy.unlocks.length > 0 || dy.refreshes.length > 0));
+
+      // Proportional horizontal weights: compress empty/idle days into sleek narrow strips,
+      // giving generous width to Today and event days so full account names stay readable!
+      const colMeta = slice.map((dy) => {
+        const evCount = dy.unlocks.length + dy.refreshes.length;
+        const isCompact = weekHasNonTodayEvents && dy.d > 0 && evCount === 0;
+        let weight = 1.0;
+        if (weekHasNonTodayEvents) {
+          if (isCompact) {
+            weight = 0.56;
+          } else if (dy.d === 0) {
+            weight = evCount > 0 ? 1.72 : 1.12;
+          } else {
+            weight = evCount >= 2 ? 1.92 : 1.66;
+          }
+        } else {
+          weight = dy.d === 0 ? 1.24 : 0.96;
+        }
+        return { dy, evCount, isCompact, weight };
+      });
+
+      const totalWeight = colMeta.reduce((acc, m) => acc + m.weight, 0) || 7;
+      let accWeight = 0;
+      const nodes = colMeta.map((m, i) => {
+        const centerX = ((accWeight + m.weight * 0.5) / totalWeight) * svgW;
+        accWeight += m.weight;
+        return {
+          ...m.dy,
+          colIdx: i,
+          evCount: m.evCount,
+          isCompact: m.isCompact,
+          weight: m.weight,
+          x: centerX,
+          y: countToY(m.dy.availCount),
+        };
+      });
+
+      const colTrackCss = colMeta.map((m) => `minmax(0, ${m.weight}fr)`).join(" ");
+      const compactCnt = colMeta.filter((m) => m.isCompact).length;
+      const expandedCnt = colMeta.length - compactCnt;
+      const minInnerPx = Math.max(520, Math.round(compactCnt * 54 + expandedCnt * 138));
+
+      // Smooth cubic-Bezier area fill under week's trajectory
+      let areaPathSvg = "";
+      if (nodes.length >= 2) {
+        let dPath = `M ${nodes[0].x.toFixed(1)} ${nodes[0].y.toFixed(1)}`;
+        for (let i = 1; i < nodes.length; i++) {
+          const p = nodes[i - 1];
+          const c = nodes[i];
+          const mx = ((p.x + c.x) * 0.5).toFixed(1);
+          dPath += ` C ${mx} ${p.y.toFixed(1)} ${mx} ${c.y.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
+        }
+        dPath += ` L ${nodes[nodes.length - 1].x.toFixed(1)} ${svgH} L ${nodes[0].x.toFixed(1)} ${svgH} Z`;
+        areaPathSvg = `<path d="${dPath}" fill="url(#avail-area-grad-${w})" class="avail-area-fill"/>`;
+      }
+
+      const dropLinesSvg = nodes.map((nd) => {
+        if (nd.d !== 0 && nd.delta <= 0 && nd.unlocks.length === 0 && nd.refreshes.length === 0) return "";
+        const col = nd.delta > 0 || nd.dotCls === "ok"
+          ? "var(--ok)"
+          : (nd.dotCls === "warn" || nd.dotCls === "cool")
+            ? "var(--warn)"
+            : "var(--danger)";
+        return `<line x1="${nd.x.toFixed(1)}" y1="${nd.y.toFixed(1)}" x2="${nd.x.toFixed(1)}" y2="${svgH}" stroke="${col}" class="avail-drop-line" vector-effect="non-scaling-stroke"/>`;
+      }).join("");
+
+      const segsSvg = [];
+      for (let i = 1; i < nodes.length; i++) {
+        const p = nodes[i - 1];
+        const c = nodes[i];
+        const mx = ((p.x + c.x) * 0.5).toFixed(1);
+        const dPath = `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} C ${mx} ${p.y.toFixed(1)} ${mx} ${c.y.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
+        let segCls = "is-ok";
+        if (c.availCount > p.availCount) {
+          segCls = "is-ok";
+        } else if (c.availCount === 0 && p.availCount === 0) {
+          segCls = "is-locked";
+        } else if (c.availCount < total) {
+          segCls = "is-gap";
+        }
+        segsSvg.push(`<path d="${dPath}" class="avail-seg ${segCls}" vector-effect="non-scaling-stroke"/>`);
+      }
+
+      const curveSvg = `
+        <svg class="avail-curve-svg" viewBox="0 0 ${svgW} ${svgH}" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="avail-area-grad-${w}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--ok)" stop-opacity="0.22"/>
+              <stop offset="100%" stop-color="var(--ok)" stop-opacity="0.01"/>
+            </linearGradient>
+          </defs>
+          <line x1="0" y1="${yTop.toFixed(1)}" x2="${svgW}" y2="${yTop.toFixed(1)}" class="avail-thresh-line" vector-effect="non-scaling-stroke"/>
+          <line x1="0" y1="${yBot.toFixed(1)}" x2="${svgW}" y2="${yBot.toFixed(1)}" class="avail-thresh-line" vector-effect="non-scaling-stroke"/>
+          ${areaPathSvg}
+          ${dropLinesSvg}
+          ${segsSvg.join("")}
+        </svg>`;
+
+      const curveNodesHtml = nodes.map((nd, idx) => {
+        const isFirstOfWeek = idx === 0;
+        const showLbl = nd.d === 0 || isFirstOfWeek || nd.delta > 0 || nd.unlocks.length > 0 || (idx === 6 && nd.availCount !== nodes[idx - 1]?.availCount);
+        const badgeHtml = nd.delta > 0
+          ? `<span class="avail-delta ok">+${nd.delta}</span>`
+          : nd.todayCoolLater > 0
+            ? `<span class="avail-delta warn">+${nd.todayCoolLater} 5h</span>`
+            : "";
+        const lblTop = Math.max(2, nd.y - 21);
+        const qCls = nd.dotCls === "cool" ? "warn" : nd.dotCls;
+        return `
+          <div class="avail-cnode-col" data-tip="${esc(dayTooltip(nd))}">
+            ${showLbl ? `<div class="avail-cnode-lbl" style="top:${lblTop.toFixed(1)}px"><span class="avail-cnt avail-qtxt ${qCls}">${nd.availCount}/${total}</span>${badgeHtml}</div>` : ""}
+            <span class="avail-dot ${nd.dotCls} ${nd.d === 0 ? "is-cur-dot" : ""} ${!showLbl ? "is-quiet-dot" : ""}" style="top:${nd.y.toFixed(1)}px"></span>
+          </div>`;
+      }).join("");
+
+      // Day labels ("今天 / 明天 / 后天 / 3天后..." + MM/DD) live directly on the timeline axis
+      const axisRowHtml = nodes.map((nd) => {
+        const hasEv = nd.evCount > 0;
+        const relCls = nd.d === 0 ? "is-today" : hasEv ? "has-ev" : "";
+        return `
+          <div class="avail-axis-cell ${relCls} ${nd.isCompact ? "is-compact" : ""}" data-tip="${esc(dayTooltip(nd))}">
+            <span class="avail-axis-rel">${esc(nd.rel)}</span>
+            <span class="avail-axis-md">${esc(nd.md)}</span>
+          </div>`;
+      }).join("");
+
+      const hasAnyWeekEvents = nodes.some((nd) => nd.evCount > 0);
+      const tilesHtml = nodes.map((nd) => {
+        const events = [...nd.unlocks, ...nd.refreshes];
+        if (events.length === 0) {
+          if (nd.d === 0 && !hasAnyWeekEvents) {
+            const coolCnt = coolItems.length;
+            const wkCnt = wkItems.length;
+            return `
+              <div class="avail-day-slot is-today-slot">
+                <div class="avail-day-tile is-slim is-today-summary ${nd.heatCls}" data-tip="${esc(dayTooltip(nd))}">
+                  <div class="avail-today-pills">
+                    <span class="avail-tpill ok"><i class="avail-tstat-dot ok"></i>${usableItems.length} 可用</span>
+                    ${coolCnt > 0 ? `<span class="avail-tpill warn"><i class="avail-tstat-dot warn"></i>${coolCnt} 冷却</span>` : ""}
+                    ${wkCnt > 0 ? `<span class="avail-tpill danger"><i class="avail-tstat-dot danger"></i>${wkCnt} 周限</span>` : ""}
+                  </div>
+                </div>
+              </div>`;
+          }
+          return `<div class="avail-day-slot is-empty-slot ${nd.isCompact ? "is-compact" : ""}" data-tip="${esc(dayTooltip(nd))}"><span class="avail-empty-dash" aria-hidden="true"></span></div>`;
+        }
+
+        const chipsHtml = events.map((evItem) => {
+          const is5h = evItem.kind === "5h";
+          const isUnlock = evItem.kind === "unlock";
+          const evCls = isUnlock
+            ? "hm-unlock-1w is-unlock"
+            : is5h
+              ? "hm-unlock-5h is-cool"
+              : "hm-refresh is-ref";
+          const kindTag = is5h ? "5h" : isUnlock ? "周解" : "周刷";
+          const kindCls = is5h ? "is-5h" : isUnlock ? "is-1w-unlock" : "is-1w-ref";
+          const evTip = isUnlock
+            ? `${evItem.name} · ${nd.rel}（${nd.md} ${nd.wk} ${evItem.hm}）1w 周限解锁，恢复 100%`
+            : is5h
+              ? `${evItem.name} · ${nd.rel}（${nd.md} ${nd.wk} ${evItem.hm}）5h 冷却恢复`
+              : `${evItem.name} · ${nd.rel}（${nd.md} ${nd.wk} ${evItem.hm}）1w 周额刷新`;
+          return `
+            <div class="avail-ev-chip ${evCls}" data-tip="${esc(evTip)}">
+              <span class="avail-ev-kind ${kindCls}">${kindTag}</span>
+              <span class="avail-ev-hm">${esc(evItem.hm)}</span>
+              <span class="avail-ev-who">${esc(evItem.name)}</span>
+            </div>`;
+        }).join("");
+
+        return `
+          <div class="avail-day-slot">
+            <div class="avail-day-tile is-slim ${nd.heatCls} ${nd.d === 0 ? "is-today" : ""} ${nd.unlocks.length ? "has-unlock" : ""}" data-tip="${esc(dayTooltip(nd))}">
+              <div class="avail-tile-events">${chipsHtml}</div>
             </div>
-            <div class="avail-sub">${subHtml}</div>
+          </div>`;
+      }).join("");
+
+      const wkStart = slice[0];
+      const wkEnd = slice[slice.length - 1];
+      const wkCaption = numWeeks > 1
+        ? `<div class="avail-week-cap"><span>第 ${w + 1} 周 · ${esc(wkStart.rel)} ~ ${esc(wkEnd.rel)}</span><span class="avail-week-dates">${esc(wkStart.md)} – ${esc(wkEnd.md)}</span></div>`
+        : "";
+
+      weeksHtml.push(`
+        <div class="avail-week-block">
+          ${wkCaption}
+          <div class="avail-week-scroll">
+            <div class="avail-week-inner" style="--avail-cols:${colTrackCss};min-width:${minInnerPx}px">
+              <div class="avail-curve-stage">
+                ${curveSvg}
+                <div class="avail-curve-nodes">${curveNodesHtml}</div>
+              </div>
+              <div class="avail-axis-row">${axisRowHtml}</div>
+              <div class="avail-cal-grid">${tilesHtml}</div>
+            </div>
           </div>
-        </div>`;
-    }).join("");
+        </div>`);
+    }
 
     return `
       <section class="avail-card">
         <div class="avail-head">
-          <span class="mx-title">可用时间线</span>
+          <div class="avail-head-left">
+            <span class="mx-title">可用时间线</span>
+            <div class="seg avail-range-seg" role="group" aria-label="日历跨度" data-seg-group="cal-horizon">
+              <button type="button" class="${!showTwoWeeks ? "active" : ""}" data-cal-horizon="7d" title="展示未来 7 天刷新时间线">7天</button>
+              <button type="button" class="${showTwoWeeks ? "active" : ""}" data-cal-horizon="14d" title="双周换行展示未来 14 天刷新时间线">14天${!showTwoWeeks && week2Events > 0 ? '<i class="avail-w2-dot"></i>' : ""}</button>
+            </div>
+          </div>
           ${summaryHtml}
         </div>
-        <div class="avail-rail">${railHtml}</div>
-      </section>`;
-  }
-
-  // Unified Single Chart: Explains Usable/Cool/Locked + 5h/1w Quotas (Green/Yellow/Red) + 5% Line + Real Unlock Time
-  function renderUnifiedMatrix(accounts, now, pmap) {
-    if (!accounts.length) return "";
-    const rows = rankTimelineRows(accounts, now);
-
-    const rowsHtml = rows.map(({ a, ev }) => {
-      const name = pubName(a.email, a.display_name, pmap);
-      const dotCol = ev.usableNow ? "var(--ok)" : "var(--danger)";
-
-      // 5h column: 3-tier gradient (>=50% green, 20-49% yellow, <20% or week-locked zeroed red)
-      let cell5h = `<div class="mx-cell mx-cell-5h"><span class="mx-mob-lbl">5h</span><span class="mx-pct dim">—</span><div class="mx-bar"></div><span class="mx-subtime">—</span></div>`;
-      if (ev.isWkOnly) {
-        cell5h = `
-          <div class="mx-cell mx-cell-5h" data-tip="${esc(name + " · 无独立 5h 池，直接受 1w 限制")}">
-            <span class="mx-mob-lbl">5h</span>
-            <span class="mx-pct dim">—</span>
-            <div class="mx-bar"></div>
-            <span class="mx-subtime">同周限</span>
-          </div>`;
-      } else if (ev.frac5h !== null) {
-        const pct = Math.max(0, Math.min(100, Math.round(ev.frac5h * 100)));
-        const t5 = quotaTier5h(ev.frac5h);
-        const isResetEst = Boolean(a.global_reset_sync && !a.global_reset_sync.verified_live);
-        const sub = ev.weekLocked ? "周限" : ev.done5h ? (a.is_current ? "满血" : isResetEst ? "Reset推算" : "推算满") : (ev.reset5h ? fmtHm(ev.reset5h) : "—");
-        const tip5 = ev.weekLocked
-          ? `${name} · 周额度已达上限，5h 同步归零`
-          : ev.done5h
-            ? `${name} · ${isResetEst ? "已扩散 @_mohansolo 全局 Reset 推算 100%（切号核验）" : `5h 已刷新${a.is_current ? "" : "（本地推算，切号核验）"}`}`
-            : `${name} · 5h 余 ${fmtPct(ev.frac5h)} · 将于 ${fmtTime(ev.reset5h)} 刷新`;
-        cell5h = `
-          <div class="mx-cell mx-cell-5h" data-tip="${esc(tip5)}">
-            <span class="mx-mob-lbl">5h</span>
-            <span class="mx-pct ${t5.cls}">${fmtPct(ev.frac5h)}</span>
-            <div class="mx-bar">
-              <div class="mx-fill" style="width:${pct}%;background:${t5.col}"></div>
-            </div>
-            <span class="mx-subtime">${sub}</span>
-          </div>`;
-      }
-
-      // 1w column: 3-tier gradient (>=50% green, >5%-49% yellow, <=5% red)
-      let cell1w = `<div class="mx-cell mx-cell-1w"><span class="mx-mob-lbl">1w</span><span class="mx-pct dim">—</span><div class="mx-bar"><span class="mx-thresh"></span></div><span class="mx-subtime">待同步</span></div>`;
-      if (ev.frac1w !== null && ev.reset1w > now) {
-        const wpct = Math.max(0, Math.min(100, Math.round(ev.frac1w * 100)));
-        const t1 = quotaTier1w(ev.frac1w);
-        const tip1 = `${name} · 1w 余 ${fmtPct(ev.frac1w)}${ev.weekLocked ? "（已达 ≤5% 周限）" : a.weekly_info?.estimated ? "（@_mohansolo Reset 扩散推算）" : ""} · ${fmtDateShort(ev.reset1w)} 重置`;
-        const wkSub = a.weekly_info?.estimated ? "推算·切号验" : fmtDateShort(ev.reset1w);
-        cell1w = `
-          <div class="mx-cell mx-cell-1w" data-tip="${esc(tip1)}">
-            <span class="mx-mob-lbl">1w</span>
-            <span class="mx-pct ${t1.cls}">${fmtPct(ev.frac1w)}</span>
-            <div class="mx-bar">
-              <span class="mx-thresh"></span>
-              <div class="mx-fill" style="width:${wpct}%;background:${t1.col}"></div>
-            </div>
-            <span class="mx-subtime">${wkSub}</span>
-          </div>`;
-      }
-
-      // Rightmost real unlock countdown: Green = usable, Red = blocked
-      let unlockHtml = `<div class="mx-unlock dim">—</div>`;
-      if (ev.usableNow) {
-        unlockHtml = `<div class="mx-unlock ok">${a.is_current ? "当前可用" : "立即可用"}</div>`;
-      } else if (ev.tier === 1 && ev.reset5h > now) {
-        unlockHtml = `<div class="mx-unlock no" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</div>`;
-      } else if (ev.weekLocked && ev.reset1w > now) {
-        unlockHtml = `<div class="mx-unlock no" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</div>`;
-      }
-
-      return `
-        <div class="mx-row">
-          <div class="mx-who">
-            <span class="mx-dot" style="background:${dotCol}"></span>
-            <span class="mx-name" data-tip="${esc(S.privacyMode ? name : a.email)}">${esc(name)}</span>
-          </div>
-          <span class="mx-verdict ${ev.verdictCls}">${ev.verdict}</span>
-          ${cell5h}
-          ${cell1w}
-          ${unlockHtml}
-        </div>`;
-    }).join("");
-
-    return `
-      <section class="mx-card">
-        <div class="mx-head">
-          <span class="mx-title">双额与解锁总览</span>
-          <div class="mx-head-right">
-            <div class="mx-legend">
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--ok)"></span>≥50% 充裕</span>
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--warn)"></span>中等</span>
-              <span class="mx-leg-item"><span class="mx-leg-dot" style="background:var(--danger)"></span>紧张/周限</span>
-            </div>
-          </div>
-        </div>
-        <div class="mx-board">
-          <div class="mx-col-hd">账号</div>
-          <div class="mx-col-hd">状态</div>
-          <div class="mx-col-hd">5h 额度 & 刷新</div>
-          <div class="mx-col-hd">1w 周限 (5%红线)</div>
-          <div class="mx-col-hd right">实际解锁</div>
-          ${rowsHtml}
-        </div>
+        <div class="avail-weeks">${weeksHtml.join("")}</div>
       </section>`;
   }
 
   function renderDualMeters(acct, now, ev) {
+    const fKey = QMMotion.hashKey(acct.email);
     let box5h = "";
     if (ev.isWkOnly) {
       box5h = "";
     } else if (ev.frac5h !== null) {
       const pctNum = Math.round(ev.frac5h * 100);
+      const isSub1 = ev.frac5h > 0.0005 && ev.frac5h < 0.01;
       const t5 = quotaTier5h(ev.frac5h);
       const clockAt = (!ev.weekLocked && !ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtHm(ev.reset5h)}</span>` : "";
       const cd = ev.weekLocked
@@ -955,11 +2052,11 @@
           <div class="meter-head">
             <div class="meter-title">
               <span class="meter-tag">5h</span>
-              <span class="meter-pct ${t5.cls}">${fmtPct(ev.frac5h)}</span>
+              <span class="meter-pct ${t5.cls}" data-num-key="m5-${fKey}" data-num-val="${isSub1 ? -1 : pctNum}" data-num-fmt="pct">${esc(fmtPct(ev.frac5h))}</span>
             </div>
             <div class="meter-right">${clockAt}${cd}</div>
           </div>
-          <div class="meter-track"><div class="meter-fill" style="width:${pctNum}%;background:${t5.col}"></div></div>
+          <div class="meter-track"><div class="meter-fill" data-bar-key="b5-${fKey}" data-bar-pct="${pctNum}" style="width:${pctNum}%;background:${t5.col}"></div></div>
         </div>`;
     } else {
       box5h = `<div class="meter-box"><span class="chip-sm">暂无 5h 数据</span></div>`;
@@ -968,13 +2065,14 @@
     let box1w = "";
     if (ev.frac1w !== null && ev.reset1w > now) {
       const wpct = Math.round(ev.frac1w * 100);
+      const isSub1w = ev.frac1w > 0.0005 && ev.frac1w < 0.01;
       const t1 = quotaTier1w(ev.frac1w);
       box1w = `
         <div class="meter-box">
           <div class="meter-head">
             <div class="meter-title">
               <span class="meter-tag">1w</span>
-              <span class="meter-pct sub ${t1.cls}">${fmtPct(ev.frac1w)}</span>
+              <span class="meter-pct sub ${t1.cls}" data-num-key="m1-${fKey}" data-num-val="${isSub1w ? -1 : wpct}" data-num-fmt="pct">${esc(fmtPct(ev.frac1w))}</span>
             </div>
             <div class="meter-right">
               <span class="meter-clock-at">${fmtDateShort(ev.reset1w)}</span>
@@ -983,7 +2081,7 @@
           </div>
           <div class="meter-track">
             <span class="mx-thresh"></span>
-            <div class="meter-fill" style="width:${wpct}%;background:${t1.col}"></div>
+            <div class="meter-fill" data-bar-key="b1-${fKey}" data-bar-pct="${wpct}" style="width:${wpct}%;background:${t1.col}"></div>
           </div>
         </div>`;
     } else {
@@ -1025,30 +2123,29 @@
     const estChip = isResetEst
       ? `<span class="chip-sm reset-est" data-tip="已应用 Varun (@_mohansolo) 全局 Reset 推算，切号登录即自动校准真实额度">· Reset推算</span>`
       : "";
-    const stateChip = ev.weekLocked
+    const stateChip = ev.weekLocked && ev.isWkOnly
       ? `<span class="chip-sm bad">· 周限制</span>`
-      : !ev.usableNow
-        ? `<span class="chip-sm cool">· 5h 冷却</span>`
-        : "";
+      : "";
 
     const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === idx ? "danger" : ""}" data-del-idx="${idx}" title="移除记录">${S.confirmDel === idx ? "确认" : "✕"}</button>`;
     const famHint = Number(acct.family_count || 0) > 0 ? ` · ${acct.family_count}个模型家族` : "";
     const nameTip = S.privacyMode
-      ? `${displayName}${acct.plan ? " · " + acct.plan : ""}${famHint}（点击展开时间线）`
-      : `${acct.email}${acct.plan ? " · " + acct.plan : ""}${famHint}（点击展开时间线）`;
+      ? `${displayName}${acct.plan ? " · " + acct.plan : ""}${famHint}`
+      : `${acct.email}${acct.plan ? " · " + acct.plan : ""}${famHint}`;
     const isTlActive = S.timelineOpen && S.timelineScope === acct.email;
+    const flipId = QMMotion.hashKey(acct.email);
 
     return `
-      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"} ${isTlActive ? "is-tl-selected" : ""}">
+      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"} ${isTlActive ? "is-tl-selected" : ""}" data-flip-id="${flipId}">
         <div class="card-head">
           <div class="av-wrap">
             <div class="avatar ${S.privacyMode ? "is-masked" : ""}">${avInner}</div>
             ${acct.is_current ? `<span class="av-presence ${ev.usableNow ? "" : "no"}" title="当前登录账号"></span>` : ""}
           </div>
           <div class="who">
-            <button type="button" class="acct-who-btn" data-tl-acct-idx="${idx}" data-tip="${esc(nameTip)}">
+            <span class="acct-who-txt" data-tip="${esc(nameTip)}">
               <span class="acct-name">${esc(displayName)}</span>
-            </button>
+            </span>
             ${metaChip}${estChip}${stateChip}
           </div>
           <div class="card-tools">
@@ -3318,18 +4415,18 @@
     ].map(([id, lbl]) => `<button type="button" class="${leftMode === id ? "active" : ""}" data-tl-lmode="${id}">${lbl}</button>`).join("");
 
     const relayStyleBtns = isMultiRelay
-      ? `<span class="tl-mini-seg" title="接力视图">
+      ? `<span class="tl-mini-seg" data-seg-group="tl-rstyle" title="接力视图">
           <button type="button" class="${relayStyle === "stack" ? "active" : ""}" data-tl-rstyle="stack">阶梯</button>
           <button type="button" class="${relayStyle === "lanes" ? "active" : ""}" data-tl-rstyle="lanes">泳道</button>
         </span>`
       : "";
 
     const theoStyleBtns = leftMode === "theo" && hasTheoSeries
-      ? `<span class="tl-mini-seg">
+      ? `<span class="tl-mini-seg" data-seg-group="tl-tstyle">
           <button type="button" class="${theoStyle === "seg" ? "active" : ""}" data-tl-tstyle="seg">分段</button>
           <button type="button" class="${theoStyle === "cum" ? "active" : ""}" data-tl-tstyle="cum">累计</button>
         </span>
-        <span class="tl-mini-seg" title="差值放大把两线差距单独铺满 Y 轴；双线原图从 0 同轴对比">
+        <span class="tl-mini-seg" data-seg-group="tl-gzoom" title="差值放大把两线差距单独铺满 Y 轴；双线原图从 0 同轴对比">
           <button type="button" class="${gapZoom ? "active" : ""}" data-tl-gzoom="1">差值放大</button>
           <button type="button" class="${!gapZoom ? "active" : ""}" data-tl-gzoom="0">双线原图</button>
         </span>`
@@ -3349,7 +4446,7 @@
         : `<span style="color:var(--warn)">┄ 累计 ${esc(totalDisp)}</span>`;
 
     const rightToggle = (hasWlData && hasTheoSeries)
-      ? `<span class="tl-mini-seg">
+      ? `<span class="tl-mini-seg" data-seg-group="tl-rmode">
           <button type="button" class="${rightMode === "theo" ? "active" : ""}" data-tl-rmode="theo">速率对比</button>
           <button type="button" class="${rightMode === "wl" ? "active" : ""}" data-tl-rmode="wl">5h水位</button>
         </span>`
@@ -3364,7 +4461,7 @@
           <div class="tl-chart-hd">
             <div class="tl-chart-hd-l">
               <span class="tl-chart-title">${leftTitle}</span>
-              <span class="tl-mini-seg">${leftModeBtns}</span>
+              <span class="tl-mini-seg" data-seg-group="tl-lmode">${leftModeBtns}</span>
             </div>
             <span class="tl-chart-legend">${leftLegend}</span>
           </div>
@@ -3464,7 +4561,7 @@
     if (!sorted.length) return "";
     if (!S.timelineOpen) {
       return `
-        <section class="tl-card is-collapsed">
+        <section class="tl-card is-collapsed" id="tl-panel">
           <div class="tl-head">
             <div class="tl-head-left">
               <span class="tl-title-ico">${ico("chart", 15)}</span>
@@ -3472,7 +4569,7 @@
               <span class="tl-sub">实际 vs 满缓存应有 · 差值放大对照</span>
             </div>
             <div class="tl-head-right">
-              <button type="button" class="tl-toggle-btn" id="btn-tl-toggle">展开时间线 ${ico("chevDown", 12)}</button>
+              <button type="button" class="tl-toggle-btn" id="btn-tl-toggle" aria-expanded="false">展开时间线 ${ico("chevDown", 12)}</button>
             </div>
           </div>
         </section>`;
@@ -3663,7 +4760,7 @@
               <span class="tl-kpi-lbl">${esc(kpi3Lbl)}</span>
               ${kpiExtras.kpi3Meta}
             </div>
-            <span class="tl-kpi-val">${esc(kpi3Val)}</span>
+            <span class="tl-kpi-val"${Number(sm.cache_hit_pct || 0) > 0 && kpi3Val.startsWith("Cache ") ? ` data-num-key="tl-cache" data-num-val="${Number(sm.cache_hit_pct).toFixed(1)}" data-num-fmt="pct1"` : ""}>${esc(kpi3Val)}</span>
             <span class="tl-kpi-sub">${esc(kpi3Sub)}</span>
             ${kpiExtras.kpi3Bar}
           </div>
@@ -3677,7 +4774,7 @@
     }
 
     const rangeSegHtml = `
-      <div class="seg tl-time-seg" title="时间范围与聚合粒度">
+      <div class="seg tl-time-seg" data-seg-group="tl-range" data-seg-item="[data-tl-range]" title="时间范围与聚合粒度">
         ${["1h", "6h", "24h", "7d", "14d", "30d"].map((rk) => (
           `<button type="button" class="${S.timelineRange === rk ? "active" : ""}" data-tl-range="${rk}">${rk}</button>`
         )).join("")}
@@ -3706,13 +4803,15 @@
           </div>
           <div class="tl-head-right">
             ${rangeSegHtml}
-            <button type="button" class="tl-toggle-btn" id="btn-tl-toggle">收起 ${ico("chevUp", 12)}</button>
+            <button type="button" class="tl-toggle-btn" id="btn-tl-toggle" aria-expanded="true">收起 ${ico("chevUp", 12)}</button>
           </div>
         </div>
-        <div class="tl-controls">
-          <div class="tl-scope-row">${scopePills}</div>
+        <div class="tl-drawer-body">
+          <div class="tl-controls">
+            <div class="tl-scope-row" data-seg-group="tl-scope">${scopePills}</div>
+          </div>
+          ${bodyHtml}
         </div>
-        ${bodyHtml}
       </section>`;
   }
 
@@ -3901,30 +5000,50 @@
     let probeHtml = "";
     if (probe && probe.connected) {
       const pName = pubName(probe.email, String(probe.email || "").split("@")[0], pmap);
+      const isAgyCli = probe.source === "agy_cli";
       const bankedCnt = (probe.banked_resets || []).length;
       const lagDiff = (probe.status_5h != null && probe.realtime_5h != null)
         ? `${((probe.status_5h - probe.realtime_5h) * 100 >= 0 ? "+" : "")}${((probe.status_5h - probe.realtime_5h) * 100).toFixed(1)}%`
         : "—";
-      probeHtml = `
+      probeHtml = isAgyCli
+        ? `
         <div class="rst-probe-grid">
-          <div class="rst-probe-cell" title="RetrieveUserQuotaSummary(forceRefresh=true)">
-            <span class="rst-probe-k">实时 Summary · ${esc(pName)}</span>
+          <div class="rst-probe-cell" title="通过官方 agy usage --json 实时查询当前账号 Gemini 配额">
+            <span class="rst-probe-k">官方 CLI 实时额度 · ${esc(pName)}</span>
             <span class="rst-probe-v">${probe.realtime_5h != null ? fmtPct(probe.realtime_5h) : "—"} / 1w ${probe.realtime_wk != null ? fmtPct(probe.realtime_wk) : "—"}</span>
             <span class="rst-probe-s">5h 刷新 ${probe.realtime_reset_ms ? fmtTime(probe.realtime_reset_ms) : "—"}</span>
           </div>
-          <div class="rst-probe-cell" title="对比 5 分钟 GetUserStatus(clientModelConfigs) 缓存偏差">
-            <span class="rst-probe-k">5m Status 缓存偏差</span>
-            <span class="rst-probe-v">${probe.status_5h != null ? fmtPct(probe.status_5h) : "—"} (${lagDiff})</span>
-            <span class="rst-probe-s">单飞缓存 ${probe.cached_5h != null ? fmtPct(probe.cached_5h) : "—"}</span>
+          <div class="rst-probe-cell" title="通过官方 agy usage --json 同步读取 Claude / GPT 模型池状态">
+            <span class="rst-probe-k">Claude / GPT 配额</span>
+            <span class="rst-probe-v">${probe.claude_5h != null ? fmtPct(probe.claude_5h) : "—"} / 1w ${probe.claude_wk != null ? fmtPct(probe.claude_wk) : "—"}</span>
+            <span class="rst-probe-s">数据源 agy usage --json</span>
           </div>
-          <div class="rst-probe-cell" title="RetrieveUserQuotaSummary bankedResets 字段">
-            <span class="rst-probe-k">BankedQuotaReset</span>
-            <span class="rst-probe-v">${bankedCnt} 个备用重置券</span>
+          <div class="rst-probe-cell" title="基于官方命令行实测结果自动对齐历史 Reset 公告">
+            <span class="rst-probe-k">合规模式</span>
+            <span class="rst-probe-v">100% 官方 CLI</span>
+            <span class="rst-probe-s">零私有接口 · 零后台轮询</span>
+          </div>
+        </div>`
+        : `
+        <div class="rst-probe-grid">
+          <div class="rst-probe-cell" title="实时配额实测快照">
+            <span class="rst-probe-k">实时实测 · ${esc(pName)}</span>
+            <span class="rst-probe-v">${probe.realtime_5h != null ? fmtPct(probe.realtime_5h) : "—"} / 1w ${probe.realtime_wk != null ? fmtPct(probe.realtime_wk) : "—"}</span>
+            <span class="rst-probe-s">5h 刷新 ${probe.realtime_reset_ms ? fmtTime(probe.realtime_reset_ms) : "—"}</span>
+          </div>
+          <div class="rst-probe-cell" title="实时快照与历史状态偏差对照">
+            <span class="rst-probe-k">实时偏差对照</span>
+            <span class="rst-probe-v">${probe.status_5h != null ? fmtPct(probe.status_5h) : "—"} (${lagDiff})</span>
+            <span class="rst-probe-s">参考余量 ${probe.cached_5h != null ? fmtPct(probe.cached_5h) : "—"}</span>
+          </div>
+          <div class="rst-probe-cell" title="服务端重置状态">
+            <span class="rst-probe-k">Reset 状态</span>
+            <span class="rst-probe-v">${bankedCnt} 个重置记录</span>
             <span class="rst-probe-s">${bankedCnt ? "检测到可查 Reset" : "当前由服务端直刷"}</span>
           </div>
         </div>`;
     } else if (probe && probe.error) {
-      probeHtml = `<div class="banner is-warn">${ico("alert", 13)}<span>本地 Language Server 探测跳过：${esc(maskText(probe.error, pmap))}</span></div>`;
+      probeHtml = `<div class="banner is-warn">${ico("alert", 13)}<span>官方 agy CLI 探测跳过：${esc(maskText(probe.error, pmap))}</span></div>`;
     }
 
     const acctRowsHtml = rows.length
@@ -3978,7 +5097,7 @@
         <div class="modal-dialog rst-dialog" role="dialog" aria-modal="true" aria-label="X 官方 Reset 调研与全账号扩散">
           <div class="modal-head">
             <span class="modal-title">Reset 调研 · X 负责人追踪与全账号扩散</span>
-            <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
+            <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close" aria-label="关闭弹窗">✕</button>
           </div>
           <div class="rst-lead-card">
             <div class="rst-lead-head">
@@ -4044,12 +5163,14 @@
       statusPill = `<span class="upd-ver-chain"><span class="upd-ver-chip">v${esc(curVer)}</span><span>→</span><span class="upd-ver-chip is-new">v${esc(latestVer)}</span><span class="new-badge">NEW</span></span>`;
     }
 
+    const isCopied = Date.now() < S.updCopiedUntil;
+
     return `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-dialog upd-dialog" role="dialog" aria-modal="true" aria-label="插件版本与更新">
           <div class="modal-head">
             <span class="modal-title">插件更新</span>
-            <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
+            <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close" aria-label="关闭弹窗">✕</button>
           </div>
           <div class="upd-hero">
             <div class="upd-ver-row">
@@ -4066,7 +5187,9 @@
           ${errText ? `<div class="banner">${ico("alert", 13)}<span>${esc(errText)}</span></div>` : ""}
           <div class="upd-cmd" title="终端一键安装/覆盖命令（保留本地数据）">
             <code>${esc(cmdText)}</code>
-            <button type="button" class="btn sm icon-only" id="btn-upd-copy" title="复制更新命令">${ico("copy", 12)}</button>
+            <button type="button" class="btn sm icon-only ${isCopied ? "is-copied" : ""}" id="btn-upd-copy" aria-label="${isCopied ? "已复制命令" : "复制更新命令"}" title="${isCopied ? "已复制" : "复制更新命令"}">
+              <span class="qm-ico-wrap" data-ico-key="upd-copy" data-ico-state="${isCopied ? "ok" : "idle"}">${isCopied ? ico("check", 12) : ico("copy", 12)}</span>
+            </button>
           </div>
           <div class="modal-actions">
             <button type="button" class="btn sm" id="btn-upd-repo" title="在浏览器打开 GitHub 仓库">${ico("external", 12)}<span>GitHub</span></button>
@@ -4082,31 +5205,35 @@
       const pmap = buildPrivacyMap(S.snap);
       modalRoot.innerHTML = renderResetModalHtml(pmap);
       convertTitles(modalRoot);
+      QMMotion.onModalRendered("reset");
       return;
     }
     if (S.updateModalOpen) {
       modalRoot.innerHTML = renderUpdateModalHtml();
       convertTitles(modalRoot);
+      QMMotion.onModalRendered("update");
       return;
     }
     if (S.aliasModalEmail && !S.privacyMode) {
       modalRoot.innerHTML = `
         <div class="modal-backdrop" id="modal-backdrop">
-          <div class="modal-dialog" style="max-width:360px">
+          <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="设置账号备注" style="max-width:360px">
             <div class="modal-head">
               <span class="modal-title">设置备注</span>
-              <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close">✕</button>
+              <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close" aria-label="关闭弹窗">✕</button>
             </div>
-            <div style="font-size:11.5px;color:var(--fg-muted);overflow-wrap:anywhere">${esc(S.aliasModalEmail)}</div>
-            <input type="text" class="modal-input" id="alias-input" maxlength="32" placeholder="留空恢复默认前缀" value="${esc(S.aliasInput)}"/>
+            <label for="alias-input" style="font-size:11.5px;color:var(--fg-muted);overflow-wrap:anywhere">${esc(S.aliasModalEmail)}</label>
+            <input type="text" class="modal-input" id="alias-input" name="account_alias" maxlength="32" placeholder="留空恢复默认前缀" value="${esc(S.aliasInput)}"/>
             <div class="modal-actions">
               <button type="button" class="btn" id="btn-modal-close-2">取消</button>
               <button type="button" class="btn primary" id="btn-alias-save">保存</button>
             </div>
           </div>
         </div>`;
+      QMMotion.onModalRendered("alias");
       return;
     }
+    S.lastOpenModalKind = "";
     modalRoot.innerHTML = "";
   }
 
@@ -4149,6 +5276,74 @@
     return `<div class="focus-wrap">${cardHtml}${hintHtml}${renderTimelineSection(snap, sorted, now, pmap)}</div>`;
   }
 
+  function isDualLimited(acct, ev) {
+    if (!acct || acct.is_current) return false;
+    return Boolean(ev.weekLocked && (ev.isWkOnly || ev.frac5h === null || ev.frac5h <= EXHAUSTED_THRESHOLD));
+  }
+
+  function renderAccountGridWithFold(sorted, now, pmap) {
+    if (!sorted.length) {
+      return `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`;
+    }
+    const primary = [];
+    const folded = [];
+    sorted.forEach((acct, origIdx) => {
+      const ev = evalAccount(acct, now);
+      if (isDualLimited(acct, ev)) folded.push({ acct, origIdx, ev });
+      else primary.push({ acct, origIdx, ev });
+    });
+
+    const primaryHtml = primary.length
+      ? `<div class="acct-grid">${primary.map((x) => renderAccountCard(x.acct, x.origIdx, now, pmap)).join("")}</div>`
+      : "";
+
+    if (!folded.length) return primaryHtml;
+
+    const earliest = folded
+      .map((x) => x.ev.reset1w)
+      .filter((ms) => ms > now)
+      .sort((a, b) => a - b)[0] || 0;
+    const earliestHtml = earliest > now
+      ? `<span class="dual-fold-eta">最快 <strong data-week-reset-short="${earliest}">${fmtWeekShort(earliest - now)}</strong> 解封</span>`
+      : "";
+    const previewChips = !S.dualLimitedExpanded
+      ? `<div class="dual-fold-chips">${folded
+          .map((x) => {
+            const nm = pubName(x.acct.email, x.acct.display_name, pmap);
+            const cd = x.ev.reset1w > now ? `<span class="dual-fold-chip-cd" data-week-reset-short="${x.ev.reset1w}">${fmtWeekShort(x.ev.reset1w - now)}</span>` : "";
+            return `<span class="dual-fold-chip"><i class="dual-fold-dot"></i><span class="dual-fold-chip-name">${esc(nm)}</span>${cd}</span>`;
+          })
+          .join("")}</div>`
+      : "";
+
+    const bodyHtml = S.dualLimitedExpanded
+      ? `<div class="dual-fold-body" id="dual-fold-body"><div class="acct-grid dual-fold-grid">${folded
+          .map((x) => renderAccountCard(x.acct, x.origIdx, now, pmap))
+          .join("")}</div></div>`
+      : "";
+
+    return `
+      ${primaryHtml}
+      <section class="dual-fold ${S.dualLimitedExpanded ? "is-open" : ""}" aria-label="双限额已折叠账号">
+        <button type="button" class="dual-fold-head" data-toggle-dual-fold="1" aria-expanded="${S.dualLimitedExpanded ? "true" : "false"}">
+          <div class="dual-fold-main">
+            <span class="dual-fold-title">
+              <i class="dual-fold-dot is-head"></i>
+              <span>已达周限</span>
+              <span class="dual-fold-cnt">${folded.length}</span>
+            </span>
+            ${earliestHtml}
+          </div>
+          <span class="dual-fold-act">
+            <span>${S.dualLimitedExpanded ? "收起" : "展开"}</span>
+            <svg class="dual-fold-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </span>
+        </button>
+        ${previewChips}
+        ${bodyHtml}
+      </section>`;
+  }
+
   function render() {
     applyTheme();
     const snap = S.snap;
@@ -4156,17 +5351,17 @@
       root.innerHTML = `<div class="shell"><div class="empty-state">${brandMark(32)}<span>${S.err ? esc(S.err) : "正在连接…"}</span></div></div>`;
       return;
     }
+    QMMotion.captureBeforeRender(root);
     const now = Date.now();
     const pmap = buildPrivacyMap(snap);
-    const sorted = sortAccounts(snap.accounts || []);
+    const sorted = sortAccounts(snap.accounts || [], now);
     S.acctList = sorted;
     const isFocus = S.viewMode === "focus";
     const mainBody = isFocus
       ? renderFocusBody(snap, sorted, now, pmap)
       : `${renderAvailTimeline(sorted, now, pmap)}
-         ${renderUnifiedMatrix(sorted, now, pmap)}
          ${renderTimelineSection(snap, sorted, now, pmap)}
-         ${sorted.length ? `<div class="acct-grid">${sorted.map((acct, i) => renderAccountCard(acct, i, now, pmap)).join("")}</div>` : `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`}`;
+         ${renderAccountGridWithFold(sorted, now, pmap)}`;
 
     root.innerHTML = `
       <div class="shell">
@@ -4183,6 +5378,7 @@
       syncTimelineHoverDom(S.timelineHoverIdx, S.timelineHoverGapIdx);
     }
     convertTitles(root);
+    QMMotion.afterRender(root);
     renderModals();
   }
 
@@ -4219,7 +5415,9 @@
     el.style.setProperty("--arrow-x", `${arrowX}px`);
     el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
   }
-  function hideTip(immediate) {
+  let tipSuppressUntil = 0;
+  function hideTip(immediate, suppressMs) {
+    if (suppressMs > 0) tipSuppressUntil = Math.max(tipSuppressUntil, performance.now() + suppressMs);
     clearTimeout(tipShow);
     clearTimeout(tipHide);
     tipTarget = null;
@@ -4232,6 +5430,7 @@
     tipInited = true;
     const find = (n) => (n && n.nodeType === 1 && n.closest) ? n.closest("[data-tip]") : null;
     document.addEventListener("pointerover", (e) => {
+      if (performance.now() < tipSuppressUntil) return;
       const t = find(e.target);
       if (!t || t === tipTarget) return;
       clearTimeout(tipShow);
@@ -4249,6 +5448,9 @@
     }, true);
     document.addEventListener("pointerout", (e) => { if (tipTarget && !find(e.relatedTarget)) hideTip(false); }, true);
     document.addEventListener("pointerdown", () => hideTip(true), true);
+    document.addEventListener("pointerleave", () => hideTip(true));
+    window.addEventListener("blur", () => hideTip(true));
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(true); });
     window.addEventListener("scroll", () => hideTip(true), true);
   }
 
@@ -4493,9 +5695,9 @@
   function snapshotDigest(sc) {
     if (!sc) return "";
     return JSON.stringify([
-      sc.connected, sc.status_state, sc.current, sc.config,
+      sc.connected, sc.status_state, sc.current, sc.config, sc.hud,
       (sc.accounts || []).map((a) => [
-        a.email, a.alias, a.pinned, a.status,
+        a.email, a.alias, a.pinned, a.status, a.plan, a.family_count, Boolean(a.avatar),
         a.global_reset_sync?.reset_id, a.global_reset_sync?.verified_live,
         a.weekly_info?.fraction, a.weekly_info?.reset_ms,
         a.pools?.gemini?.fraction, a.pools?.gemini?.reset_ms, a.pools?.gemini?.burn?.rate_per_hour
@@ -4598,16 +5800,33 @@
       return;
     }
     if (btn?.dataset?.tlAnomClose !== undefined) {
-      S.tlSelectedAnomalyIdx = -1;
-      S.tlAnomalyShowAll = false;
-      render();
+      const anomEl = root.querySelector?.(".tl-anom-drawer");
+      QMMotion.collapseAndRun(anomEl, 0, () => {
+        S.tlSelectedAnomalyIdx = -1;
+        S.tlAnomalyShowAll = false;
+        render();
+      });
       return;
     }
     if (!btn) return;
 
+    if (btn.dataset.toggleDualFold !== undefined) {
+      if (S.dualLimitedExpanded) {
+        const bodyEl = document.getElementById("dual-fold-body");
+        QMMotion.collapseAndRun(bodyEl, 0, () => {
+          S.dualLimitedExpanded = false;
+          render();
+        });
+      } else {
+        S.dualLimitedExpanded = true;
+        render();
+      }
+      return;
+    }
     if (btn.id === "btn-privacy") {
       S.privacyMode = !S.privacyMode;
       S.privacyDirty = true;
+      S.privacyMorphPending = true;
       if (S.privacyMode) S.aliasModalEmail = "";
       render();
       showToast(S.privacyMode ? "已开启脱敏（账号与头像已隐藏）" : "已关闭脱敏");
@@ -4624,17 +5843,25 @@
     if (btn.dataset.themeSet) {
       S.themeMode = btn.dataset.themeSet;
       S.themeDirty = true;
-      applyTheme();
+      applyTheme(true);
       render();
       app.callServerTool({ name: "save_ui_prefs", arguments: { theme_mode: S.themeMode } }).catch(() => {});
       return;
     }
     if (btn.id === "btn-settings") {
-      S.settingsOpen = !S.settingsOpen;
-      render();
+      if (S.settingsOpen) {
+        QMMotion.collapseAndRun(document.getElementById("settings-panel"), 0, () => {
+          S.settingsOpen = false;
+          render();
+        });
+      } else {
+        S.settingsOpen = true;
+        render();
+      }
       return;
     }
     if (btn.id === "btn-reset-research") {
+      QMMotion.rememberTrigger(btn);
       S.resetModalOpen = true;
       S.resetErr = "";
       S.resetNotice = "";
@@ -4643,11 +5870,38 @@
       return;
     }
     if (btn.id === "btn-update" || btn.id === "btn-settings-update") {
+      QMMotion.rememberTrigger(btn);
       S.updateModalOpen = true;
       S.updateErr = "";
       renderModals();
       if (!S.updateInfo || !S.updateInfo.ok) {
         checkPluginUpdate(true, false);
+      }
+      return;
+    }
+    if (btn.id === "btn-hud-toggle") {
+      if (S.hudBusy) return;
+      const hud = S.snap?.hud || {};
+      const hudVisible = Boolean(hud.running && !hud.minimized);
+      const wasMin = Boolean(hud.running && hud.minimized);
+      S.hudBusy = true;
+      render();
+      try {
+        const res = await app.callServerTool({ name: "toggle_floating_hud", arguments: { enabled: !hudVisible } });
+        const sc = res?.structuredContent || {};
+        if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+        if (sc.error) {
+          showToast(sc.error);
+        } else if (sc.running) {
+          showToast(wasMin ? "已从顶部小三角恢复显示悬浮条" : "已开启右上角贴靠悬浮条（可拖动微调位置）");
+        } else {
+          showToast("已关闭并取消右上角悬浮条");
+        }
+      } catch (err) {
+        showToast("切换悬浮条失败：" + String(err?.message || err));
+      } finally {
+        S.hudBusy = false;
+        render();
       }
       return;
     }
@@ -4666,12 +5920,27 @@
       return;
     }
     if (btn.id === "btn-tl-toggle") {
-      S.timelineOpen = !S.timelineOpen;
+      if (S.timelineOpen) {
+        const tlEl = document.getElementById("tl-panel");
+        const headEl = tlEl?.querySelector?.(".tl-head");
+        const collapsedTarget = headEl && typeof headEl.getBoundingClientRect === "function"
+          ? Math.round(headEl.getBoundingClientRect().height + 22)
+          : 50;
+        QMMotion.collapseAndRun(tlEl, collapsedTarget, () => {
+          S.timelineOpen = false;
+          S.timelineDirty = true;
+          clearTimelineHoverState();
+          render();
+          saveTimelinePrefs();
+        });
+        return;
+      }
+      S.timelineOpen = true;
       S.timelineDirty = true;
       clearTimelineHoverState();
       render();
       saveTimelinePrefs();
-      if (S.timelineOpen) fetchTimeline(Boolean(S.timelineData));
+      fetchTimeline(Boolean(S.timelineData));
       return;
     }
 
@@ -4779,6 +6048,37 @@
       return;
     }
 
+    if (btn.dataset.hudCtxScale) {
+      const nextScale = btn.dataset.hudCtxScale === "1m" ? "1m" : "500k";
+      await callTool("set_quota_config", { hud_ctx_scale: nextScale });
+      showToast(`浮条上下文尺度设为 ${nextScale === "1m" ? "1M 模型上限" : "500K 自动压缩线"}`);
+      return;
+    }
+    if (btn.dataset.hudPillItem) {
+      const key = btn.dataset.hudPillItem;
+      const order = ["q5", "q1", "ctx", "tps", "io"];
+      const curRaw = S.snap?.config?.hud_pill_items;
+      const curSet = new Set(Array.isArray(curRaw) && curRaw.length ? curRaw : order);
+      if (curSet.has(key)) {
+        if (curSet.size <= 1) {
+          showToast("外显条至少保留 1 项显示内容");
+          return;
+        }
+        curSet.delete(key);
+      } else {
+        curSet.add(key);
+      }
+      const nextItems = order.filter((k) => curSet.has(k));
+      await callTool("set_quota_config", { hud_pill_items: nextItems });
+      showToast(`已更新浮条外显项（${nextItems.length}/5 项）`);
+      return;
+    }
+    if (btn.dataset.hudSideFollow) {
+      const nextFollow = !(S.snap?.config?.hud_side_follow !== false);
+      await callTool("set_quota_config", { hud_side_follow: nextFollow });
+      showToast(nextFollow ? "已开启侧边对话 /btw 自动跟随" : "已固定外显条仅显示主对话");
+      return;
+    }
     if (btn.dataset.pricingMode) {
       S.pricingMode = btn.dataset.pricingMode;
       await callTool("set_quota_config", { pricing_mode: S.pricingMode });
@@ -4794,8 +6094,14 @@
       return;
     }
     if (btn.dataset.pollSet) {
-      await callTool("set_quota_config", { poll_interval: Number(btn.dataset.pollSet) });
-      showToast(`保底轮询设为 ${btn.dataset.pollSet}s`);
+      const sec = Number(btn.dataset.pollSet);
+      await callTool("set_quota_config", { poll_interval: sec });
+      showToast(sec === 0 ? "已设为仅手动同步（关闭自动同步）" : `对话结束自动同步冷却设为 ${sec / 60}m`);
+      return;
+    }
+    if (btn.dataset.calHorizon) {
+      S.calHorizon = btn.dataset.calHorizon === "14d" ? "14d" : "7d";
+      render();
       return;
     }
     if (btn.dataset.sortMode) {
@@ -4813,6 +6119,7 @@
     if (btn.dataset.aliasIdx !== undefined && !S.privacyMode) {
       const target = S.acctList[Number(btn.dataset.aliasIdx)];
       if (target) {
+        QMMotion.rememberTrigger(btn);
         S.aliasModalEmail = target.email;
         S.aliasInput = target.alias || "";
         renderModals();
@@ -4906,10 +6213,12 @@
     }
     const btn = target?.closest?.("button");
     if (target?.id === "modal-backdrop" || btn?.id === "btn-modal-close" || btn?.id === "btn-modal-close-2") {
-      S.aliasModalEmail = "";
-      S.updateModalOpen = false;
-      S.resetModalOpen = false;
-      render();
+      QMMotion.closeModalWithExit(() => {
+        S.aliasModalEmail = "";
+        S.updateModalOpen = false;
+        S.resetModalOpen = false;
+        render();
+      });
       return;
     }
     if (btn?.id === "btn-reset-refresh") {
@@ -4941,7 +6250,14 @@
       const cmd = updateInstallCmd(S.updateInfo);
       try {
         await navigator.clipboard.writeText(cmd);
+        S.updCopiedUntil = Date.now() + 1700;
+        clearTimeout(updCopyTimer);
+        renderModals();
         showToast("已复制更新命令到剪贴板");
+        updCopyTimer = setTimeout(() => {
+          S.updCopiedUntil = 0;
+          if (S.updateModalOpen) renderModals();
+        }, 1750);
       } catch {
         S.updateErr = `请手动复制命令：${cmd}`;
         renderModals();
@@ -4956,38 +6272,80 @@
     if (btn?.id === "btn-alias-save" && S.aliasModalEmail) {
       const email = S.aliasModalEmail;
       const val = document.getElementById("alias-input")?.value || "";
-      S.aliasModalEmail = ""; renderModals();
+      QMMotion.closeModalWithExit(() => {
+        S.aliasModalEmail = "";
+        renderModals();
+      });
       await callTool("set_account_meta", { email, alias: val });
       showToast("备注已保存");
     }
   });
 
+  // Keyboard arrow navigation across segmented controls (matches pointer spring glide)
+  root.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    const btn = e.target?.closest?.("button");
+    const grp = btn?.closest?.("[data-seg-group]");
+    if (!btn || !grp || typeof grp.querySelectorAll !== "function") return;
+    const itemSel = grp.dataset?.segItem ? grp.dataset.segItem : "button:not(:disabled)";
+    const items = [...grp.querySelectorAll(itemSel)].filter((el) => !el.disabled);
+    const idx = items.indexOf(btn);
+    if (idx < 0 || items.length < 2) return;
+    e.preventDefault();
+    let nextIdx = idx;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % items.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + items.length) % items.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = items.length - 1;
+    const nextBtn = items[nextIdx];
+    if (nextBtn) {
+      nextBtn.focus?.();
+      nextBtn.click?.();
+    }
+  });
+
   modalRoot.addEventListener("keydown", (e) => {
+    QMMotion.trapModalFocus(e);
     if (e.target.id === "alias-input") {
       if (e.key === "Enter") { e.preventDefault(); document.getElementById("btn-alias-save")?.click(); }
-      else if (e.key === "Escape") { e.preventDefault(); S.aliasModalEmail = ""; renderModals(); }
+      else if (e.key === "Escape") {
+        e.preventDefault();
+        QMMotion.closeModalWithExit(() => {
+          S.aliasModalEmail = "";
+          renderModals();
+        });
+      }
     }
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && anyModalOpen()) {
-      S.aliasModalEmail = "";
-      S.updateModalOpen = false;
-      S.resetModalOpen = false;
-      render();
+    if (anyModalOpen()) {
+      if (e.key === "Tab") QMMotion.trapModalFocus(e);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        QMMotion.closeModalWithExit(() => {
+          S.aliasModalEmail = "";
+          S.updateModalOpen = false;
+          S.resetModalOpen = false;
+          render();
+        });
+      }
     }
   });
 
   function onHostContext(ctx) {
     if (!ctx) return;
     if (ctx.theme === "dark" || ctx.theme === "light") S.hostTheme = ctx.theme;
-    applyTheme();
+    applyTheme(true);
     if (S.snap) render();
   }
 
   try {
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      if (S.themeMode === "auto") render();
+      if (S.themeMode === "auto") {
+        applyTheme(true);
+        render();
+      }
     });
   } catch {}
 
@@ -5006,9 +6364,10 @@
     onHostContext(app.getHostContext());
     await pollSnapshot();
     setTimeout(() => { checkPluginUpdate(false, true).catch(() => {}); }, 450);
-    setInterval(() => { if (!document.hidden) pollSnapshot(); }, 10000);
+    setInterval(() => { if (!document.hidden) pollSnapshot(); }, 2500);
     setInterval(() => { if (!document.hidden) tickClocks(); }, 1000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSnapshot(); });
+    window.addEventListener("focus", () => { pollSnapshot(); });
   })().catch((e) => {
     S.err = String(e?.message || e);
     render();

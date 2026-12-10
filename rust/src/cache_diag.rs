@@ -54,14 +54,19 @@ pub fn canonical_model_id(raw: &str) -> String {
         return "orchestrator-neon".to_string();
     }
     let suffixes = [
+        "-tiered-xhigh",
         "-tiered-high",
         "-tiered-medium",
         "-tiered-low",
         "-tiered",
+        "-extra-high",
         "-xhigh",
         "-high",
         "-medium",
         "-low",
+        "-xlow",
+        "-minimal",
+        "-max",
     ];
     for suf in suffixes {
         if let Some(stripped) = low.strip_suffix(suf) {

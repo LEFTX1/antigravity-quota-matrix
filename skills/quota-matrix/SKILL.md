@@ -5,15 +5,15 @@ description: 使用「额度监控 (Quota Monitor)」插件。当用户想查看
 
 # 额度监控 (Quota Monitor)
 
-面向 Google Antigravity 的极简 **Gemini 额度监控、可用时间线与官方 Reset 扩散** MCP App：融合本地只读 `GetUserStatus` 与 `RetrieveUserQuotaSummary({"forceRefresh": true})`，实时同步多账号 Gemini 的 **5h 与 1w 双桶余量**（周限 <= 5% 时自动联动归零 5h 与燃速）；支持跟踪 X 上 `@_mohansolo`（Varun Mohan）发布的全局 Reset 公告并扩散至离线旧账号，以及展开查看 **单账号 / 全部账号合并的 Token、缓存浪费诊断与 5h 水位时间线**。
+面向 Google Antigravity 的极简 **Gemini 额度监控、可用时间线与官方 Reset 扩散** MCP App：通过官方文档化的 **`agy usage --json` + `agy login --status`**（无私有内部 RPC、无后台定时轮询、仅手动/开面板/低频 Stop Hook 同步），实时记录多账号 Gemini 的 **5h 与 1w 双桶余量**（周限 <= 5% 时自动联动归零 5h 与燃速）；支持跟踪 X 上 `@_mohansolo`（Varun Mohan）发布的全局 Reset 公告并扩散至离线旧账号，以及展开查看 **单账号 / 全部账号合并的 Token、缓存浪费诊断与 5h 水位时间线**。
 
 ## 可用工具（server: `quota-matrix_tracker`）
 
-- `open_quota_matrix`：打开「额度监控」极简看板（支持右侧 `aux_pane` 辅助栏与 `global` 全局视图）。
-- `refresh_quota_now`：立即向本地 Language Server 强刷当前账号实时 Gemini 5h 与周限额度。
-- `research_quota_reset(force, probe_ls, reset_id)`：调研 X 上 `@_mohansolo` 发布的全局 Reset 公告与历史，对比本地三源探测与全部账号待扩散状态。
+- `open_quota_matrix`：打开「额度监控」极简看板（支持右侧 `aux_pane` 辅助栏与 `global` 全局视图；瞬时渲染并在需要时异步通过官方 `agy` CLI 刷新）。
+- `refresh_quota_now`：立即通过官方 `agy usage --json` 同步当前账号实时 Gemini 5h 与周限额度。
+- `research_quota_reset(force, probe_ls, reset_id)`：调研 X 上 `@_mohansolo` 发布的全局 Reset 公告与历史，对比官方 `agy` CLI 实时额度与全部账号待扩散状态。
 - `propagate_global_reset(reset_id, force_fetch)`：将官方全局 Gemini Reset 同步扩散至最后活跃早于 Reset 的离线账号，并保留可撤销快照。
 - `revert_global_reset_propagation(reset_id)`：撤销尚未切号实测校准的 Reset 扩散，恢复原始配额快照。
-- `set_quota_config(poll_interval, theme_mode, sort_mode, view_mode, privacy_mode, timeline_open, timeline_scope, timeline_metric, timeline_token_unit, timeline_range)`：配置后台保底轮询间隔（`5–600s`）、主题、排序、聚焦/全景视图、防录屏脱敏及时间线面板偏好。
+- `set_quota_config(poll_interval, theme_mode, sort_mode, view_mode, privacy_mode, timeline_open, timeline_scope, timeline_metric, timeline_token_unit, timeline_range)`：配置 Stop Hook 同步冷却间隔（`0` = 仅手动，`60–1800s`）、主题、排序、聚焦/全景视图、防录屏脱敏及时间线面板偏好。
 - `set_account_meta(email, alias, pinned)`：为指定账号设置备注名称或置顶状态。
 - `remove_quota_account(email)`：从本地历史记录中移除指定非当前账号。

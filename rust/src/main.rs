@@ -1,15 +1,20 @@
+mod agy_client;
 mod analytics;
 mod build_ui;
 mod cache_diag;
 mod constants;
 mod core;
-mod ls_client;
+mod hud_ctl;
+mod hud_data;
+#[cfg(windows)]
+mod hud_win;
 mod mcp_stdio;
 mod proxy;
 mod reset_audit;
 mod storage;
 mod timeline;
 mod token_log;
+mod uia_probe;
 mod updater;
 
 use crate::build_ui::run_build_ui;
@@ -27,6 +32,8 @@ fn main() {
     let mut i = 0usize;
     let mut is_mcp = false;
     let mut is_hook = false;
+    let mut is_hud = false;
+    let mut hud_dump_dir: Option<String> = None;
     let mut is_build_ui = false;
     let mut is_check_ui = false;
     let mut bg_event: Option<String> = None;
@@ -36,6 +43,13 @@ fn main() {
         match args[i].as_str() {
             "--mcp" => is_mcp = true,
             "--hook" => is_hook = true,
+            "--hud" => is_hud = true,
+            "--hud-dump-png" => {
+                if i + 1 < args.len() {
+                    hud_dump_dir = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
             "--build-ui" => is_build_ui = true,
             "--check-ui" => is_check_ui = true,
             "--bg-event" => {
@@ -61,6 +75,46 @@ fn main() {
             process::exit(1);
         }
         return;
+    }
+
+    if let Some(dir) = hud_dump_dir {
+        #[cfg(windows)]
+        {
+            match hud_win::dump_hud_preview_pngs(std::path::Path::new(&dir)) {
+                Ok(files) => {
+                    for f in files {
+                        println!("HUD_PNG: {f}");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }
+            }
+            return;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = dir;
+            eprintln!("HUD PNG dump is only supported on Windows");
+            process::exit(1);
+        }
+    }
+
+    if is_hud {
+        #[cfg(windows)]
+        {
+            if let Err(e) = hud_win::run_floating_hud() {
+                eprintln!("{e}");
+                process::exit(1);
+            }
+            return;
+        }
+        #[cfg(not(windows))]
+        {
+            eprintln!("Floating HUD is only supported on Windows");
+            process::exit(1);
+        }
     }
 
     if is_mcp {

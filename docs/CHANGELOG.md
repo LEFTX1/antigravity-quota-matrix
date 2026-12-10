@@ -2,6 +2,22 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.3.0] - 2026-12-10
+
+### Added & Changed
+- **100% 合规路线 A（官方 `agy` CLI 实时额度同步）**：
+  - 彻底移除私有 Language Server RPC（`ls_client.rs`、`RetrieveUserQuotaSummary`、`GetUserStatus`、`RefreshMcpServers`）与后台常驻定时轮询。
+  - 全新 `agy_client.rs` 基于官方 `agy usage --json` 与 `agy login --status` 实现真实时精度同步，内置递归防重入守卫（`QUOTA_MATRIX_AGY_PROBE=1`）、Win32 Job Object 零孤儿进程回收、单飞并发锁、`1970-01-01` 纪元校验及 403/ToS 账号受限熔断保护。
+  - 新增多号轮转优化：`open_quota_matrix` / `SessionStart` / `Stop` 自动执行轻量切号哨兵检测（切号瞬间破冷却、自动解除旧受限熔断并绑定新账号防归因串台），低余量区间（`1% < 5h < 25%`）自动收紧 Stop Hook 冷却至 60s。
+- **Windows 原生右上角零侵入贴靠悬浮条（Floating HUD）**：
+  - 新增 `hud_win.rs` / `hud_data.rs` / `hud_ctl.rs` / `uia_probe.rs`（纯本地磁盘 `state.json` + `annotations/*.pbtxt` + `transcript.jsonl`，零私有 RPC），支持自定义外显项（5h/1w/上下文/速度/Token）、500K/1M 尺度与主/侧边对话自动跟随。
+- **全组件去冗余瘦身与弹簧微交互升级**：
+  - 「可用时间线」将 `今天 / 明天 / 后天 / x天后 · MM/DD` 上移至曲线时间轴节点，卡片彻底瘦身仅保留各账号的 `5h` / `周解` / `周刷` 事件胶囊，空闲日零占位卡片，整体高度压降约 45%。
+  - 同步精简账号卡片重复状态徽标（避免与下方进度条重复标注）与双限额折叠条文案，保留 `5h & 1w` 满限自动折叠与弹簧物理过渡。
+
+### Fixed
+- **插件 Logo 修复**：恢复根目录 `assets/logo.svg` 并对齐 `plugin.json` 官方路径规范；全 crate 0 编译警告。
+
 ## [3.2.0] - 2026-12-06
 
 ### Added

@@ -455,17 +455,18 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
                     "display_name": dname,
                     "fraction": frac,
                     "status": status,
+                    "is_current": is_cur,
                 });
-                match &best_rec {
-                    None => best_rec = Some((score, mini)),
-                    Some((bs, prev_best)) => {
-                        if score > *bs {
-                            backup_rec = Some((*bs, prev_best.clone()));
-                            best_rec = Some((score, mini));
-                        } else if backup_rec.as_ref().map(|x| score > x.0).unwrap_or(true) {
-                            backup_rec = Some((score, mini));
-                        }
-                    }
+                if best_rec.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                    best_rec = Some((score, mini.clone()));
+                }
+                if !is_cur
+                    && backup_rec
+                        .as_ref()
+                        .map(|(bks, _)| score > *bks)
+                        .unwrap_or(true)
+                {
+                    backup_rec = Some((score, mini));
                 }
             } else if rst > now {
                 let cand = json!({
@@ -724,6 +725,32 @@ mod tests {
         assert_eq!(
             display_name_for(&acct_with_alias, "user123@gmail.com"),
             "主力号"
+        );
+    }
+
+    #[test]
+    fn test_recommended_backup_never_returns_current_account() {
+        let now = 1_800_000_000.0;
+        let mut st = default_state();
+        st["current"] = json!("cur40@example.com");
+        st["connected"] = json!(true);
+        st["accounts"]["cur40@example.com"] = json!({
+            "email": "cur40@example.com",
+            "first_seen": now - 2000.0,
+            "last_seen": now - 5.0,
+            "families": {"Gemini 4 Hydrogen": {"label": "Gemini 4 Hydrogen", "fraction": 0.40, "reset": now + 3600.0, "window": "5h", "updated": now - 5.0}},
+        });
+        st["accounts"]["full100@example.com"] = json!({
+            "email": "full100@example.com",
+            "first_seen": now - 1000.0,
+            "last_seen": now - 300.0,
+            "families": {"Gemini 4 Hydrogen": {"label": "Gemini 4 Hydrogen", "fraction": 1.0, "reset": now + 18000.0, "window": "5h", "updated": now - 300.0}},
+        });
+        let snap = get_snapshot(&st, Some(now));
+        assert_eq!(snap["fleet"]["recommended"]["email"], "full100@example.com");
+        assert_eq!(
+            snap["fleet"]["recommended_backup"]["email"],
+            "full100@example.com"
         );
     }
 }

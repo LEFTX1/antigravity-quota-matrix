@@ -40,7 +40,7 @@ for f in plugin.json README.md LICENSE mcp_config.json hooks.json; do
   fi
 done
 
-for d in bin docs rust scripts skills ui; do
+for d in assets bin docs rust scripts skills ui; do
   if [ -d "${SRC_DIR}/${d}" ]; then
     rm -rf "${TARGET_DIR:?}/${d}"
     cp -R "${SRC_DIR}/${d}" "${TARGET_DIR}/${d}"
@@ -54,21 +54,19 @@ if [ ! -x "${TARGET_DIR}/bin/quota-matrix" ] && command -v cargo >/dev/null 2>&1
   (cd "${TARGET_DIR}" && cargo build --release --manifest-path rust/Cargo.toml && mkdir -p bin && cp -f rust/target/release/quota-matrix bin/quota-matrix)
 fi
 
-REFRESHED=0
-if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ] && command -v curl >/dev/null 2>&1; then
-  LS_ADDR="${ANTIGRAVITY_LS_ADDRESS/localhost:/127.0.0.1:}"
-  if curl -sf --max-time 3 -H "Content-Type: application/json" -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" -d '{"serverName":"quota-matrix_tracker"}' "http://${LS_ADDR}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1; then
-    REFRESHED=1
-    echo "    Triggered Antigravity MCP hot-reload (quota-matrix_tracker)."
-  fi
+HAS_AGY=0
+if command -v agy >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/agy" ] || [ -x "/usr/local/bin/agy" ] || [ -x "/opt/homebrew/bin/agy" ]; then
+  HAS_AGY=1
 fi
 
 echo ""
 echo "Done! Next steps / 下一步："
-if [ "${REFRESHED}" -eq 1 ]; then
-  echo "  1. MCP server reloaded automatically; reopen '额度监控' panel if it is currently open."
+echo "  1. Restart Antigravity (or reload the plugin in Customizations > Installed)."
+if [ "${HAS_AGY}" -eq 1 ]; then
+  echo "  2. Official agy CLI detected; quota sync uses 'agy usage --json' + 'agy login --status'."
 else
-  echo "  1. Restart Antigravity (or toggle the plugin in Customizations > Installed)."
+  echo "  2. Install official Antigravity CLI (required for compliant agy usage --json):"
+  echo "     curl -fsSL https://antigravity.google/cli/install.sh | bash"
 fi
-echo "  2. Ask Antigravity: '打开额度监控面板' or open '额度监控' from the sidebar."
-echo "  3. Existing local quota state & token cache (if any) were preserved."
+echo "  3. Ask Antigravity: '打开额度监控面板' or open '额度监控' from the sidebar."
+echo "  4. Existing local quota state & token cache (if any) were preserved."

@@ -1,4 +1,8 @@
-use crate::constants::{default_config, valid_choice, DATA_DIR_ENV, STATE_VERSION, TOKEN_CACHE_VERSION};
+use crate::constants::{
+    avatar_re, default_config, is_gemini_label, normalize_label, valid_choice, DATA_DIR_ENV,
+    DEFAULT_STOP_COOLDOWN_SEC, MAX_STOP_COOLDOWN_SEC, MIN_STOP_COOLDOWN_SEC, STATE_VERSION,
+    TOKEN_CACHE_VERSION,
+};
 use chrono::Local;
 use serde_json::{json, Map, Value};
 use std::env;
@@ -191,7 +195,6 @@ const LOCK_TIMEOUT_SEC: f64 = 6.0;
 
 const LEGACY_DATA_FILES: &[&str] = &[
     "state.json",
-    "ls_endpoint.json",
     "quota.log",
     "reset_research.json",
     "token_cache_v2.json",
@@ -266,6 +269,16 @@ pub fn get_data_dir() -> PathBuf {
             }
         }
     }
+    if let Some(home) = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")) {
+        let host_pdata = PathBuf::from(home)
+            .join(".gemini")
+            .join("antigravity")
+            .join("plugin_data")
+            .join("quota-matrix");
+        if host_pdata.join("state.json").is_file() {
+            return host_pdata;
+        }
+    }
     let _ = fs::create_dir_all(&legacy_dir);
     legacy_dir
 }
@@ -276,10 +289,6 @@ pub fn state_path() -> PathBuf {
 
 pub fn log_path() -> PathBuf {
     get_data_dir().join("quota.log")
-}
-
-pub fn ls_endpoint_path() -> PathBuf {
-    get_data_dir().join("ls_endpoint.json")
 }
 
 pub fn lock_path() -> PathBuf {
@@ -387,11 +396,15 @@ pub fn sanitize_config(raw: Option<&Value>, current: Option<&Value>) -> Value {
         }
     }
 
-    let poll = merged
+    let raw_poll = merged
         .get("poll_interval")
         .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-        .unwrap_or(30)
-        .clamp(5, 600);
+        .unwrap_or(DEFAULT_STOP_COOLDOWN_SEC);
+    let poll = if raw_poll <= 0 {
+        0
+    } else {
+        raw_poll.clamp(MIN_STOP_COOLDOWN_SEC, MAX_STOP_COOLDOWN_SEC)
+    };
     merged.insert("poll_interval".into(), json!(poll));
 
     let theme = valid_choice(
@@ -507,6 +520,62 @@ pub fn sanitize_config(raw: Option<&Value>, current: Option<&Value>) -> Value {
     let _ = ttl;
     merged.insert("cache_ttl_sec".into(), json!(ttl_snap));
 
+    let hud_en = merged
+        .get("hud_enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    merged.insert("hud_enabled".into(), json!(hud_en));
+
+    let hud_min = merged
+        .get("hud_minimized")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    merged.insert("hud_minimized".into(), json!(hud_min));
+
+    let hud_rx = merged
+        .get("hud_offset_right")
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .unwrap_or(248)
+        .clamp(12, 2400);
+    merged.insert("hud_offset_right".into(), json!(hud_rx));
+
+    let hud_ty = merged
+        .get("hud_offset_top")
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .unwrap_or(5)
+        .clamp(0, 1200);
+    merged.insert("hud_offset_top".into(), json!(hud_ty));
+
+    let hud_scale = valid_choice(
+        merged
+            .get("hud_ctx_scale")
+            .and_then(|v| v.as_str())
+            .unwrap_or("500k"),
+        &["500k", "1m"],
+        "500k",
+    );
+    merged.insert("hud_ctx_scale".into(), json!(hud_scale));
+
+    let hud_side_follow = merged
+        .get("hud_side_follow")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    merged.insert("hud_side_follow".into(), json!(hud_side_follow));
+
+    const PILL_ORDER: &[&str] = &["q5", "q1", "ctx", "tps", "io"];
+    let mut hud_items: Vec<String> = Vec::new();
+    if let Some(arr) = merged.get("hud_pill_items").and_then(|v| v.as_array()) {
+        for &key in PILL_ORDER {
+            if arr.iter().any(|x| x.as_str() == Some(key)) {
+                hud_items.push(key.to_string());
+            }
+        }
+    }
+    if hud_items.is_empty() {
+        hud_items = PILL_ORDER.iter().map(|s| (*s).to_string()).collect();
+    }
+    merged.insert("hud_pill_items".into(), json!(hud_items));
+
     Value::Object(merged)
 }
 
@@ -537,6 +606,95 @@ pub fn load_state() -> Value {
     (*load_state_arc()).clone()
 }
 
+pub fn normalize_account_in_place(obj: &mut Map<String, Value>) {
+    let tier_id = obj
+        .get("tier_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let cur_plan = obj
+        .get("plan")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if tier_id.eq_ignore_ascii_case("g1-pro-tier") && cur_plan.eq_ignore_ascii_case("pro") {
+        obj.insert("plan".into(), json!("Google AI Pro"));
+    } else if tier_id.eq_ignore_ascii_case("g1-ultra-tier") && cur_plan.eq_ignore_ascii_case("ultra")
+    {
+        obj.insert("plan".into(), json!("Google AI Ultra"));
+    }
+
+    if let Some(av) = obj.get("avatar").and_then(|v| v.as_str()) {
+        let t = av.trim();
+        if t.is_empty() || t.len() > 12000 || !avatar_re().is_match(t) {
+            obj.insert("avatar".into(), json!(""));
+        }
+    }
+
+    let mut clean_fams = Map::new();
+    if let Some(raw_fams) = obj.get("families").and_then(|v| v.as_object()) {
+        let mut keys: Vec<&String> = raw_fams.keys().collect();
+        keys.sort();
+        for raw_k in keys {
+            let Some(fam_obj) = raw_fams.get(raw_k).and_then(|v| v.as_object()) else {
+                continue;
+            };
+            let raw_lbl = fam_obj
+                .get("label")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(raw_k.as_str());
+            // Keep synthetic "Gemini" fallback bucket or valid Gemini/Orchestrator labels
+            if !raw_lbl.eq_ignore_ascii_case("gemini") && !is_gemini_label(raw_lbl) {
+                continue;
+            }
+            let norm = normalize_label(raw_lbl);
+            if norm.is_empty() {
+                continue;
+            }
+            let mut next_fam = fam_obj.clone();
+            next_fam.insert("label".into(), json!(norm));
+
+            if let Some(prev_val) = clean_fams.get_mut(&norm) {
+                if let Some(prev_obj) = prev_val.as_object_mut() {
+                    let u_prev = prev_obj.get("updated").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let u_next = next_fam.get("updated").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if u_next > u_prev + 1.0 {
+                        *prev_obj = next_fam;
+                    } else if (u_next - u_prev).abs() <= 1.0 {
+                        let f_prev = prev_obj
+                            .get("fraction")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(1.0);
+                        let f_next = next_fam
+                            .get("fraction")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(1.0);
+                        if f_next < f_prev {
+                            prev_obj.insert("fraction".into(), json!(f_next));
+                        }
+                        let r_prev = prev_obj.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let r_next = next_fam.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        if r_next > 0.0 && (r_prev <= 0.0 || r_next < r_prev) {
+                            prev_obj.insert("reset".into(), json!(r_next));
+                            if let Some(w) = next_fam.get("window").cloned() {
+                                prev_obj.insert("window".into(), w);
+                            }
+                        }
+                    }
+                }
+            } else {
+                clean_fams.insert(norm, Value::Object(next_fam));
+            }
+        }
+    }
+    obj.insert("families".into(), Value::Object(clean_fams));
+
+    if !obj.get("history").map(|v| v.is_array()).unwrap_or(false) {
+        obj.insert("history".into(), json!([]));
+    }
+}
 fn load_state_from_disk(sp: &Path) -> Value {
     let mut base = default_state();
     let Ok(raw_text) = fs::read_to_string(sp) else {
@@ -557,10 +715,22 @@ fn load_state_from_disk(sp: &Path) -> Value {
         }
     }
 
-    if src_version < STATE_VERSION {
+    if src_version < 6 {
         if let Some(cfg_obj) = data.get_mut("config").and_then(|v| v.as_object_mut()) {
             if cfg_obj.get("timeline_token_unit").and_then(|v| v.as_str()) == Some("fresh") {
                 cfg_obj.insert("timeline_token_unit".into(), json!("total"));
+            }
+        }
+    }
+    if src_version < STATE_VERSION {
+        if let Some(cfg_obj) = data.get_mut("config").and_then(|v| v.as_object_mut()) {
+            if let Some(p) = cfg_obj
+                .get("poll_interval")
+                .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+            {
+                if p > 0 && p < MIN_STOP_COOLDOWN_SEC {
+                    cfg_obj.insert("poll_interval".into(), json!(DEFAULT_STOP_COOLDOWN_SEC));
+                }
             }
         }
     }
@@ -575,12 +745,7 @@ fn load_state_from_disk(sp: &Path) -> Value {
     if let Some(accts) = data.get_mut("accounts").and_then(|v| v.as_object_mut()) {
         for acct in accts.values_mut() {
             if let Some(obj) = acct.as_object_mut() {
-                if !obj.get("families").map(|v| v.is_object()).unwrap_or(false) {
-                    obj.insert("families".into(), json!({}));
-                }
-                if !obj.get("history").map(|v| v.is_array()).unwrap_or(false) {
-                    obj.insert("history".into(), json!([]));
-                }
+                normalize_account_in_place(obj);
             }
         }
     }
@@ -901,7 +1066,7 @@ pub(crate) mod tests {
         }))
         .unwrap();
         let cfg = update_config(&patch);
-        assert_eq!(cfg["poll_interval"], 5);
+        assert_eq!(cfg["poll_interval"], MIN_STOP_COOLDOWN_SEC);
         assert_eq!(cfg["theme_mode"], "auto");
         assert_eq!(cfg["sort_mode"], "quota");
         assert_eq!(cfg["view_mode"], "focus");
@@ -912,12 +1077,19 @@ pub(crate) mod tests {
         assert_eq!(cfg["pricing_mode"], "standard");
         assert_eq!(cfg["cache_ttl_sec"], 300);
 
+        let manual_patch: Map<String, Value> =
+            serde_json::from_value(json!({"poll_interval": 0})).unwrap();
+        let cfg_manual = update_config(&manual_patch);
+        assert_eq!(cfg_manual["poll_interval"], 0);
+
         let mut v5 = default_state();
         v5["version"] = json!(5);
+        v5["config"]["poll_interval"] = json!(30);
         v5["config"]["timeline_token_unit"] = json!("fresh");
         save_state(&v5);
         let migrated = load_state();
-        assert_eq!(migrated["version"], 6);
+        assert_eq!(migrated["version"], STATE_VERSION);
+        assert_eq!(migrated["config"]["poll_interval"], DEFAULT_STOP_COOLDOWN_SEC);
         assert_eq!(migrated["config"]["timeline_token_unit"], "total");
 
         let cap_patch: Map<String, Value> =
@@ -976,6 +1148,43 @@ pub(crate) mod tests {
             fs::canonicalize(&pdata).unwrap()
         );
         env::remove_var("PLUGIN_DATA");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_load_state_cleans_polluted_xhigh_families_and_pro_plan() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let tmp = env::temp_dir().join(format!("qm_rust_norm_acct_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var(DATA_DIR_ENV, &tmp);
+
+        let mut st = default_state();
+        st["accounts"]["u1@gmail.com"] = json!({
+            "email": "u1@gmail.com",
+            "plan": "Pro",
+            "tier_id": "g1-pro-tier",
+            "families": {
+                "Gemini 4 Neon": {"label": "Gemini 4 Neon", "fraction": 0.9, "reset": 1800003600.0, "window": "5h", "updated": 1800000000.0},
+                "Gemini 4 Neon (XHigh)": {"label": "Gemini 4 Neon (XHigh)", "fraction": 0.88, "reset": 1800003600.0, "window": "5h", "updated": 1800000000.0},
+                "Gemini 4 Hydrogen": {"label": "Gemini 4 Hydrogen", "fraction": 0.9, "reset": 1800003600.0, "window": "5h", "updated": 1800000000.0},
+                "Gemini 4 Hydrogen (XHigh)": {"label": "Gemini 4 Hydrogen (XHigh)", "fraction": 0.9, "reset": 1800003600.0, "window": "5h", "updated": 1800000000.0},
+                "Orchestrator (Neon)": {"label": "Orchestrator (Neon)", "fraction": 0.9, "reset": 1800003600.0, "window": "5h", "updated": 1800000000.0},
+                "Claude Sonnet 5.5": {"label": "Claude Sonnet 5.5", "fraction": 1.0, "reset": 1800003600.0, "window": "5h", "updated": 1800000000.0}
+            }
+        });
+        save_state(&st);
+
+        let loaded = load_state();
+        let u1 = &loaded["accounts"]["u1@gmail.com"];
+        assert_eq!(u1["plan"], "Google AI Pro");
+        let fams = u1["families"].as_object().unwrap();
+        assert_eq!(fams.len(), 3);
+        assert!((fams["Gemini 4 Neon"]["fraction"].as_f64().unwrap() - 0.88).abs() < 1e-6);
+        assert!(fams.contains_key("Gemini 4 Hydrogen"));
+        assert!(fams.contains_key("Orchestrator (Neon)"));
+
+        env::remove_var(DATA_DIR_ENV);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

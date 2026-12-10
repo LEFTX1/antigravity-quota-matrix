@@ -2,9 +2,9 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "quota-matrix",
   "displayName": "额度监控",
-  "version": "3.2.0",
-  "description": "Google Antigravity 多账号 Gemini 额度与缓存诊断看板（额度监控）：可用时间线、实际vs理论缓存拟合曲线、可展开每日账号消耗、X 官方 Reset (@_mohansolo) 调研与全账号一键扩散、异常对话 Prompt 取证与一键防录屏脱敏。",
-  "logo": "docs/assets/logo.svg",
+  "version": "3.3.0",
+  "description": "Google Antigravity 多账号 Gemini 额度与缓存诊断看板（额度监控）：100% 合规官方 agy CLI 实时额度同步、右上角零侵入原生贴靠悬浮条、极简可用时间线、实际vs理论缓存拟合曲线、X 官方 Reset (@_mohansolo) 调研与全账号一键扩散、异常对话 Prompt 取证与一键防录屏脱敏。",
+  "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "打开额度监控",
     "查看各账号 Gemini 额度与解锁时间线",

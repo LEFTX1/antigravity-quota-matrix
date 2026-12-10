@@ -19,15 +19,25 @@ pub const SPAN_HEARTBEAT_SEC: i64 = 25;
 pub const ACTIVE_HEARTBEAT_SEC: f64 = 1800.0;
 pub const MAX_SPANS: usize = 4000;
 
-pub const STATE_VERSION: i64 = 6;
+pub const STATE_VERSION: i64 = 7;
 pub const TOKEN_CACHE_VERSION: i64 = 2;
+pub const DEFAULT_STOP_COOLDOWN_SEC: i64 = 180;
+pub const MIN_STOP_COOLDOWN_SEC: i64 = 60;
+pub const MAX_STOP_COOLDOWN_SEC: i64 = 1800;
+pub const PANEL_OPEN_COOLDOWN_SEC: f64 = 60.0;
+pub const LOW_QUOTA_THRESHOLD: f64 = 0.25;
+pub const LOW_QUOTA_STOP_COOLDOWN_SEC: f64 = 60.0;
+pub const LOGIN_SENTINEL_CACHE_SEC: f64 = 8.0;
 
 pub const PROMO_PRICING_CUTOFF_DATE: &str = "2026-12-01";
 
 pub fn level_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\s*\((?:high|medium|low|fast|thinking|pro|flash)\)\s*$").unwrap()
+        Regex::new(
+            r"(?i)\s*\((?:xhigh|extra[\s_-]*high|high|medium|low|xlow|minimal|max|fast|thinking)\)\s*$",
+        )
+        .unwrap()
     })
 }
 
@@ -40,7 +50,7 @@ pub fn avatar_re() -> &'static Regex {
 
 pub fn gemini_label_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)\b(?:gemini|orchestrator)\b").unwrap())
+    RE.get_or_init(|| Regex::new(r"(?i)^(?:gemini|orchestrator)\b").unwrap())
 }
 
 pub fn is_gemini_label(label: &str) -> bool {
@@ -67,32 +77,35 @@ pub const DEFAULT_PRICING_PER_M: (f64, f64, f64) = (1.50, 0.20, 8.00);
 pub fn model_pricing_per_m(canon_id: &str, pricing_mode: &str) -> (f64, f64, f64) {
     if pricing_mode == "standard" {
         match canon_id {
-            "gemini-4-carbon" => return (4.00, 0.20, 20.00),
-            "gemini-4-argon" => return (0.80, 0.08, 4.00),
+            "gemini-4-carbon" | "orchestrator-carbon" => return (4.00, 0.20, 20.00),
+            "gemini-4-argon" | "orchestrator-argon" => return (0.80, 0.08, 4.00),
+            "orchestrator-neon" => return (4.00, 0.20, 20.00),
             _ => {}
         }
     }
     match canon_id {
-        "claude-opus-5-5" | "claude-opus-4-6" | "claude-opus-4-5" | "claude-4-opus" => {
-            (15.00, 1.50, 75.00)
-        }
+        "claude-opus-5-5" | "claude-opus-4-5" | "claude-4-opus" => (15.00, 1.50, 75.00),
+        "claude-opus-4-6" => (5.00, 0.50, 25.00),
         "claude-sonnet-5-5" | "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-4-sonnet" => {
             (3.00, 0.30, 15.00)
         }
         "gemini-4-hydrogen" | "gemini-2.5-pro" => (1.25, 0.31, 10.00),
-        "gemini-4-neon" => (2.00, 0.20, 12.00),
-        "orchestrator-neon" => (4.00, 0.20, 20.00),
-        "gemini-4-carbon" => (2.00, 0.20, 12.00),
-        "gemini-4-argon" | "gemini-3.8-flash" | "gemini-flash-worker-agy" | "gemini-2.5-flash" => {
-            (0.30, 0.075, 2.50)
-        }
+        "gemini-4-neon" | "gemini-3.5-pro" | "gemini-3-pro" => (2.00, 0.20, 12.00),
+        "orchestrator-neon" => (2.00, 0.20, 10.00),
+        "gemini-4-carbon" | "orchestrator-carbon" => (2.00, 0.20, 12.00),
+        "gemini-3-flash" => (0.50, 0.05, 3.00),
+        "gemini-4-argon"
+        | "orchestrator-argon"
+        | "gemini-3.8-flash"
+        | "gemini-flash-worker-agy"
+        | "gemini-2.5-flash" => (0.30, 0.075, 2.50),
         _ => DEFAULT_PRICING_PER_M,
     }
 }
 
 pub fn default_config() -> Value {
     json!({
-        "poll_interval": 30,
+        "poll_interval": DEFAULT_STOP_COOLDOWN_SEC,
         "theme_mode": "auto",
         "sort_mode": "smart",
         "view_mode": "all",
@@ -106,7 +119,14 @@ pub fn default_config() -> Value {
         "timeline_subtab": "curves",
         "timeline_show_theo": true,
         "pricing_mode": "auto",
-        "cache_ttl_sec": 3600
+        "cache_ttl_sec": 3600,
+        "hud_enabled": false,
+        "hud_minimized": false,
+        "hud_offset_right": 248,
+        "hud_offset_top": 5,
+        "hud_ctx_scale": "500k",
+        "hud_side_follow": true,
+        "hud_pill_items": ["q5", "q1", "ctx", "tps", "io"]
     })
 }
 
@@ -126,8 +146,15 @@ mod tests {
     fn test_is_gemini_and_normalize_label() {
         assert!(is_gemini_label("Gemini 3.0 Flash"));
         assert!(is_gemini_label("orchestrator-fast"));
+        assert!(is_gemini_label("Orchestrator (Neon)"));
         assert!(!is_gemini_label("Claude Opus"));
+        assert!(!is_gemini_label("Custom Gemini Wrapper"));
         assert_eq!(normalize_label("Gemini 3.0 Pro (High)"), "Gemini 3.0 Pro");
+        assert_eq!(normalize_label("Gemini 4 Neon (XHigh)"), "Gemini 4 Neon");
+        assert_eq!(normalize_label("Gemini 4 Hydrogen (Extra High)"), "Gemini 4 Hydrogen");
+        assert_eq!(normalize_label("Gemini 4 Neon (Minimal)"), "Gemini 4 Neon");
+        assert_eq!(normalize_label("Orchestrator (Neon)"), "Orchestrator (Neon)");
+        assert_eq!(normalize_label("Orchestrator (Argon)"), "Orchestrator (Argon)");
         assert_eq!(normalize_label("Gemini 4 Hydrogen"), "Gemini 4 Hydrogen");
     }
 }

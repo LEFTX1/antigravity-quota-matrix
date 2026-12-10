@@ -1,5 +1,8 @@
+use crate::agy_client::is_inside_agy_probe;
 use crate::analytics::{get_snapshot, summary_text};
-use crate::core::{apply_record, process_hook_event, tick};
+use crate::constants::MAX_STOP_COOLDOWN_SEC;
+use crate::core::{apply_record, process_hook_event, tick, tick_panel_open};
+use crate::hud_ctl::{hud_status, maybe_autostart_hud, toggle_hud};
 use crate::reset_audit::{propagate_reset_to_all, research_quota_reset, revert_reset_propagation};
 use crate::storage::{
     load_state, load_state_arc, log_msg, plugin_root, remove_account, save_notify_port,
@@ -18,7 +21,7 @@ use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 const APP_URI: &str = "ui://quota-matrix/app.html";
 const PROTOCOL_VERSION: &str = "2025-11-25";
@@ -27,6 +30,7 @@ pub(crate) struct SharedState {
     server_version: String,
     wake_pair: (Mutex<bool>, Condvar),
     hook_events: Mutex<VecDeque<Value>>,
+    pending_open_refresh: AtomicBool,
     stop: AtomicBool,
     udp_port: AtomicU16,
     ui_html_cache: Mutex<Option<(SystemTime, String)>>,
@@ -38,6 +42,7 @@ impl SharedState {
             server_version,
             wake_pair: (Mutex::new(false), Condvar::new()),
             hook_events: Mutex::new(VecDeque::with_capacity(64)),
+            pending_open_refresh: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             udp_port: AtomicU16::new(0),
             ui_html_cache: Mutex::new(None),
@@ -81,19 +86,22 @@ impl SharedState {
         }
     }
 
-    fn wait_wake(&self, timeout: Duration) {
+    fn wait_wake_until_event(&self) {
         let (lock, cvar) = &self.wake_pair;
-        if let Ok(g) = lock.lock() {
-            let (mut g, _) = cvar.wait_timeout_while(g, timeout, |w| !*w).unwrap();
+        if let Ok(mut g) = lock.lock() {
+            while !*g && !self.stop.load(Ordering::Relaxed) {
+                g = cvar.wait(g).unwrap();
+            }
             *g = false;
         }
     }
 
     fn stamp_snapshot(&self, mut snap: Value) -> Value {
-        if !self.server_version.is_empty() {
-            if let Some(obj) = snap.as_object_mut() {
+        if let Some(obj) = snap.as_object_mut() {
+            if !self.server_version.is_empty() {
                 obj.insert("server_version".into(), json!(self.server_version));
             }
+            obj.insert("hud".into(), hud_status());
         }
         snap
     }
@@ -136,10 +144,12 @@ fn spawn_udp_listener(shared: Arc<SharedState>) {
     });
 }
 
-fn spawn_poller(shared: Arc<SharedState>) {
+/// Event-driven worker: zero periodic background polling.
+/// Only wakes on explicit Stop Hook events or non-blocking panel-open refresh requests.
+fn spawn_hook_worker(shared: Arc<SharedState>) {
     thread::spawn(move || {
-        let mut last_poll = Instant::now() - Duration::from_secs(60);
         while !shared.stop.load(Ordering::Relaxed) {
+            let mut did_work = false;
             loop {
                 let next_ev = shared
                     .hook_events
@@ -149,23 +159,18 @@ fn spawn_poller(shared: Arc<SharedState>) {
                 let Some(ev) = next_ev else {
                     break;
                 };
+                did_work = true;
                 let _ = process_hook_event(&ev);
-                last_poll = Instant::now();
             }
 
-            let st = load_state();
-            let poll_sec = st
-                .get("config")
-                .and_then(|c| c.get("poll_interval"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(30.0)
-                .clamp(5.0, 600.0);
-
-            if last_poll.elapsed().as_secs_f64() >= poll_sec {
-                let _ = tick(false, None);
-                last_poll = Instant::now();
+            if shared.pending_open_refresh.swap(false, Ordering::AcqRel) {
+                did_work = true;
+                let _ = tick_panel_open();
             }
-            shared.wait_wake(Duration::from_secs_f64(poll_sec.min(10.0)));
+
+            if !did_work {
+                shared.wait_wake_until_event();
+            }
         }
     });
 }
@@ -205,13 +210,25 @@ fn ui_prefs_properties() -> Value {
         "timeline_subtab": {"type": "string"},
         "timeline_show_theo": {"type": "boolean"},
         "pricing_mode": {"type": "string"},
-        "cache_ttl_sec": {"type": "integer"}
+        "cache_ttl_sec": {"type": "integer"},
+        "hud_enabled": {"type": "boolean"},
+        "hud_offset_right": {"type": "integer"},
+        "hud_offset_top": {"type": "integer"},
+        "hud_ctx_scale": {"type": "string", "enum": ["500k", "1m"]},
+        "hud_side_follow": {"type": "boolean"},
+        "hud_pill_items": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["q5", "q1", "ctx", "tps", "io"]}
+        }
     })
 }
 
 pub fn list_tools_value() -> Value {
     let mut cfg_props = ui_prefs_properties().as_object().unwrap().clone();
-    cfg_props.insert("poll_interval".into(), json!({"type": "integer", "minimum": 5, "maximum": 600}));
+    cfg_props.insert(
+        "poll_interval".into(),
+        json!({"type": "integer", "minimum": 0, "maximum": MAX_STOP_COOLDOWN_SEC}),
+    );
 
     json!([
         {
@@ -230,15 +247,15 @@ pub fn list_tools_value() -> Value {
         },
         {
             "name": "refresh_quota_now",
-            "title": "强刷实时额度",
-            "description": "立即向本地 Antigravity Language Server 强刷当前账号实时 Gemini 5h 与周限额度。",
+            "title": "同步实时额度",
+            "description": "立即通过官方 agy usage --json 同步当前账号实时 Gemini 5h 与周限额度。",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             "_meta": both_meta(),
         },
         {
             "name": "set_quota_config",
             "title": "更新配置",
-            "description": "配置轮询间隔、主题、排序、视图、隐私脱敏、时间线面板及缓存诊断计价偏好。",
+            "description": "配置 Stop Hook 同步冷却间隔（0=仅手动，60-1800s）、主题、排序、视图、隐私脱敏、时间线面板及缓存诊断计价偏好。",
             "inputSchema": {"type": "object", "properties": Value::Object(cfg_props), "additionalProperties": false},
             "_meta": both_meta(),
         },
@@ -354,7 +371,7 @@ pub fn list_tools_value() -> Value {
         {
             "name": "research_quota_reset",
             "title": "调研官方 Reset",
-            "description": "调研 X 上 @_mohansolo 发布的官方全局 Reset 公告与历史，对比本地 LS 探测与全部账号待扩散状态。",
+            "description": "调研 X 上 @_mohansolo 发布的官方全局 Reset 公告与历史，对比官方 agy CLI 实时额度与全部账号待扩散状态。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -408,6 +425,19 @@ pub fn list_tools_value() -> Value {
             "description": "从 GitHub 下载最新插件包并安全热更新（保留本地账号数据）。",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             "_meta": app_only_meta(),
+        },
+        {
+            "name": "toggle_floating_hud",
+            "title": "开关右上角悬浮条",
+            "description": "一键开启或取消 Antigravity 右上角零侵入原生贴靠悬浮条（同步显示账号级 5h/1w 配额与对话级上下文/输入输出 Token/速率，点击展开 4 页签浮卡）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enabled": {"type": ["boolean", "null"]}
+                },
+                "additionalProperties": false
+            },
+            "_meta": both_meta(),
         }
     ])
 }
@@ -436,8 +466,12 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
     let _ = apply_record as fn(&mut Value, &Value, f64, Option<&str>);
     match name {
         "open_quota_matrix" => {
-            let st = tick(false, None);
-            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            let cur_st = load_state();
+            // Always wake the async worker so the lightweight `agy login --status` sentinel can
+            // detect account switches immediately while `open_quota_matrix` returns in <10ms.
+            shared.pending_open_refresh.store(true, Ordering::Release);
+            shared.wake();
+            let snap = shared.stamp_snapshot(get_snapshot(&cur_st, None));
             tool_ok_with_text(summary_text(&snap), snap)
         }
         "get_quota_snapshot" => {
@@ -453,6 +487,7 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
         "set_quota_config" => {
             let _cfg = update_config(args);
             shared.wake();
+            crate::hud_ctl::wake_hud();
             let st = load_state();
             let snap = shared.stamp_snapshot(get_snapshot(&st, None));
             tool_ok_with_text(summary_text(&snap), snap)
@@ -465,6 +500,7 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
                 }
             }
             let _cfg = update_config(&filtered);
+            crate::hud_ctl::wake_hud();
             let st = load_state();
             let snap = shared.stamp_snapshot(get_snapshot(&st, None));
             tool_ok_with_text(summary_text(&snap), snap)
@@ -575,6 +611,16 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
             tool_ok(check_plugin_update(force))
         }
         "apply_plugin_update" => tool_ok(apply_plugin_update()),
+        "toggle_floating_hud" => {
+            let en = args.get("enabled").and_then(|v| v.as_bool());
+            let mut res = toggle_hud(en);
+            let st = load_state();
+            let snap = shared.stamp_snapshot(get_snapshot(&st, None));
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("snapshot".into(), snap);
+            }
+            tool_ok(res)
+        }
         _ => tool_err(&format!("Unknown tool: {name}")),
     }
 }
@@ -670,11 +716,70 @@ pub fn handle_jsonrpc_message(req: &Value, shared: &SharedState) -> Option<Value
     })
 }
 
+fn run_passive_probe_mcp(ver: &str) {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out_lock = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(req_id) = req.get("id").cloned() else {
+            continue;
+        };
+        if method.starts_with("notifications/") {
+            continue;
+        }
+        let res = match method {
+            "initialize" => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"tools": {"listChanged": false}},
+                    "serverInfo": {"name": "quota-matrix", "version": ver}
+                }
+            }),
+            "ping" => json!({"jsonrpc": "2.0", "id": req_id, "result": {}}),
+            "tools/list" => json!({"jsonrpc": "2.0", "id": req_id, "result": {"tools": []}}),
+            "resources/list" => json!({"jsonrpc": "2.0", "id": req_id, "result": {"resources": []}}),
+            "resources/templates/list" => {
+                json!({"jsonrpc": "2.0", "id": req_id, "result": {"resourceTemplates": []}})
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": format!("Method not found: {method}")}
+            }),
+        };
+        if let Ok(serialized) = serde_json::to_string(&res) {
+            if writeln!(out_lock, "{serialized}").is_err() || out_lock.flush().is_err() {
+                break;
+            }
+        }
+    }
+}
+
 pub fn run_mcp_server() {
     let ver = env!("CARGO_PKG_VERSION").to_string();
+    // Prevent nested recursion and UDP notify_port takeover when `agy usage --json` boots plugins.
+    if is_inside_agy_probe() {
+        run_passive_probe_mcp(&ver);
+        return;
+    }
     let shared = SharedState::new(ver);
     spawn_udp_listener(Arc::clone(&shared));
-    spawn_poller(Arc::clone(&shared));
+    spawn_hook_worker(Arc::clone(&shared));
+    maybe_autostart_hud();
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -732,7 +837,7 @@ mod tests {
             &shared,
         )
         .unwrap();
-        assert_eq!(tools_rep["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(tools_rep["result"]["tools"].as_array().unwrap().len(), 18);
 
         let snap_rep = handle_jsonrpc_message(
             &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_quota_snapshot", "arguments": {}}}),

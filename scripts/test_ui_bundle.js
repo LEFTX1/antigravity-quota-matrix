@@ -280,17 +280,17 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
 (async () => {
   const htmlAll = renderWithState("all", false);
   assert(htmlAll.includes("可用时间线"), "Missing availability timeline");
-  assert(htmlAll.includes("双额与解锁总览"), "Missing unified matrix");
+  assert(htmlAll.includes('class="avail-axis-row"'), "Missing day-label timeline axis row");
+  assert(htmlAll.includes("avail-day-tile is-slim") && htmlAll.includes("avail-ev-kind"), "Missing slim event-only cards with 5h/1w kind tags");
+  assert(!htmlAll.includes("avail-tile-hd") && !htmlAll.includes("avail-tile-mid") && !htmlAll.includes("avail-tile-bar"), "Redundant day header/hero/bar inside calendar cards must stay removed");
   assert(htmlAll.includes("is-gap"), "Missing weekly gap connector");
   assert(htmlAll.includes('id="btn-update"'), "Missing check update button in topbar");
   assert(!htmlAll.includes("new-badge"), "NEW badge must stay hidden when up to date");
   assert(!htmlAll.includes("76%"), "Week-locked account must zero stale 5h percent");
   assert(!htmlAll.includes("95%/h"), "Week-locked account must suppress burn rate");
   assert(!htmlAll.includes("mx-pin"), "Obsolete bar pin rings should be absent");
-  assert(!/<span class="mx-subtime">\d{2}\/\d{2}\s+\d{2}:\d{2}<\/span>/.test(htmlAll), "5h overnight reset inside mx-subtime must stay compact HH:MM");
-  assert(htmlAll.includes('<span class="mx-subtime">03:04</span>'), "Missing compact HH:MM overnight subtime in 5h column");
-  assert(htmlAll.includes("mx-pct ok") && htmlAll.includes("mx-pct warn") && htmlAll.includes("mx-pct danger"), "Missing 3-tier quota classes");
-  assert(htmlAll.includes("avail-qtxt ok") && htmlAll.includes("avail-qtxt danger"), "Missing 3-tier timeline labels");
+  assert(htmlAll.includes("meter-pct ok") && htmlAll.includes("meter-pct warn") && htmlAll.includes("meter-pct danger"), "Missing 3-tier quota classes");
+  assert(htmlAll.includes("avail-qtxt ok"), "Missing 3-tier timeline labels");
 
   const htmlFocusCool = renderWithState("focus", false, (s) => {
     s.accounts = s.accounts.filter((a) => a.status !== "ready");
@@ -304,9 +304,8 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   });
   assert(htmlSub1.includes("✓ 现在 2 个可用"), "Sub-1% 5h account must not be counted as usable in timeline");
   assert(htmlSub1.includes("&lt;1%"), "Sub-1% 5h account must still display <1%");
-  assert((htmlSub1.match(/立即可用/g) || []).length === 2, "Only the 2 truly ready accounts may render as 立即可用");
   assert(!htmlSub1.includes("45%/h"), "Sub-1% 5h account must suppress burn whisper");
-  assert(htmlSub1.includes("· 5h 冷却"), "Sub-1% 5h account card must show 5h 冷却");
+  assert(htmlSub1.includes("is-unavailable") && htmlSub1.includes('class="avail-ev-kind is-5h">5h</span>'), "Sub-1% 5h account must render unavailable and appear as 5h event chip");
 
   const { html: htmlTl } = await renderWithState("all", false, (s) => { s.config.timeline_open = true; });
   assert(!htmlTl.includes("data-tl-gap"), "Idle gap markers must not appear on unbroken X axis");
@@ -699,6 +698,29 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     resetResearch: resetResearchFixture
   });
   assert(!rstPrivModal.includes("SecretAlpha") && !rstPrivModal.includes("locked_cur@example.com") && rstPrivModal.includes("账号 1"), "Privacy mode leaked identity inside Reset modal");
+
+  // Official agy_cli live probe card check
+  const agyResetFixture = {
+    ...resetResearchFixture,
+    live_probe: {
+      connected: true,
+      source: "agy_cli",
+      email: "locked_cur@example.com",
+      realtime_5h: 0.58,
+      realtime_wk: 0.60,
+      realtime_reset_ms: overnightMs,
+      claude_5h: 1.0,
+      claude_wk: 1.0
+    }
+  };
+  const { modalHtml: agyProbeModal } = await renderWithState("all", false, null, {
+    openResetModal: true,
+    resetResearch: agyResetFixture
+  });
+  assert(
+    agyProbeModal.includes("官方 CLI 实时额度") && agyProbeModal.includes("agy usage --json") && agyProbeModal.includes("Claude / GPT 配额"),
+    "Official agy_cli probe UI cards missing"
+  );
 
   console.log("UI_BUNDLE_TESTS_OK");
 })();
