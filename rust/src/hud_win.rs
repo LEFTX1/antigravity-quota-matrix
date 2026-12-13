@@ -1,12 +1,18 @@
 #![cfg(windows)]
 
-use crate::core::tick;
-use crate::hud_ctl::{HUD_MUTEX_NAME, HUD_STOP_EVENT_NAME, HUD_WAKE_EVENT_NAME};
+use crate::constants::{
+    ACTIVE_TRANSCRIPT_WINDOW_SEC, HUD_FALLBACK_STAGGER_SEC, WORKER_HEARTBEAT_SEC,
+};
+use crate::core::{
+    needs_reset_crossing_poll, should_trigger_active_poll, tick, tick_active_poll, tick_reset_check,
+};
+use crate::hud_ctl::{wake_hud, HUD_MUTEX_NAME, HUD_STOP_EVENT_NAME, HUD_WAKE_EVENT_NAME};
 use crate::hud_data::{
     build_sample_hud_snapshot, collect_hud_snapshot_with_uia, fmt_duration_zh, fmt_pct_opt,
     fmt_tokens_compact, hud_pid_path, HudSnapshot,
 };
-use crate::storage::update_config;
+use crate::storage::{load_state, now_epoch, read_notify_port, update_config};
+use crate::token_log::has_recent_transcript_activity;
 use crate::uia_probe::{
     classify_cursor_zone, AgUiProbe, PaneZone, UiaMonitor, WM_HUD_UIA_UPDATED,
 };
@@ -633,13 +639,22 @@ fn compute_pill_metrics(snap: &HudSnapshot, conv_scope: usize) -> PillMetrics {
     };
     let scope_tag_w = 22.0f32;
 
-    let q5_txt = if snap.quota.week_locked {
+    let is_unsynced =
+        !snap.quota.connected && snap.quota.frac_5h.is_none() && snap.quota.frac_1w.is_none();
+    let q5_txt = if is_unsynced {
+        if snap.quota.agy_has_update {
+            "需更新".to_string()
+        } else {
+            "未同步".to_string()
+        }
+    } else if snap.quota.week_locked {
         "周限".to_string()
     } else {
         fmt_pct_opt(snap.quota.frac_5h)
     };
     let q1_txt = fmt_pct_opt(snap.quota.frac_1w);
-    let q5_w = 21.5 + mono_b_advance(&q5_txt) + if snap.quota.week_locked { 3.0 } else { 16.5 };
+    let hide_5h_suffix = snap.quota.week_locked || is_unsynced;
+    let q5_w = 21.5 + mono_b_advance(&q5_txt) + if hide_5h_suffix { 4.0 } else { 16.5 };
     let q1_w = 21.5 + mono_b_advance(&q1_txt) + 17.5;
 
     let conv = measure_conv_parts(target_conv, true);
@@ -896,8 +911,14 @@ fn render_hud_bitmap(
         let mut has_prev = false;
 
         // Module 1: 5h Quota Ring
+        let is_unsynced =
+            !snap.quota.connected && snap.quota.frac_5h.is_none() && snap.quota.frac_1w.is_none();
         if pm.show_q5 {
-            let q5_col = quota_color(snap.quota.frac_5h, snap.quota.week_locked, false, &pal);
+            let q5_col = if is_unsynced {
+                pal.warn
+            } else {
+                quota_color(snap.quota.frac_5h, snap.quota.week_locked, false, &pal)
+            };
             draw_ring(
                 gfx,
                 &rt,
@@ -905,7 +926,7 @@ fn render_hud_bitmap(
                 cy,
                 7.2,
                 2.3,
-                if snap.quota.week_locked {
+                if snap.quota.week_locked || is_unsynced {
                     0.0
                 } else {
                     snap.quota.frac_5h.unwrap_or(0.0) as f32
@@ -925,7 +946,7 @@ fn render_hud_bitmap(
                 -1,
                 true,
             );
-            if !snap.quota.week_locked {
+            if !snap.quota.week_locked && !is_unsynced {
                 draw_text(
                     &rt,
                     &gfx.f_xs,
@@ -1561,13 +1582,26 @@ fn render_tab_quota(
             1,
             true,
         );
+        let is_unsynced_card =
+            !snap.quota.connected && snap.quota.frac_5h.is_none() && snap.quota.frac_1w.is_none();
+        let (badge_txt, badge_bg, badge_fg) = if is_unsynced_card {
+            (
+                if snap.quota.agy_has_update { "待更新" } else { "未同步" },
+                pal.warn_bg,
+                pal.warn,
+            )
+        } else if snap.quota.week_locked {
+            ("周限", pal.danger_bg, pal.danger)
+        } else {
+            ("在线", pal.ok_bg, pal.ok)
+        };
         draw_badge(
             rt,
             &gfx.f_xs,
-            if snap.quota.week_locked { "周限" } else { "在线" },
-            rectf(c1.right - 50.0, c1.top + 9.0, c1.right - 12.0, c1.top + 27.0),
-            if snap.quota.week_locked { pal.danger_bg } else { pal.ok_bg },
-            if snap.quota.week_locked { pal.danger } else { pal.ok },
+            badge_txt,
+            rectf(c1.right - 56.0, c1.top + 9.0, c1.right - 12.0, c1.top + 27.0),
+            badge_bg,
+            badge_fg,
             None,
             5.0,
         );
@@ -3009,6 +3043,7 @@ struct HudApp {
     tracking_leave: bool,
     refreshing: Arc<AtomicBool>,
     last_data_poll: Instant,
+    last_auto_poll_check: Instant,
     dirty: bool,
 }
 
@@ -3290,6 +3325,48 @@ impl HudApp {
         if self.visible {
             self.repaint_and_place();
         }
+        self.maybe_auto_refresh();
+    }
+
+    fn maybe_auto_refresh(&mut self) {
+        if self.last_auto_poll_check.elapsed() < Duration::from_secs(WORKER_HEARTBEAT_SEC) {
+            return;
+        }
+        self.last_auto_poll_check = Instant::now();
+        if self.refreshing.load(Ordering::Relaxed) {
+            return;
+        }
+        let now = now_epoch();
+        let st = load_state();
+        let stagger = if read_notify_port().is_some() {
+            HUD_FALLBACK_STAGGER_SEC
+        } else {
+            0.0
+        };
+        let any_running = self.snap.conv.is_running || self.snap.sides.iter().any(|s| s.is_running);
+        let do_active = should_trigger_active_poll(&st, now, stagger)
+            && (any_running || has_recent_transcript_activity(ACTIVE_TRANSCRIPT_WINDOW_SEC, now));
+        let do_reset = !do_active && self.has_ag && needs_reset_crossing_poll(&st, now, stagger);
+        if !do_active && !do_reset {
+            return;
+        }
+        if self.refreshing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let flag = self.refreshing.clone();
+        thread::spawn(move || {
+            if do_active {
+                let _ = tick_active_poll(None);
+            } else {
+                let _ = tick_reset_check();
+            }
+            flag.store(false, Ordering::SeqCst);
+            wake_hud();
+        });
+        self.dirty = true;
+        if self.visible {
+            self.repaint_and_place();
+        }
     }
 
     fn trigger_refresh(&mut self) {
@@ -3300,6 +3377,7 @@ impl HudApp {
         thread::spawn(move || {
             let _ = tick(true, None);
             flag.store(false, Ordering::SeqCst);
+            wake_hud();
         });
         self.dirty = true;
         self.repaint_and_place();
@@ -3734,6 +3812,7 @@ pub fn run_floating_hud() -> Result<(), String> {
                 tracking_leave: false,
                 refreshing: Arc::new(AtomicBool::new(false)),
                 last_data_poll: Instant::now(),
+                last_auto_poll_check: Instant::now(),
                 dirty: true,
             });
         });

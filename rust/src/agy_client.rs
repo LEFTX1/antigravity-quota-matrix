@@ -1,17 +1,21 @@
 use crate::constants::{
     is_gemini_label, normalize_label, LOGIN_SENTINEL_CACHE_SEC, WEEKLY_LIMIT_FRACTION,
 };
-use crate::storage::now_epoch;
+use crate::proxy::{
+    apply_proxy_env_to_cmd, probe_local_proxy_ports, resolve_live_proxy_for_cli, ProxyRoute,
+};
+use crate::storage::{now_epoch, try_agy_fetch_lock, wait_agy_fetch_lock};
 use chrono::DateTime;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::env;
+use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const AGY_PROBE_ENV: &str = "QUOTA_MATRIX_AGY_PROBE";
 pub const AGY_BIN_ENV: &str = "QUOTA_MATRIX_AGY_BIN";
@@ -82,10 +86,136 @@ fn remember_login_cache(info: &LoginInfo) {
     }
 }
 
-fn clear_login_cache() {
+pub fn clear_login_cache() {
     if let Ok(mut g) = login_sentinel_cache().lock() {
         *g = None;
     }
+}
+
+fn agy_version_cache() -> &'static Mutex<Option<(PathBuf, u64, SystemTime, String)>> {
+    static CACHE: OnceLock<Mutex<Option<(PathBuf, u64, SystemTime, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn invalidate_agy_version_cache() {
+    if let Ok(mut g) = agy_version_cache().lock() {
+        *g = None;
+    }
+}
+
+pub fn default_agy_install_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(local) = env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("agy").join("bin").join("agy.exe");
+        }
+        home_dir()
+            .join("AppData")
+            .join("Local")
+            .join("agy")
+            .join("bin")
+            .join("agy.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        home_dir().join(".local").join("bin").join("agy")
+    }
+}
+
+pub fn parse_agy_version_output(raw: &str) -> Option<String> {
+    static VER_RE: OnceLock<Regex> = OnceLock::new();
+    let re = VER_RE.get_or_init(|| Regex::new(r"\b(\d+\.\d+\.\d+(?:-[A-Za-z0-9.\-]+)?)\b").unwrap());
+    re.captures(raw)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_string())
+}
+
+pub fn detect_local_agy_version() -> (Option<PathBuf>, String) {
+    let Some(bin) = find_agy_binary() else {
+        return (None, String::new());
+    };
+    if let Ok(meta) = fs::metadata(&bin) {
+        let sz = meta.len();
+        if let Ok(mt) = meta.modified() {
+            if let Ok(g) = agy_version_cache().lock() {
+                if let Some((ref p, csz, cmt, ref ver)) = *g {
+                    if *p == bin && csz == sz && cmt == mt && !ver.is_empty() {
+                        return (Some(bin), ver.clone());
+                    }
+                }
+            }
+            if let Ok(out) = run_agy_cmd_with_proxy(&bin, &["--version"], Duration::from_secs(4), None) {
+                let combined = format!("{}\n{}", out.stdout, out.stderr);
+                if let Some(ver) = parse_agy_version_output(&combined) {
+                    if let Ok(mut g) = agy_version_cache().lock() {
+                        *g = Some((bin.clone(), sz, mt, ver.clone()));
+                    }
+                    return (Some(bin), ver);
+                }
+            }
+        }
+    }
+    (Some(bin), String::new())
+}
+
+pub fn fetch_agy_changelog_text(timeout_sec: f64) -> Option<String> {
+    let bin = find_agy_binary()?;
+    let timeout = Duration::from_secs_f64(timeout_sec.clamp(2.5, 10.0));
+    let out = run_agy_cmd_resilient(&bin, &["changelog"], timeout).ok()?;
+    if out.timed_out || out.stdout.trim().is_empty() {
+        return None;
+    }
+    Some(out.stdout)
+}
+
+pub fn run_native_agy_update(timeout_sec: f64) -> Result<(String, String), String> {
+    let Some(bin) = find_agy_binary() else {
+        return Err("未找到本机 agy CLI 可执行文件".into());
+    };
+    let timeout = Duration::from_secs_f64(timeout_sec.clamp(30.0, 240.0));
+    let route = resolve_live_proxy_for_cli().unwrap_or_else(ProxyRoute::direct);
+    let out = run_agy_cmd_with_proxy(&bin, &["update"], timeout, Some(&route))
+        .map_err(|e| e.to_string())?;
+    let combined = format!("{}\n{}", out.stdout, out.stderr);
+    if !out.timed_out && out.exit_code == Some(0) {
+        invalidate_agy_version_cache();
+        return Ok((combined.trim().to_string(), route.label()));
+    }
+    if out.timed_out || is_network_error_text(&combined) {
+        let alt = if route.url.is_some() {
+            ProxyRoute::direct()
+        } else {
+            probe_local_proxy_ports(false)
+                .into_iter()
+                .next()
+                .unwrap_or_else(ProxyRoute::direct)
+        };
+        if alt.url != route.url {
+            if let Ok(out2) = run_agy_cmd_with_proxy(&bin, &["update"], timeout, Some(&alt)) {
+                let c2 = format!("{}\n{}", out2.stdout, out2.stderr);
+                if !out2.timed_out && out2.exit_code == Some(0) {
+                    invalidate_agy_version_cache();
+                    return Ok((c2.trim().to_string(), alt.label()));
+                }
+            }
+        }
+    }
+    Err(if out.timed_out {
+        format!("`agy update` 执行超时（通道：{}）", route.label())
+    } else {
+        format!(
+            "`agy update` 退出码 {:?}（通道：{}）：{}",
+            out.exit_code,
+            route.label(),
+            combined.trim().chars().take(240).collect::<String>()
+        )
+    })
+}
+
+pub fn run_agy_install_setup(bin: &Path) -> bool {
+    run_agy_cmd_with_proxy(bin, &["install"], Duration::from_secs(15), None)
+        .map(|o| !o.timed_out && o.exit_code == Some(0))
+        .unwrap_or(false)
 }
 
 pub fn check_agy_login_status(timeout_sec: f64, bypass_cache: bool) -> Result<LoginInfo, AgyError> {
@@ -299,7 +429,30 @@ mod win_job {
     }
 }
 
-fn run_agy_cmd(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<CmdOutput, AgyError> {
+fn is_network_error_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("eof")
+        || low.contains("timeout")
+        || low.contains("timed out")
+        || low.contains("connection reset")
+        || low.contains("connection refused")
+        || low.contains("proxyconnect")
+        || low.contains("no such host")
+        || low.contains("dial tcp")
+        || low.contains("bad gateway")
+        || low.contains("service unavailable")
+        || low.contains("tls handshake")
+        || low.contains("wsarecv")
+        || low.contains("wsasend")
+        || low.contains("network is unreachable")
+}
+
+fn run_agy_cmd_with_proxy(
+    bin: &Path,
+    args: &[&str],
+    timeout: Duration,
+    proxy_route: Option<&ProxyRoute>,
+) -> Result<CmdOutput, AgyError> {
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .env(AGY_PROBE_ENV, "1")
@@ -307,6 +460,8 @@ fn run_agy_cmd(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<CmdOut
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    apply_proxy_env_to_cmd(&mut cmd, proxy_route);
 
     #[cfg(windows)]
     {
@@ -375,6 +530,37 @@ fn run_agy_cmd(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<CmdOut
         stdout,
         stderr,
     })
+}
+
+fn run_agy_cmd_resilient(
+    bin: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<CmdOutput, AgyError> {
+    let primary = resolve_live_proxy_for_cli();
+    let out = run_agy_cmd_with_proxy(bin, args, timeout, primary.as_ref())?;
+    let combined = format!("{}\n{}", out.stdout, out.stderr);
+    let looks_net_err = out.timed_out
+        || (out.exit_code != Some(0) && is_network_error_text(&combined));
+    if !looks_net_err {
+        return Ok(out);
+    }
+    let fallback = match primary {
+        Some(ref p) if p.url.is_some() => Some(ProxyRoute::direct()),
+        _ => probe_local_proxy_ports(false).into_iter().next(),
+    };
+    if let Some(ref fb) = fallback {
+        if let Ok(out2) = run_agy_cmd_with_proxy(bin, args, timeout, Some(fb)) {
+            if !out2.timed_out && out2.exit_code == Some(0) {
+                return Ok(out2);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn run_agy_cmd(bin: &PathBuf, args: &[&str], timeout: Duration) -> Result<CmdOutput, AgyError> {
+    run_agy_cmd_resilient(bin, args, timeout)
 }
 
 fn email_re() -> &'static Regex {
@@ -862,6 +1048,17 @@ pub fn fetch_agy_status_with_known_login(
     } else {
         fetch_mutex().lock().unwrap_or_else(|e| e.into_inner())
     };
+    let _proc_guard = if nonblocking_skip {
+        match try_agy_fetch_lock() {
+            Some(g) => g,
+            None => return Err(AgyError::Busy("已有其他进程正在执行 agy usage 同步".into())),
+        }
+    } else {
+        match wait_agy_fetch_lock(timeout_sec.clamp(6.0, 20.0)) {
+            Some(g) => g,
+            None => return Err(AgyError::Busy("等待跨进程 agy usage 同步锁超时".into())),
+        }
+    };
 
     let now = now_epoch();
     if let Some(li) = known_login {
@@ -896,11 +1093,6 @@ pub fn fetch_agy_status_with_known_login(
     parse_agy_usage(&usage_json, login_ok.as_ref(), now)
 }
 
-#[allow(dead_code)]
-pub fn fetch_agy_status(timeout_sec: f64, nonblocking_skip: bool) -> Result<Value, AgyError> {
-    fetch_agy_status_with_known_login(timeout_sec, nonblocking_skip, None)
-}
-
 pub fn probe_agy_quota(timeout_sec: f64) -> Value {
     if is_inside_agy_probe() {
         return json!({"connected": false, "source": "agy_cli", "error": "nested agy probe skipped"});
@@ -913,6 +1105,7 @@ pub fn probe_agy_quota(timeout_sec: f64) -> Value {
         });
     };
     let _guard = fetch_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _proc_guard = wait_agy_fetch_lock(timeout_sec.clamp(6.0, 20.0));
     let now = now_epoch();
     let (login_res, usage_res) = fetch_raw_pair(&bin, timeout_sec);
 

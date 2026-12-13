@@ -26,8 +26,16 @@ pub const MIN_STOP_COOLDOWN_SEC: i64 = 60;
 pub const MAX_STOP_COOLDOWN_SEC: i64 = 1800;
 pub const PANEL_OPEN_COOLDOWN_SEC: f64 = 60.0;
 pub const LOW_QUOTA_THRESHOLD: f64 = 0.25;
+pub const LOW_WEEKLY_THRESHOLD: f64 = 0.15;
 pub const LOW_QUOTA_STOP_COOLDOWN_SEC: f64 = 60.0;
 pub const LOGIN_SENTINEL_CACHE_SEC: f64 = 8.0;
+pub const ACTIVE_TRANSCRIPT_WINDOW_SEC: f64 = 90.0;
+pub const ACTIVE_CONV_STALE_SEC: f64 = 600.0;
+pub const RESET_CROSSING_GRACE_SEC: f64 = 15.0;
+pub const RESET_CROSSING_WINDOW_SEC: f64 = 600.0;
+pub const RESET_CROSSING_RETRY_COOLDOWN_SEC: f64 = 120.0;
+pub const WORKER_HEARTBEAT_SEC: u64 = 15;
+pub const HUD_FALLBACK_STAGGER_SEC: f64 = 5.0;
 
 pub const PROMO_PRICING_CUTOFF_DATE: &str = "2026-12-01";
 
@@ -126,7 +134,9 @@ pub fn default_config() -> Value {
         "hud_offset_top": 5,
         "hud_ctx_scale": "500k",
         "hud_side_follow": true,
-        "hud_pill_items": ["q5", "q1", "ctx", "tps", "io"]
+        "hud_pill_items": ["q5", "q1", "ctx", "tps", "io"],
+        "auto_update_agy_cli": true,
+        "proxy_url": ""
     })
 }
 

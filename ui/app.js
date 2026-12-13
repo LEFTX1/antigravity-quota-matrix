@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "3.3.0";
+  const APP_VERSION = "3.4.0";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -38,6 +38,15 @@
     updateInfo: null,
     updateNotice: "",
     updateErr: "",
+    agyUpdateChecking: false,
+    agyUpdateApplying: false,
+    agyUpdateInfo: null,
+    agyUpdateNotice: "",
+    agyUpdateErr: "",
+    agyCopiedUntil: 0,
+    proxyInputDraft: "",
+    proxyDirty: false,
+    proxySaving: false,
     resetModalOpen: false,
     resetLoading: false,
     resetPropagating: false,
@@ -1198,6 +1207,16 @@
     if (Number(cfg.cache_ttl_sec) >= 300 && Number(cfg.cache_ttl_sec) <= 3600) {
       S.cacheTtlSec = Number(cfg.cache_ttl_sec);
     }
+    if (!S.proxyDirty && typeof cfg.proxy_url === "string") {
+      S.proxyInputDraft = cfg.proxy_url;
+    }
+    if (snap?.agy_cli && typeof snap.agy_cli === "object") {
+      const prev = S.agyUpdateInfo || {};
+      const next = snap.agy_cli;
+      if (!prev.checked_at_ms || (next.checked_at_ms && next.checked_at_ms >= prev.checked_at_ms) || next.current_version !== prev.current_version) {
+        S.agyUpdateInfo = { ...prev, ...next };
+      }
+    }
     const acctEmails = new Set((snap?.accounts || []).map((a) => a.email));
     if (S.timelineScope !== "all" && S.timelineScope !== "__unattributed__" && acctEmails.size && !acctEmails.has(S.timelineScope)) {
       S.timelineScope = "all";
@@ -1513,16 +1532,25 @@
     const curTheme = resolvedTheme();
     const synced = !S.busy && Date.now() < S.syncOkUntil;
     const upd = S.updateInfo;
-    const hasNew = Boolean(upd?.has_update && !upd?.restart_required);
+    const agyUpd = S.agyUpdateInfo || snap.agy_cli || null;
+    const hasPlugNew = Boolean(upd?.has_update && !upd?.restart_required);
+    const hasAgyNew = Boolean(agyUpd?.has_update);
+    const hasNew = hasPlugNew || hasAgyNew;
     const restartReq = Boolean(upd?.restart_required);
     const updCur = upd?.current_version || APP_VERSION;
     const updLatest = upd?.latest_version || updCur;
+    const agyCur = agyUpd?.current_version || "";
+    const agyLatest = agyUpd?.latest_version || agyCur;
     const updBtnCls = hasNew ? "upd-btn has-new" : restartReq ? "icon-only upd-btn has-restart" : "icon-only upd-btn";
-    const updTip = hasNew
-      ? `发现新版本 v${updLatest}（当前 v${updCur}）· 点击查看`
-      : restartReq
-        ? `已更新至 v${updLatest} · 请重载插件或重启 Antigravity 生效`
-        : `检查更新 · 当前 v${updCur}`;
+    const updTip = hasPlugNew && hasAgyNew
+      ? `发现插件 v${updLatest} 与 agy CLI v${agyLatest} 更新 · 点击一键升级`
+      : hasAgyNew
+        ? (agyUpd?.installed ? `发现 agy CLI 新版 v${agyLatest}（当前 v${agyCur}）· 点击一键更新` : "未检测到官方 agy CLI · 点击一键安装")
+        : hasPlugNew
+          ? `发现插件新版本 v${updLatest}（当前 v${updCur}）· 点击查看`
+          : restartReq
+            ? `已更新至 v${updLatest} · 请重载插件或重启 Antigravity 生效`
+            : `检查更新 · 插件 v${updCur}${agyCur ? ` · agy v${agyCur}` : ""}`;
     const updInner = hasNew
       ? `${ico("update", 12)}<span class="new-badge">NEW</span>`
       : restartReq
@@ -1592,9 +1620,17 @@
     if (!S.settingsOpen) return "";
     const cfg = snap.config || {};
     const upd = S.updateInfo;
-    const hasNew = Boolean(upd?.has_update && !upd?.restart_required);
+    const agyUpd = S.agyUpdateInfo || snap.agy_cli || null;
+    const hasPlugNew = Boolean(upd?.has_update && !upd?.restart_required);
+    const hasAgyNew = Boolean(agyUpd?.has_update);
+    const hasNew = hasPlugNew || hasAgyNew;
     const curVer = upd?.current_version || APP_VERSION;
     const latestVer = upd?.latest_version || curVer;
+    const agyCurVer = agyUpd?.current_version || "";
+    const agyLatestVer = agyUpd?.latest_version || agyCurVer;
+    const curAutoUpdCli = cfg.auto_update_agy_cli !== false;
+    const curProxyVal = S.proxyDirty ? S.proxyInputDraft : String(cfg.proxy_url || "");
+    const curRouteHint = agyUpd?.proxy_route || upd?.proxy_route || "自动探测";
     const curPrice = cfg.pricing_mode || S.pricingMode || "auto";
     const curTtl = Number(cfg.cache_ttl_sec || S.cacheTtlSec || 3600);
     const curCtxScale = cfg.hud_ctx_scale === "1m" ? "1m" : "500k";
@@ -1606,7 +1642,7 @@
         <div class="settings-row">
           <span class="settings-label">上次同步：${snap.last_poll_ms ? fmtAgo(snap.last_poll_ms) : "待同步"}</span>
           <div class="settings-controls">
-            <div class="seg" data-seg-group="settings-poll" title="对话结束 Stop Hook 冷却间隔（0=仅手动，切号或强刷立即可达，无后台常驻轮询）">
+            <div class="seg" data-seg-group="settings-poll" title="自动同步间隔：任务运行中按此间隔轮询并在对话结束/到点回血时校准（低余量或周限<15%自动缩至1m，0=仅手动，空闲零空转）">
               ${[0, 60, 180, 300].map((s) => `<button type="button" class="${Number(cfg.poll_interval ?? 180) === s ? "active" : ""}" data-poll-set="${s}">${s === 0 ? "仅手动" : `${s / 60}m`}</button>`).join("")}
             </div>
             <div class="seg" data-seg-group="settings-sort" title="卡片排序方式（在线账号始终置顶）">
@@ -1651,9 +1687,22 @@
           </div>
         </div>
         <div class="settings-row settings-divider">
+          <span class="settings-label" title="自动穿透系统代理/环境变量/本机 Clash/v2rayN/TUN；填自定义代理可覆盖自动探测">网络代理与 CLI 自愈 · ${esc(curRouteHint)}</span>
+          <div class="settings-proxy-group">
+            <button type="button" role="switch" aria-checked="${curAutoUpdCli}" class="qm-switch-btn ${curAutoUpdCli ? "active" : ""}" data-auto-update-agy="1" title="当桌面端升级导致旧版 agy CLI 无法同步登录态时，自动静默升级 agy CLI 并重连">
+              <span>失步自愈更新</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
+            <input type="text" class="proxy-input" id="settings-proxy-input" name="proxy_url" maxlength="256" placeholder="代理留空自动探测 (如 127.0.0.1:7897)" value="${esc(curProxyVal)}"/>
+            <button type="button" class="btn sm" id="btn-proxy-save" ${S.proxySaving ? "disabled" : ""}>${S.proxySaving ? "保存中" : "应用"}</button>
+          </div>
+        </div>
+        <div class="settings-row settings-divider">
           <span class="settings-ver-meta">
-            <span>当前版本 v${esc(curVer)}</span>
-            ${hasNew ? `<span class="new-badge">NEW</span><span>发现 v${esc(latestVer)}</span>` : ""}
+            <span>插件 v${esc(curVer)}</span>
+            ${hasPlugNew ? `<span class="new-badge">NEW</span><span>v${esc(latestVer)}</span>` : ""}
+            <span>· agy ${agyCurVer ? `v${esc(agyCurVer)}` : (agyUpd?.installed === false ? "未安装" : "待检")}</span>
+            ${hasAgyNew && agyLatestVer ? `<span class="new-badge">NEW</span><span>v${esc(agyLatestVer)}</span>` : ""}
           </span>
           <button type="button" class="btn sm ${hasNew ? "upd-btn has-new" : ""}" id="btn-settings-update">
             ${ico("update", 12)}
@@ -1822,14 +1871,14 @@
         let weight = 1.0;
         if (weekHasNonTodayEvents) {
           if (isCompact) {
-            weight = 0.56;
+            weight = 0.66;
           } else if (dy.d === 0) {
-            weight = evCount > 0 ? 1.72 : 1.12;
+            weight = evCount > 0 ? 1.68 : 1.08;
           } else {
-            weight = evCount >= 2 ? 1.92 : 1.66;
+            weight = evCount >= 2 ? 1.84 : 1.58;
           }
         } else {
-          weight = dy.d === 0 ? 1.24 : 0.96;
+          weight = dy.d === 0 ? 1.42 : 0.93;
         }
         return { dy, evCount, isCompact, weight };
       });
@@ -1851,9 +1900,6 @@
       });
 
       const colTrackCss = colMeta.map((m) => `minmax(0, ${m.weight}fr)`).join(" ");
-      const compactCnt = colMeta.filter((m) => m.isCompact).length;
-      const expandedCnt = colMeta.length - compactCnt;
-      const minInnerPx = Math.max(520, Math.round(compactCnt * 54 + expandedCnt * 138));
 
       // Smooth cubic-Bezier area fill under week's trajectory
       let areaPathSvg = "";
@@ -1942,6 +1988,8 @@
       const hasAnyWeekEvents = nodes.some((nd) => nd.evCount > 0);
       const tilesHtml = nodes.map((nd) => {
         const events = [...nd.unlocks, ...nd.refreshes];
+        const qClsSlot = nd.dotCls === "cool" ? "warn" : nd.dotCls;
+        const slotHeadHtml = `<div class="avail-slot-hd"><span class="avail-slot-day${nd.d === 0 ? " is-today" : ""}">${esc(nd.rel)}</span><span class="avail-slot-md">${esc(nd.md)} ${esc(nd.wk)}</span><span class="avail-slot-cnt avail-qtxt ${qClsSlot}">${nd.availCount}/${total}</span></div>`;
         if (events.length === 0) {
           if (nd.d === 0 && !hasAnyWeekEvents) {
             const coolCnt = coolItems.length;
@@ -1949,6 +1997,7 @@
             return `
               <div class="avail-day-slot is-today-slot">
                 <div class="avail-day-tile is-slim is-today-summary ${nd.heatCls}" data-tip="${esc(dayTooltip(nd))}">
+                  ${slotHeadHtml}
                   <div class="avail-today-pills">
                     <span class="avail-tpill ok"><i class="avail-tstat-dot ok"></i>${usableItems.length} 可用</span>
                     ${coolCnt > 0 ? `<span class="avail-tpill warn"><i class="avail-tstat-dot warn"></i>${coolCnt} 冷却</span>` : ""}
@@ -1977,8 +2026,10 @@
               : `${evItem.name} · ${nd.rel}（${nd.md} ${nd.wk} ${evItem.hm}）1w 周额刷新`;
           return `
             <div class="avail-ev-chip ${evCls}" data-tip="${esc(evTip)}">
-              <span class="avail-ev-kind ${kindCls}">${kindTag}</span>
-              <span class="avail-ev-hm">${esc(evItem.hm)}</span>
+              <div class="avail-ev-meta">
+                <span class="avail-ev-kind ${kindCls}">${kindTag}</span>
+                <span class="avail-ev-hm">${esc(evItem.hm)}</span>
+              </div>
               <span class="avail-ev-who">${esc(evItem.name)}</span>
             </div>`;
         }).join("");
@@ -1986,6 +2037,7 @@
         return `
           <div class="avail-day-slot">
             <div class="avail-day-tile is-slim ${nd.heatCls} ${nd.d === 0 ? "is-today" : ""} ${nd.unlocks.length ? "has-unlock" : ""}" data-tip="${esc(dayTooltip(nd))}">
+              ${slotHeadHtml}
               <div class="avail-tile-events">${chipsHtml}</div>
             </div>
           </div>`;
@@ -2001,7 +2053,7 @@
         <div class="avail-week-block">
           ${wkCaption}
           <div class="avail-week-scroll">
-            <div class="avail-week-inner" style="--avail-cols:${colTrackCss};min-width:${minInnerPx}px">
+            <div class="avail-week-inner" style="--avail-cols:${colTrackCss}">
               <div class="avail-curve-stage">
                 ${curveSvg}
                 <div class="avail-curve-nodes">${curveNodesHtml}</div>
@@ -2902,25 +2954,6 @@
     return s.slice(0, Math.max(2, maxLen - 1)) + "…";
   }
 
-  function relaxVerticalLabels(items, minGap, minY, maxY) {
-    if (!items.length) return [];
-    const list = items.map((it) => ({ ...it, ry: Math.max(minY, Math.min(maxY, it.idealY)) }));
-    list.sort((a, b) => a.ry - b.ry);
-    for (let i = 1; i < list.length; i += 1) {
-      if (list[i].ry < list[i - 1].ry + minGap) {
-        list[i].ry = list[i - 1].ry + minGap;
-      }
-    }
-    const overflow = list[list.length - 1].ry - maxY;
-    if (overflow > 0) {
-      list[list.length - 1].ry = maxY;
-      for (let i = list.length - 2; i >= 0; i -= 1) {
-        list[i].ry = Math.max(minY, Math.min(list[i].ry, list[i + 1].ry - minGap));
-      }
-    }
-    return list;
-  }
-
   function slicePointX(curveNodes, k, frac, pL, xKey = "cx") {
     if (!curveNodes.length) return pL;
     const f = Math.max(0, Math.min(1, Number(frac ?? 1)));
@@ -3145,27 +3178,6 @@
     }
 
     return { batonSpans, handoffs, legs, activeLegs, slices };
-  }
-
-  function renderSubpathFromSegments(pts, segs, s0, s1) {
-    if (s0 < 0 || s1 >= segs.length || s0 > s1) return "";
-    const cmds = [];
-    for (let i = s0; i <= s1; i += 1) {
-      const s = segs[i];
-      cmds.push(`C ${s.c1x.toFixed(1)},${s.c1y.toFixed(1)} ${s.c2x.toFixed(1)},${s.c2y.toFixed(1)} ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
-    }
-    return `M ${pts[s0].x.toFixed(1)},${pts[s0].y.toFixed(1)} ${cmds.join(" ")}`;
-  }
-
-  function renderSubareaFromSegments(pts, segs, s0, s1, baseY) {
-    if (s0 < 0 || s1 >= segs.length || s0 > s1) return "";
-    const cmds = [];
-    for (let i = s0; i <= s1; i += 1) {
-      const s = segs[i];
-      cmds.push(`C ${s.c1x.toFixed(1)},${s.c1y.toFixed(1)} ${s.c2x.toFixed(1)},${s.c2y.toFixed(1)} ${s.x.toFixed(1)},${s.y.toFixed(1)}`);
-    }
-    const endX = pts[s1 + 1].x.toFixed(1);
-    return `M ${pts[s0].x.toFixed(1)},${baseY.toFixed(1)} L ${pts[s0].x.toFixed(1)},${pts[s0].y.toFixed(1)} ${cmds.join(" ")} L ${endX},${baseY.toFixed(1)} Z`;
   }
 
   function renderBatonStripHtml(curveNodes, batonSpans, handoffs, pL, pR, W, xKey = "cx", minY = 5) {
@@ -5021,7 +5033,7 @@
           <div class="rst-probe-cell" title="基于官方命令行实测结果自动对齐历史 Reset 公告">
             <span class="rst-probe-k">合规模式</span>
             <span class="rst-probe-v">100% 官方 CLI</span>
-            <span class="rst-probe-s">零私有接口 · 零后台轮询</span>
+            <span class="rst-probe-s">零私有接口 · 仅活跃按需同步</span>
           </div>
         </div>`
         : `
@@ -5141,8 +5153,18 @@
     return cmds.windows || cmds.agy || `irm ${DEFAULT_REPO_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/scripts/install.ps1 | iex`;
   }
 
+  function agyInstallCmd(agyInfo) {
+    const isWin = /win/i.test(String(navigator?.platform || navigator?.userAgent || ""));
+    const cmds = agyInfo?.commands || {};
+    if (agyInfo?.installed) return cmds.update || "agy update";
+    if (isWin && cmds.windows) return cmds.windows;
+    if (!isWin && cmds.unix) return cmds.unix;
+    return cmds.update || "agy update";
+  }
+
   function renderUpdateModalHtml() {
     const info = S.updateInfo || {};
+    const agy = S.agyUpdateInfo || S.snap?.agy_cli || {};
     const curVer = info.current_version || APP_VERSION;
     const latestVer = info.latest_version || curVer;
     const hasNew = Boolean(info.has_update && !info.restart_required);
@@ -5163,38 +5185,100 @@
       statusPill = `<span class="upd-ver-chain"><span class="upd-ver-chip">v${esc(curVer)}</span><span>→</span><span class="upd-ver-chip is-new">v${esc(latestVer)}</span><span class="new-badge">NEW</span></span>`;
     }
 
+    const agyInstalled = agy.installed !== false;
+    const agyCur = agy.current_version || "";
+    const agyLatest = agy.latest_version || agyCur;
+    const agyHasNew = Boolean(agy.has_update);
+    const agyCheckedAt = agy.checked_at_ms ? fmtAgo(agy.checked_at_ms) : (S.agyUpdateChecking ? "检查中…" : "尚未检查");
+    const agyRoute = agy.proxy_route || info.proxy_route || "自动探测";
+    const agyCmdText = agyInstallCmd(agy);
+    const agyErrText = S.agyUpdateErr || (agy.ok === false ? (agy.error || "无法拉取官方 agy 清单") : "");
+    const agyNotesHtml = agy.release_notes
+      ? renderReleaseNotesHtml(agy.release_notes, "https://antigravity.google/docs/changelog")
+      : "";
+
+    let agyPill = agyCur
+      ? `<span class="upd-ver-chip is-ok">已是最新 v${esc(agyCur)}</span>`
+      : `<span class="upd-ver-chip">待检测</span>`;
+    if (S.agyUpdateChecking) {
+      agyPill = `<span class="upd-ver-chip">正在检查官方源…</span>`;
+    } else if (!agyInstalled) {
+      agyPill = `<span class="upd-ver-chip is-warn">未安装${agyLatest ? ` · 最新 v${esc(agyLatest)}` : ""}</span>`;
+    } else if (agyHasNew && agyLatest) {
+      agyPill = `<span class="upd-ver-chain"><span class="upd-ver-chip">v${esc(agyCur || "?")}</span><span>→</span><span class="upd-ver-chip is-new">v${esc(agyLatest)}</span><span class="new-badge">NEW</span></span>`;
+    }
+
     const isCopied = Date.now() < S.updCopiedUntil;
+    const isAgyCopied = Date.now() < S.agyCopiedUntil;
+    const proxyDraft = S.proxyDirty ? S.proxyInputDraft : String(S.snap?.config?.proxy_url || "");
+
+    const agySectionHtml = `
+      <div class="upd-section ${agyHasNew ? "is-highlight" : ""}">
+        <div class="upd-ver-row">
+          <span style="font-size:12px;font-weight:700;color:var(--fg)">官方 Antigravity CLI (agy)</span>
+          ${agyPill}
+        </div>
+        <div class="upd-meta">
+          <span>上次检查：${esc(agyCheckedAt)}</span>
+          <span>网络通道：${esc(agyRoute)}</span>
+        </div>
+        ${agyNotesHtml ? `<div class="upd-notes">${agyNotesHtml}</div>` : ""}
+        ${S.agyUpdateNotice ? `<div class="upd-notice">${esc(S.agyUpdateNotice)}</div>` : ""}
+        ${agyErrText ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(agyErrText)}</span></span></div>` : ""}
+        <div class="upd-cmd" title="终端备用更新命令">
+          <code>${esc(agyCmdText)}</code>
+          <button type="button" class="btn sm icon-only ${isAgyCopied ? "is-copied" : ""}" id="btn-agy-copy" aria-label="${isAgyCopied ? "已复制命令" : "复制 agy 更新命令"}" title="${isAgyCopied ? "已复制" : "复制 agy 更新命令"}">
+            <span class="qm-ico-wrap" data-ico-key="agy-copy" data-ico-state="${isAgyCopied ? "ok" : "idle"}">${isAgyCopied ? ico("check", 12) : ico("copy", 12)}</span>
+          </button>
+        </div>
+        <div class="upd-section-actions">
+          <button type="button" class="btn sm ${S.agyUpdateChecking ? "spinning" : ""}" id="btn-agy-check" ${S.agyUpdateChecking || S.agyUpdateApplying ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.agyUpdateChecking ? "抓取中" : "检查 CLI"}</span></button>
+          <button type="button" class="btn sm ${agyHasNew ? "accent-cta" : ""}" id="btn-agy-apply" ${S.agyUpdateApplying || S.agyUpdateChecking ? "disabled" : ""}>${ico("update", 12)}<span>${S.agyUpdateApplying ? "下载校验中…" : (!agyInstalled ? "一键安装 agy" : agyHasNew ? "一键更新 agy" : "重新校验/更新")}</span></button>
+        </div>
+      </div>`;
+
+    const pluginSectionHtml = `
+      <div class="upd-section ${hasNew ? "is-highlight" : ""}">
+        <div class="upd-ver-row">
+          <span style="font-size:12px;font-weight:700;color:var(--fg)">额度监控插件 (quota-matrix)</span>
+          ${statusPill}
+        </div>
+        <div class="upd-meta">
+          <span>上次检查：${esc(checkedAt)}</span>
+          <span>方式：${info.install_mode === "git" ? "Git 仓库" : "插件目录"}</span>
+        </div>
+        ${notesHtml ? `<div class="upd-notes">${notesHtml}</div>` : ""}
+        ${(S.updateNotice || restartReq) ? `<div class="upd-notice">${esc(S.updateNotice || `已更新至 v${latestVer}（本地账号数据已保留），请在 Customizations > Installed 中重载插件或重启客户端生效。`)}</div>` : ""}
+        ${errText ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(errText)}</span></span></div>` : ""}
+        <div class="upd-cmd" title="终端一键安装/覆盖命令（保留本地数据）">
+          <code>${esc(cmdText)}</code>
+          <button type="button" class="btn sm icon-only ${isCopied ? "is-copied" : ""}" id="btn-upd-copy" aria-label="${isCopied ? "已复制命令" : "复制更新命令"}" title="${isCopied ? "已复制" : "复制更新命令"}">
+            <span class="qm-ico-wrap" data-ico-key="upd-copy" data-ico-state="${isCopied ? "ok" : "idle"}">${isCopied ? ico("check", 12) : ico("copy", 12)}</span>
+          </button>
+        </div>
+        <div class="upd-section-actions">
+          <button type="button" class="btn sm" id="btn-upd-repo" title="在浏览器打开 GitHub 仓库">${ico("external", 12)}<span>GitHub</span></button>
+          <button type="button" class="btn sm ${S.updateChecking ? "spinning" : ""}" id="btn-upd-check" ${S.updateChecking || S.updateApplying ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.updateChecking ? "检查中" : "检查全部"}</span></button>
+          ${hasNew ? `<button type="button" class="btn sm accent-cta" id="btn-upd-apply" ${S.updateApplying || S.updateChecking ? "disabled" : ""}>${ico("update", 12)}<span>${S.updateApplying ? "更新中…" : "一键更新插件"}</span></button>` : ""}
+        </div>
+      </div>`;
+
+    const orderedSections = agyHasNew && !hasNew
+      ? `${agySectionHtml}${pluginSectionHtml}`
+      : `${pluginSectionHtml}${agySectionHtml}`;
 
     return `
       <div class="modal-backdrop" id="modal-backdrop">
-        <div class="modal-dialog upd-dialog" role="dialog" aria-modal="true" aria-label="插件版本与更新">
+        <div class="modal-dialog upd-dialog" role="dialog" aria-modal="true" aria-label="插件与 agy CLI 更新">
           <div class="modal-head">
-            <span class="modal-title">插件更新</span>
+            <span class="modal-title">版本与更新</span>
             <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close" aria-label="关闭弹窗">✕</button>
           </div>
-          <div class="upd-hero">
-            <div class="upd-ver-row">
-              <span style="font-size:12px;font-weight:700;color:var(--fg)">额度监控 (quota-matrix)</span>
-              ${statusPill}
-            </div>
-            <div class="upd-meta">
-              <span>上次检查：${esc(checkedAt)}</span>
-              <span>方式：${info.install_mode === "git" ? "Git 仓库" : "插件目录"}</span>
-            </div>
-          </div>
-          ${notesHtml ? `<div class="upd-notes">${notesHtml}</div>` : ""}
-          ${(S.updateNotice || restartReq) ? `<div class="upd-notice">${esc(S.updateNotice || `已更新至 v${latestVer}（本地账号数据已保留），请在 Customizations > Installed 中重载插件或重启客户端生效。`)}</div>` : ""}
-          ${errText ? `<div class="banner">${ico("alert", 13)}<span>${esc(errText)}</span></div>` : ""}
-          <div class="upd-cmd" title="终端一键安装/覆盖命令（保留本地数据）">
-            <code>${esc(cmdText)}</code>
-            <button type="button" class="btn sm icon-only ${isCopied ? "is-copied" : ""}" id="btn-upd-copy" aria-label="${isCopied ? "已复制命令" : "复制更新命令"}" title="${isCopied ? "已复制" : "复制更新命令"}">
-              <span class="qm-ico-wrap" data-ico-key="upd-copy" data-ico-state="${isCopied ? "ok" : "idle"}">${isCopied ? ico("check", 12) : ico("copy", 12)}</span>
-            </button>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn sm" id="btn-upd-repo" title="在浏览器打开 GitHub 仓库">${ico("external", 12)}<span>GitHub</span></button>
-            <button type="button" class="btn sm ${S.updateChecking ? "spinning" : ""}" id="btn-upd-check" ${S.updateChecking || S.updateApplying ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.updateChecking ? "检查中" : "检查更新"}</span></button>
-            ${hasNew ? `<button type="button" class="btn sm accent-cta" id="btn-upd-apply" ${S.updateApplying || S.updateChecking ? "disabled" : ""}>${ico("update", 12)}<span>${S.updateApplying ? "更新中…" : "一键更新"}</span></button>` : ""}
+          ${orderedSections}
+          <div class="upd-proxy-bar" title="自动识别系统代理/Clash/v2rayN/直连TUN；如被墙失败可在此手动指定代理地址">
+            <span class="upd-proxy-lbl">代理覆盖</span>
+            <input type="text" class="proxy-input" id="upd-proxy-input" name="upd_proxy_url" maxlength="256" placeholder="留空自动探测系统/Clash/v2rayN代理" value="${esc(proxyDraft)}"/>
+            <button type="button" class="btn sm" id="btn-upd-proxy-save" ${S.proxySaving ? "disabled" : ""}>${S.proxySaving ? "保存中" : "应用并重试"}</button>
           </div>
         </div>
       </div>`;
@@ -5363,12 +5447,29 @@
          ${renderTimelineSection(snap, sorted, now, pmap)}
          ${renderAccountGridWithFold(sorted, now, pmap)}`;
 
+    const agyBannerInfo = S.agyUpdateInfo || snap.agy_cli || {};
+    const showAgyBannerAct = Boolean(
+      snap.error && !snap.connected && (
+        snap.status_state === "logged_out"
+        || snap.status_state === "offline"
+        || agyBannerInfo.has_update
+        || agyBannerInfo.installed === false
+      )
+    );
+    const agyBannerBtns = showAgyBannerAct
+      ? `<span class="banner-actions">
+           ${(agyBannerInfo.has_update || agyBannerInfo.installed === false)
+             ? `<button type="button" class="btn sm accent-cta" id="btn-banner-agy-update" ${S.agyUpdateApplying ? "disabled" : ""}>${ico("update", 12)}<span>${S.agyUpdateApplying ? "更新中…" : (agyBannerInfo.installed === false ? "一键安装 agy CLI" : `一键更新 agy${agyBannerInfo.latest_version ? ` v${esc(agyBannerInfo.latest_version)}` : ""}`)}</span></button>`
+             : `<button type="button" class="btn sm" id="btn-banner-agy-check" ${S.agyUpdateChecking ? "disabled" : ""}>${ico("update", 12)}<span>检查 agy 更新</span></button>`}
+         </span>`
+      : "";
+
     root.innerHTML = `
       <div class="shell">
         ${renderTopbar(snap, pmap)}
         ${renderSettingsPopover(snap)}
-        ${snap.error && !snap.connected ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}">${ico("alert", 13)}<span>${esc(maskText(snap.error, pmap))}</span></div>` : ""}
-        ${S.err ? `<div class="banner">${ico("alert", 13)}<span>${esc(maskText(S.err, pmap))}</span></div>` : ""}
+        ${snap.error && !snap.connected ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(snap.error, pmap))}</span></span>${agyBannerBtns}</div>` : ""}
+        ${S.err ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(S.err, pmap))}</span></span></div>` : ""}
         ${mainBody}
       </div>
       <div id="ag-toast" class="ag-toast" role="status" aria-live="polite"></div>`;
@@ -5532,6 +5633,14 @@
       if (sc && sc.current_version) {
         S.updateInfo = sc;
         S.updateErr = (!silent && sc.ok === false) ? (sc.error || "检查更新失败") : "";
+        if (sc.agy_cli && typeof sc.agy_cli === "object") {
+          S.agyUpdateInfo = sc.agy_cli;
+          if (!silent && sc.agy_cli.ok === false) {
+            S.agyUpdateErr = sc.agy_cli.error || "";
+          } else if (sc.agy_cli.ok) {
+            S.agyUpdateErr = "";
+          }
+        }
       }
     } catch (e) {
       if (!silent) S.updateErr = formatUpdateToolError(e);
@@ -5543,6 +5652,87 @@
         const updBtn = document.getElementById("btn-update");
         if (updBtn && S.snap) render();
       }
+    }
+  }
+
+  async function checkAgyCliUpdate(force = true, silent = false) {
+    if (S.agyUpdateChecking) return;
+    S.agyUpdateChecking = true;
+    if (!silent) {
+      S.agyUpdateErr = "";
+      S.agyUpdateNotice = "";
+      renderModals();
+    }
+    try {
+      const res = await app.callServerTool({ name: "check_agy_cli_update", arguments: { force: Boolean(force) } });
+      const sc = res?.structuredContent;
+      if (sc) {
+        S.agyUpdateInfo = sc;
+        S.agyUpdateErr = (!silent && sc.ok === false) ? (sc.error || "检查 agy CLI 更新失败") : "";
+      }
+    } catch (e) {
+      if (!silent) S.agyUpdateErr = formatUpdateToolError(e);
+    } finally {
+      S.agyUpdateChecking = false;
+      if (!anyModalOpen()) render();
+      else {
+        renderModals();
+        if (S.snap) render();
+      }
+    }
+  }
+
+  async function applyAgyCliUpdateNow() {
+    if (S.agyUpdateApplying) return;
+    S.agyUpdateApplying = true;
+    S.agyUpdateErr = "";
+    S.agyUpdateNotice = "";
+    render();
+    try {
+      const res = await app.callServerTool({ name: "apply_agy_cli_update", arguments: {} });
+      const sc = res?.structuredContent;
+      if (res?.isError || !sc?.ok) {
+        S.agyUpdateErr = sc?.error || res?.content?.[0]?.text || "agy CLI 更新失败，请检查代理或使用备用命令";
+        showToast("agy CLI 更新失败，请查看详情");
+      } else {
+        S.agyUpdateInfo = { ...(S.agyUpdateInfo || {}), ...sc, has_update: false };
+        S.agyUpdateNotice = sc.message || `官方 agy CLI 已更新至 v${sc.updated_version || ""}`;
+        if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+        showToast(sc.snapshot?.connected ? `agy 已更新至 v${sc.updated_version || ""} 并恢复同步` : `agy CLI 已更新至 v${sc.updated_version || ""}`);
+      }
+    } catch (e) {
+      S.agyUpdateErr = formatUpdateToolError(e);
+    } finally {
+      S.agyUpdateApplying = false;
+      render();
+    }
+  }
+
+  async function saveProxyConfig(rawVal, recheckAfter = false) {
+    if (S.proxySaving) return;
+    const clean = String(rawVal || "").trim();
+    S.proxySaving = true;
+    S.proxyInputDraft = clean;
+    S.proxyDirty = true;
+    render();
+    try {
+      const ok = await callTool("set_quota_config", { proxy_url: clean });
+      if (ok) {
+        const saved = String(S.snap?.config?.proxy_url || "");
+        S.proxyInputDraft = saved;
+        S.proxyDirty = false;
+        if (clean && !saved) {
+          showToast("代理格式无效（示例：127.0.0.1:7897 或 socks5://127.0.0.1:10808）");
+        } else {
+          showToast(saved ? `已应用代理 ${saved}` : "已切换为自动探测系统/本地代理");
+        }
+        if (recheckAfter) {
+          await checkPluginUpdate(true, false);
+        }
+      }
+    } finally {
+      S.proxySaving = false;
+      render();
     }
   }
 
@@ -5717,7 +5907,7 @@
           S.lastDigest = dg;
           S.snap = sc;
           syncPrefsFromSnap(sc);
-          if (!anyModalOpen()) render();
+          if (!anyModalOpen() && document.activeElement?.id !== "settings-proxy-input") render();
         }
         if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
           fetchTimeline(Boolean(S.timelineData));
@@ -5873,10 +6063,34 @@
       QMMotion.rememberTrigger(btn);
       S.updateModalOpen = true;
       S.updateErr = "";
+      S.agyUpdateErr = "";
       renderModals();
-      if (!S.updateInfo || !S.updateInfo.ok) {
+      if (!S.updateInfo || !S.updateInfo.ok || !S.agyUpdateInfo || !S.agyUpdateInfo.checked_at_ms) {
         checkPluginUpdate(true, false);
       }
+      return;
+    }
+    if (btn.id === "btn-banner-agy-update") {
+      await applyAgyCliUpdateNow();
+      return;
+    }
+    if (btn.id === "btn-banner-agy-check") {
+      QMMotion.rememberTrigger(btn);
+      S.updateModalOpen = true;
+      S.agyUpdateErr = "";
+      renderModals();
+      await checkAgyCliUpdate(true, false);
+      return;
+    }
+    if (btn.dataset.autoUpdateAgy) {
+      const nextAuto = !(S.snap?.config?.auto_update_agy_cli !== false);
+      await callTool("set_quota_config", { auto_update_agy_cli: nextAuto });
+      showToast(nextAuto ? "已开启 CLI 失步自动静默更新" : "已关闭 CLI 自动更新（改为手动提示）");
+      return;
+    }
+    if (btn.id === "btn-proxy-save") {
+      const inp = document.getElementById("settings-proxy-input");
+      await saveProxyConfig(inp ? inp.value : S.proxyInputDraft, false);
       return;
     }
     if (btn.id === "btn-hud-toggle") {
@@ -6096,7 +6310,7 @@
     if (btn.dataset.pollSet) {
       const sec = Number(btn.dataset.pollSet);
       await callTool("set_quota_config", { poll_interval: sec });
-      showToast(sec === 0 ? "已设为仅手动同步（关闭自动同步）" : `对话结束自动同步冷却设为 ${sec / 60}m`);
+      showToast(sec === 0 ? "已设为仅手动同步（关闭自动轮询）" : `活跃任务同步间隔设为 ${sec / 60}m`);
       return;
     }
     if (btn.dataset.calHorizon) {
@@ -6246,6 +6460,36 @@
       await applyPluginUpdateNow();
       return;
     }
+    if (btn?.id === "btn-agy-check") {
+      await checkAgyCliUpdate(true, false);
+      return;
+    }
+    if (btn?.id === "btn-agy-apply") {
+      await applyAgyCliUpdateNow();
+      return;
+    }
+    if (btn?.id === "btn-upd-proxy-save") {
+      const inp = document.getElementById("upd-proxy-input");
+      await saveProxyConfig(inp ? inp.value : S.proxyInputDraft, true);
+      return;
+    }
+    if (btn?.id === "btn-agy-copy") {
+      const cmd = agyInstallCmd(S.agyUpdateInfo || S.snap?.agy_cli);
+      try {
+        await navigator.clipboard.writeText(cmd);
+        S.agyCopiedUntil = Date.now() + 1700;
+        renderModals();
+        showToast("已复制 agy 更新命令到剪贴板");
+        setTimeout(() => {
+          S.agyCopiedUntil = 0;
+          if (S.updateModalOpen) renderModals();
+        }, 1750);
+      } catch {
+        S.agyUpdateErr = `请手动复制命令：${cmd}`;
+        renderModals();
+      }
+      return;
+    }
     if (btn?.id === "btn-upd-copy") {
       const cmd = updateInstallCmd(S.updateInfo);
       try {
@@ -6281,8 +6525,27 @@
     }
   });
 
+  root.addEventListener("input", (e) => {
+    if (e.target?.id === "settings-proxy-input") {
+      S.proxyInputDraft = e.target.value;
+      S.proxyDirty = true;
+    }
+  });
+
+  modalRoot.addEventListener("input", (e) => {
+    if (e.target?.id === "upd-proxy-input") {
+      S.proxyInputDraft = e.target.value;
+      S.proxyDirty = true;
+    }
+  });
+
   // Keyboard arrow navigation across segmented controls (matches pointer spring glide)
   root.addEventListener("keydown", (e) => {
+    if (e.target?.id === "settings-proxy-input" && e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btn-proxy-save")?.click();
+      return;
+    }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
     const btn = e.target?.closest?.("button");
     const grp = btn?.closest?.("[data-seg-group]");
@@ -6306,6 +6569,11 @@
 
   modalRoot.addEventListener("keydown", (e) => {
     QMMotion.trapModalFocus(e);
+    if (e.target.id === "upd-proxy-input" && e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btn-upd-proxy-save")?.click();
+      return;
+    }
     if (e.target.id === "alias-input") {
       if (e.key === "Enter") { e.preventDefault(); document.getElementById("btn-alias-save")?.click(); }
       else if (e.key === "Escape") {

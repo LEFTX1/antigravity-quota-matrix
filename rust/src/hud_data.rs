@@ -34,6 +34,8 @@ pub struct HudMiniAccount {
 #[derive(Clone, Debug, Default)]
 pub struct HudQuota {
     pub connected: bool,
+    pub status_state: String,
+    pub agy_has_update: bool,
     pub account_name: String,
     pub ready_accounts: usize,
     pub total_accounts: usize,
@@ -1043,11 +1045,23 @@ pub fn collect_hud_snapshot_with_uia(
     };
 
     let fleet = snap.get("fleet");
+    let status_state = snap
+        .get("status_state")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let agy_summary = crate::updater::read_cached_agy_cli_summary();
+    let agy_has_update = agy_summary
+        .get("has_update")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mut quota = HudQuota {
         connected: snap
             .get("connected")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        status_state: status_state.clone(),
+        agy_has_update,
         ready_accounts: fleet
             .and_then(|f| f.get("ready_accounts"))
             .and_then(|v| v.as_u64())
@@ -1069,10 +1083,16 @@ pub fn collect_hud_snapshot_with_uia(
         quota.recommended_name = pub_name(rec);
     }
 
-    let cur_acct = raw_accounts
+    let explicit_cur = raw_accounts
         .iter()
-        .find(|a| a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false))
-        .or_else(|| raw_accounts.first());
+        .find(|a| a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false));
+    let is_unsynced_state =
+        explicit_cur.is_none() && (status_state == "logged_out" || (!quota.connected && status_state == "offline"));
+    let cur_acct = if is_unsynced_state {
+        None
+    } else {
+        explicit_cur.or_else(|| raw_accounts.first())
+    };
 
     if let Some(a) = cur_acct {
         quota.account_name = pub_name(a);
@@ -1113,6 +1133,14 @@ pub fn collect_hud_snapshot_with_uia(
                 quota.eta_deplete_ms = burn.get("eta_deplete_ms").and_then(|v| v.as_i64());
             }
         }
+    } else if is_unsynced_state {
+        quota.account_name = if agy_has_update {
+            "agy CLI 待更新".to_string()
+        } else if status_state == "logged_out" {
+            "未同步登录态".to_string()
+        } else {
+            "同步离线".to_string()
+        };
     } else {
         quota.account_name = "未同步账号".to_string();
     }
@@ -1537,6 +1565,8 @@ pub fn build_sample_hud_snapshot(theme_dark: bool) -> HudSnapshot {
         pill_items: HUD_PILL_ORDER.iter().map(|s| (*s).to_string()).collect(),
         quota: HudQuota {
             connected: true,
+            status_state: "connected".into(),
+            agy_has_update: false,
             account_name: "01052497864sk".into(),
             ready_accounts: 4,
             total_accounts: 8,
@@ -1979,5 +2009,45 @@ mod tests {
         assert!((c2.ctx_pct - 10.24).abs() < 0.05);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_logged_out_hud_never_shows_stale_first_account() {
+        let _lock = crate::storage::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("qm_hud_logged_out_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        std::env::set_var(crate::constants::DATA_DIR_ENV, &tmp);
+
+        let st = serde_json::json!({
+            "version": 7,
+            "current": null,
+            "connected": false,
+            "status_state": "logged_out",
+            "last_error": "not signed in",
+            "accounts": {
+                "old_locked@example.com": {
+                    "email": "old_locked@example.com",
+                    "first_seen": 1700000000.0,
+                    "last_seen": 1700000100.0,
+                    "weekly_info": {"fraction": 0.0, "reset": 2999999999.0, "updated": 1700000100.0},
+                    "families": {
+                        "Gemini 4 Carbon": {"label": "Gemini 4 Carbon", "fraction": 0.0, "reset": 2999999999.0, "window": "weekly", "updated": 1700000100.0}
+                    }
+                }
+            }
+        });
+        crate::storage::save_state(&st);
+        let hud_snap = collect_hud_snapshot(None);
+        assert!(!hud_snap.quota.connected);
+        assert!(!hud_snap.quota.week_locked);
+        assert!(hud_snap.quota.frac_5h.is_none());
+        assert!(hud_snap.quota.frac_1w.is_none());
+        assert_ne!(hud_snap.quota.account_name, "old_locked");
+
+        std::env::remove_var(crate::constants::DATA_DIR_ENV);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -1,11 +1,16 @@
-use crate::proxy::build_external_agent;
-use crate::storage::{get_data_dir, now_epoch, plugin_root};
+use crate::agy_client::{
+    clear_login_cache, default_agy_install_path, detect_local_agy_version, fetch_agy_changelog_text,
+    find_agy_binary, invalidate_agy_version_cache, run_agy_install_setup, run_native_agy_update,
+};
+use crate::proxy::{current_route_summary, download_file_smart, fetch_text_smart};
+use crate::storage::{get_data_dir, log_msg, now_epoch, plugin_root, wait_agy_fetch_lock};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use url::Url;
 use zip::ZipArchive;
@@ -13,8 +18,13 @@ use zip::ZipArchive;
 pub const DEFAULT_REPO_SLUG: &str = "LEFTX1/antigravity-quota-matrix";
 pub const MCP_SERVER_NAME: &str = "quota-matrix_tracker";
 pub const UPDATE_CACHE_FILENAME: &str = "update_check.json";
+pub const AGY_UPDATE_CACHE_FILENAME: &str = "agy_update_check.json";
+pub const AGY_DOWNLOAD_BASE_URL: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
 const CHECK_TTL_SEC: i64 = 6 * 3600;
+const AGY_CHECK_TTL_SEC: i64 = 2 * 3600;
 const MAX_CHANGELOG_CHARS: usize = 6000;
+const USER_AGENT: &str = concat!("antigravity-quota-matrix/", env!("CARGO_PKG_VERSION"));
 
 const MANAGED_FILES: &[&str] = &[
     "plugin.json",
@@ -30,6 +40,15 @@ const STALE_PRUNE_EXTS: &[&str] = &[
 
 fn update_cache_path() -> PathBuf {
     get_data_dir().join(UPDATE_CACHE_FILENAME)
+}
+
+fn agy_update_cache_path() -> PathBuf {
+    get_data_dir().join(AGY_UPDATE_CACHE_FILENAME)
+}
+
+fn agy_update_mutex() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 pub fn read_local_manifest(root: &Path) -> Value {
@@ -133,26 +152,816 @@ pub fn extract_changelog_section(changelog_md: &str, version: &str) -> String {
 }
 
 fn default_fetch_text(url: &str, timeout_sec: f64) -> Result<String, String> {
-    let agent = build_external_agent(Duration::from_secs_f64(timeout_sec.max(2.0)));
-    let resp = agent
-        .get(url)
-        .set("User-Agent", "antigravity-quota-matrix/3.2.0")
-        .call()
-        .map_err(|e| format!("GET {url}: {e}"))?;
-    resp.into_string().map_err(|e| format!("read {url}: {e}"))
+    let (body, _route) =
+        fetch_text_smart(url, Duration::from_secs_f64(timeout_sec.max(2.0)), USER_AGENT)?;
+    Ok(body)
 }
 
 fn default_download_file(url: &str, dest: &Path, timeout_sec: f64) -> Result<(), String> {
-    let agent = build_external_agent(Duration::from_secs_f64(timeout_sec.max(10.0)));
-    let resp = agent
-        .get(url)
-        .set("User-Agent", "antigravity-quota-matrix/3.2.0")
-        .call()
-        .map_err(|e| format!("GET {url}: {e}"))?;
-    let mut reader = resp.into_reader();
-    let mut out = fs::File::create(dest).map_err(|e| format!("create zip: {e}"))?;
-    io::copy(&mut reader, &mut out).map_err(|e| format!("write zip: {e}"))?;
+    let _route =
+        download_file_smart(url, dest, Duration::from_secs_f64(timeout_sec.max(10.0)), USER_AGENT)?;
     Ok(())
+}
+
+// ── Pure-Rust FIPS 180-4 SHA-512 (zero external crate dependencies) ──────────
+const SHA512_K: [u64; 80] = [
+    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+];
+
+struct Sha512 {
+    h: [u64; 8],
+    buf: [u8; 128],
+    buf_len: usize,
+    total_bits: u128,
+}
+
+impl Sha512 {
+    fn new() -> Self {
+        Self {
+            h: [
+                0x6a09e667f3bcc908,
+                0xbb67ae8584caa73b,
+                0x3c6ef372fe94f82b,
+                0xa54ff53a5f1d36f1,
+                0x510e527fade682d1,
+                0x9b05688c2b3e6c1f,
+                0x1f83d9abfb41bd6b,
+                0x5be0cd19137e2179,
+            ],
+            buf: [0u8; 128],
+            buf_len: 0,
+            total_bits: 0,
+        }
+    }
+
+    fn compress(&mut self, block: &[u8; 128]) {
+        let mut w = [0u64; 80];
+        for i in 0..16 {
+            let o = i * 8;
+            w[i] = u64::from_be_bytes([
+                block[o],
+                block[o + 1],
+                block[o + 2],
+                block[o + 3],
+                block[o + 4],
+                block[o + 5],
+                block[o + 6],
+                block[o + 7],
+            ]);
+        }
+        for i in 16..80 {
+            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
+            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.h;
+        for i in 0..80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(SHA512_K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        self.h[0] = self.h[0].wrapping_add(a);
+        self.h[1] = self.h[1].wrapping_add(b);
+        self.h[2] = self.h[2].wrapping_add(c);
+        self.h[3] = self.h[3].wrapping_add(d);
+        self.h[4] = self.h[4].wrapping_add(e);
+        self.h[5] = self.h[5].wrapping_add(f);
+        self.h[6] = self.h[6].wrapping_add(g);
+        self.h[7] = self.h[7].wrapping_add(h);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bits = self.total_bits.wrapping_add((data.len() as u128) * 8);
+        if self.buf_len > 0 {
+            let take = (128 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 128 {
+                let block = self.buf;
+                self.compress(&block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 128 {
+            let mut block = [0u8; 128];
+            block.copy_from_slice(&data[..128]);
+            self.compress(&block);
+            data = &data[128..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let total = self.total_bits;
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 112 {
+            for b in &mut self.buf[self.buf_len..128] {
+                *b = 0;
+            }
+            let block = self.buf;
+            self.compress(&block);
+            self.buf_len = 0;
+        }
+        for b in &mut self.buf[self.buf_len..112] {
+            *b = 0;
+        }
+        self.buf[112..128].copy_from_slice(&total.to_be_bytes());
+        let block = self.buf;
+        self.compress(&block);
+
+        let mut out = String::with_capacity(128);
+        for word in self.h {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{word:016x}");
+        }
+        out
+    }
+}
+
+#[allow(dead_code)]
+pub fn sha512_hex_bytes(data: &[u8]) -> String {
+    let mut h = Sha512::new();
+    h.update(data);
+    h.finalize_hex()
+}
+
+pub fn sha512_hex_file(path: &Path) -> Result<String, String> {
+    let mut f = fs::File::open(path).map_err(|e| format!("打开待校验文件失败: {e}"))?;
+    let mut h = Sha512::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("读取待校验文件失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize_hex())
+}
+
+pub fn agy_cli_platform() -> &'static str {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows_amd64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows_arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "darwin_arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "darwin_amd64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if Path::new("/lib/libc.musl-x86_64.so.1").exists() {
+            "linux_amd64_musl"
+        } else {
+            "linux_amd64"
+        }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        if Path::new("/lib/libc.musl-aarch64.so.1").exists() {
+            "linux_arm64_musl"
+        } else {
+            "linux_arm64"
+        }
+    }
+    #[cfg(not(any(
+        all(target_os = "windows", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+    )))]
+    {
+        "linux_amd64"
+    }
+}
+
+pub fn is_allowed_agy_download_url(raw_url: &str) -> bool {
+    let Ok(u) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    if !u.scheme().eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let Some(host) = u.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    h == "storage.googleapis.com"
+        || h == "antigravity.google"
+        || h.ends_with(".antigravity.google")
+        || h == "antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+}
+
+pub fn extract_agy_changelog_notes(raw: &str, latest_ver: &str, current_ver: &str) -> String {
+    if raw.trim().is_empty() {
+        return String::new();
+    }
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let header_ver = t.strip_suffix(':').map(str::trim).unwrap_or("");
+        let is_ver_hdr = !header_ver.is_empty()
+            && header_ver.contains('.')
+            && header_ver
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c.is_ascii_alphabetic())
+            && header_ver.chars().next().is_some_and(|c| c.is_ascii_digit());
+        if is_ver_hdr {
+            sections.push((header_ver.to_string(), Vec::new()));
+        } else if let Some((_, items)) = sections.last_mut() {
+            let clean = t
+                .trim_start_matches('·')
+                .trim_start_matches('-')
+                .trim_start_matches('*')
+                .trim();
+            if !clean.is_empty() {
+                items.push(clean.to_string());
+            }
+        }
+    }
+    if sections.is_empty() {
+        return String::new();
+    }
+    let mut picked: Vec<&(String, Vec<String>)> = Vec::new();
+    if !current_ver.is_empty() && is_newer_version(latest_ver, current_ver) {
+        for sec in &sections {
+            if is_newer_version(&sec.0, current_ver) {
+                picked.push(sec);
+                if picked.len() >= 3 {
+                    break;
+                }
+            }
+        }
+    }
+    if picked.is_empty() {
+        if let Some(first) = sections.first() {
+            picked.push(first);
+        }
+    }
+    let mut out = String::new();
+    for (ver, items) in picked {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("### v{ver}\n"));
+        for item in items.iter().take(10) {
+            let line = format!("- {item}\n");
+            if out.chars().count() + line.chars().count() > MAX_CHANGELOG_CHARS {
+                break;
+            }
+            out.push_str(&line);
+        }
+    }
+    out.trim().to_string()
+}
+
+fn agy_install_commands() -> Value {
+    json!({
+        "update": "agy update",
+        "windows": "irm https://antigravity.google/cli/install.ps1 | iex",
+        "unix": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    })
+}
+
+/// Fast, zero-network summary of cached `agy` CLI update state for embedding in snapshots & HUD.
+pub fn read_cached_agy_cli_summary() -> Value {
+    let (bin_opt, local_ver) = detect_local_agy_version();
+    let installed = bin_opt.is_some();
+    let bin_path = bin_opt
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let mut latest_ver = local_ver.clone();
+    let mut checked_at_ms = 0i64;
+    let mut proxy_route = current_route_summary();
+    let mut ok = installed;
+    let mut err_msg = String::new();
+
+    if let Ok(raw) = fs::read_to_string(agy_update_cache_path()) {
+        if let Ok(cached) = serde_json::from_str::<Value>(&raw) {
+            if let Some(lv) = cached.get("latest_version").and_then(|v| v.as_str()) {
+                if !lv.trim().is_empty() {
+                    latest_ver = lv.trim().to_string();
+                }
+            }
+            checked_at_ms = cached
+                .get("checked_at_ms")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if let Some(pr) = cached.get("proxy_route").and_then(|v| v.as_str()) {
+                if !pr.trim().is_empty() {
+                    proxy_route = pr.trim().to_string();
+                }
+            }
+            ok = cached.get("ok").and_then(|v| v.as_bool()).unwrap_or(ok);
+            err_msg = cached
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+        }
+    }
+    let has_update = !installed
+        || (!latest_ver.is_empty()
+            && !local_ver.is_empty()
+            && is_newer_version(&latest_ver, &local_ver));
+    json!({
+        "ok": ok,
+        "installed": installed,
+        "bin_path": bin_path,
+        "platform": agy_cli_platform(),
+        "current_version": local_ver,
+        "latest_version": latest_ver,
+        "has_update": has_update,
+        "proxy_route": proxy_route,
+        "checked_at_ms": checked_at_ms,
+        "commands": agy_install_commands(),
+        "error": err_msg,
+    })
+}
+
+pub fn check_agy_cli_update_with<F, C>(
+    force: bool,
+    local_override: Option<(Option<PathBuf>, String)>,
+    mut fetch_manifest_fn: F,
+    mut fetch_changelog_fn: C,
+) -> Value
+where
+    F: FnMut(&str, f64) -> Result<(String, String), String>,
+    C: FnMut() -> Option<String>,
+{
+    let (bin_opt, current_ver) = local_override.unwrap_or_else(detect_local_agy_version);
+    let installed = bin_opt.is_some();
+    let bin_path = bin_opt
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let platform = agy_cli_platform();
+    let manifest_url = format!("{AGY_DOWNLOAD_BASE_URL}/manifests/{platform}.json");
+    let now_ms = (now_epoch() * 1000.0).round() as i64;
+    let cache_p = agy_update_cache_path();
+    let cmds = agy_install_commands();
+
+    if !force {
+        if let Ok(raw) = fs::read_to_string(&cache_p) {
+            if let Ok(mut cached) = serde_json::from_str::<Value>(&raw) {
+                let checked_ms = cached
+                    .get("checked_at_ms")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let age_sec = (now_ms - checked_ms) / 1000;
+                let cached_ver = cached
+                    .get("current_version")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let cached_ok = cached.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                if cached_ok && age_sec >= 0 && age_sec < AGY_CHECK_TTL_SEC && cached_ver == current_ver
+                {
+                    if let Some(obj) = cached.as_object_mut() {
+                        let lv = obj
+                            .get("latest_version")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(&current_ver)
+                            .to_string();
+                        obj.insert("installed".into(), json!(installed));
+                        obj.insert("bin_path".into(), json!(bin_path));
+                        obj.insert(
+                            "has_update".into(),
+                            json!(!installed || (!lv.is_empty() && !current_ver.is_empty() && is_newer_version(&lv, &current_ver))),
+                        );
+                        obj.insert("from_cache".into(), json!(true));
+                    }
+                    return cached;
+                }
+            }
+        }
+    }
+
+    let (body, route_label) = match fetch_manifest_fn(&manifest_url, 10.0) {
+        Ok(pair) => pair,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installed": installed,
+                "bin_path": bin_path,
+                "platform": platform,
+                "current_version": current_ver,
+                "latest_version": current_ver,
+                "has_update": !installed,
+                "download_url": "",
+                "sha512": "",
+                "release_notes": "",
+                "proxy_route": current_route_summary(),
+                "checked_at_ms": now_ms,
+                "from_cache": false,
+                "commands": cmds,
+                "error": format!("拉取官方 agy CLI 版本清单失败：{e}"),
+            });
+        }
+    };
+
+    let Ok(manifest) = serde_json::from_str::<Value>(&body) else {
+        return json!({
+            "ok": false,
+            "installed": installed,
+            "bin_path": bin_path,
+            "platform": platform,
+            "current_version": current_ver,
+            "latest_version": current_ver,
+            "has_update": !installed,
+            "proxy_route": route_label,
+            "checked_at_ms": now_ms,
+            "from_cache": false,
+            "commands": cmds,
+            "error": "官方 agy CLI 清单 JSON 解析失败",
+        });
+    };
+
+    let latest_ver = manifest
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let download_url = manifest
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let sha512 = manifest
+        .get("sha512")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    if latest_ver.is_empty() {
+        return json!({
+            "ok": false,
+            "installed": installed,
+            "bin_path": bin_path,
+            "platform": platform,
+            "current_version": current_ver,
+            "latest_version": current_ver,
+            "has_update": !installed,
+            "proxy_route": route_label,
+            "checked_at_ms": now_ms,
+            "from_cache": false,
+            "commands": cmds,
+            "error": "官方 agy CLI 清单缺少 version 字段",
+        });
+    }
+
+    let has_update = !installed
+        || current_ver.is_empty()
+        || is_newer_version(&latest_ver, &current_ver);
+    let notes = if installed {
+        fetch_changelog_fn()
+            .map(|raw| extract_agy_changelog_notes(&raw, &latest_ver, &current_ver))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let out = json!({
+        "ok": true,
+        "installed": installed,
+        "bin_path": bin_path,
+        "platform": platform,
+        "current_version": current_ver,
+        "latest_version": latest_ver,
+        "has_update": has_update,
+        "download_url": download_url,
+        "sha512": sha512,
+        "release_notes": notes,
+        "proxy_route": route_label,
+        "checked_at_ms": now_ms,
+        "from_cache": false,
+        "commands": cmds,
+        "error": "",
+    });
+    if let Some(par) = cache_p.parent() {
+        let _ = fs::create_dir_all(par);
+    }
+    if let Ok(s) = serde_json::to_string(&out) {
+        let _ = fs::write(&cache_p, s);
+    }
+    out
+}
+
+pub fn check_agy_cli_update(force: bool) -> Value {
+    check_agy_cli_update_with(
+        force,
+        None,
+        |url, t| fetch_text_smart(url, Duration::from_secs_f64(t.max(3.0)), USER_AGENT),
+        || fetch_agy_changelog_text(4.5),
+    )
+}
+
+#[cfg(unix)]
+fn mark_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perm = meta.permissions();
+        perm.set_mode(0o755);
+        let _ = fs::set_permissions(path, perm);
+    }
+}
+
+#[cfg(not(unix))]
+fn mark_executable(_path: &Path) {}
+
+pub fn apply_agy_cli_update_with<M, D, N, V>(
+    target_bin_override: Option<PathBuf>,
+    mut check_manifest_fn: M,
+    mut download_fn: D,
+    mut native_fallback_fn: N,
+    mut verify_ver_fn: V,
+) -> Value
+where
+    M: FnMut() -> Value,
+    D: FnMut(&str, &Path, f64) -> Result<String, String>,
+    N: FnMut() -> Result<(String, String), String>,
+    V: FnMut(&Path) -> String,
+{
+    let _upd_guard = match agy_update_mutex().try_lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return json!({
+                "ok": false,
+                "error": "已有 agy CLI 更新任务正在进行中，请稍候",
+                "commands": agy_install_commands(),
+            });
+        }
+    };
+
+    let info = check_manifest_fn();
+    let prev_ver = info
+        .get("current_version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let was_installed = info
+        .get("installed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let target_bin = target_bin_override.unwrap_or_else(|| {
+        find_agy_binary().unwrap_or_else(default_agy_install_path)
+    });
+    let latest_ver = info
+        .get("latest_version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let dl_url = info
+        .get("download_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let expected_sha = info
+        .get("sha512")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    let mut direct_err = String::new();
+    let mut used_route = info
+        .get("proxy_route")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut method = "manifest_sha512";
+
+    let direct_ok = if info.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+        && !dl_url.is_empty()
+        && expected_sha.len() == 128
+        && expected_sha.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        if !is_allowed_agy_download_url(&dl_url) {
+            direct_err = format!("拒绝非官方下载地址：{dl_url}");
+            false
+        } else {
+            let stage_dir = env::temp_dir().join(format!("qm_agy_upd_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&stage_dir);
+            if let Err(e) = fs::create_dir_all(&stage_dir) {
+                direct_err = format!("创建临时下载目录失败: {e}");
+                false
+            } else {
+                let stage_file = stage_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+                match download_fn(&dl_url, &stage_file, 180.0) {
+                    Ok(route) => {
+                        used_route = route;
+                        match sha512_hex_file(&stage_file) {
+                            Ok(actual_sha) if actual_sha.eq_ignore_ascii_case(&expected_sha) => {
+                                mark_executable(&stage_file);
+                                let _proc_lock = wait_agy_fetch_lock(20.0);
+                                match atomic_copy_file(&stage_file, &target_bin) {
+                                    Ok(()) => {
+                                        mark_executable(&target_bin);
+                                        let _ = fs::remove_dir_all(&stage_dir);
+                                        true
+                                    }
+                                    Err(e) => {
+                                        let _ = fs::remove_dir_all(&stage_dir);
+                                        direct_err = format!("写入 agy 二进制失败（可能正被占用）: {e}");
+                                        false
+                                    }
+                                }
+                            }
+                            Ok(_) => {
+                                let _ = fs::remove_dir_all(&stage_dir);
+                                direct_err = "SHA-512 完整性校验失败，已中止更新以保护安全".into();
+                                false
+                            }
+                            Err(e) => {
+                                let _ = fs::remove_dir_all(&stage_dir);
+                                direct_err = e;
+                                false
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = fs::remove_dir_all(&stage_dir);
+                        direct_err = e;
+                        false
+                    }
+                }
+            }
+        }
+    } else {
+        direct_err = info
+            .get("error")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("官方清单不完整，尝试原生更新")
+            .to_string();
+        false
+    };
+
+    if !direct_ok {
+        if was_installed {
+            match native_fallback_fn() {
+                Ok((_out, route)) => {
+                    method = "native_agy_update";
+                    used_route = route;
+                }
+                Err(ne) => {
+                    return json!({
+                        "ok": false,
+                        "previous_version": prev_ver,
+                        "latest_version": latest_ver,
+                        "proxy_route": used_route,
+                        "error": format!("直连清单更新失败（{direct_err}），回退 `agy update` 亦失败（{ne}）"),
+                        "commands": agy_install_commands(),
+                    });
+                }
+            }
+        } else {
+            return json!({
+                "ok": false,
+                "previous_version": prev_ver,
+                "latest_version": latest_ver,
+                "proxy_route": used_route,
+                "error": format!("安装 agy CLI 失败：{direct_err}"),
+                "commands": agy_install_commands(),
+            });
+        }
+    }
+
+    if !was_installed {
+        let _ = run_agy_install_setup(&target_bin);
+    }
+
+    invalidate_agy_version_cache();
+    clear_login_cache();
+    let new_ver = verify_ver_fn(&target_bin);
+    let eff_ver = if !new_ver.is_empty() {
+        new_ver
+    } else if !latest_ver.is_empty() {
+        latest_ver.clone()
+    } else {
+        prev_ver.clone()
+    };
+
+    let now_ms = (now_epoch() * 1000.0).round() as i64;
+    let cache_payload = json!({
+        "ok": true,
+        "installed": true,
+        "bin_path": target_bin.display().to_string(),
+        "platform": agy_cli_platform(),
+        "current_version": eff_ver,
+        "latest_version": eff_ver,
+        "has_update": false,
+        "download_url": dl_url,
+        "sha512": expected_sha,
+        "release_notes": info.get("release_notes").cloned().unwrap_or(json!("")),
+        "proxy_route": used_route,
+        "checked_at_ms": now_ms,
+        "from_cache": false,
+        "commands": agy_install_commands(),
+        "error": "",
+    });
+    let cp = agy_update_cache_path();
+    if let Some(par) = cp.parent() {
+        let _ = fs::create_dir_all(par);
+    }
+    if let Ok(s) = serde_json::to_string(&cache_payload) {
+        let _ = fs::write(cp, s);
+    }
+
+    log_msg(&format!(
+        "agy CLI updated ({method}, route={used_route}): {prev_ver} -> {eff_ver}"
+    ));
+
+    let msg = if !was_installed {
+        format!("已安装官方 agy CLI v{eff_ver}（通道：{used_route}，SHA-512 校验通过）")
+    } else if prev_ver == eff_ver {
+        format!("官方 agy CLI 已是最新 v{eff_ver}（通道：{used_route}）")
+    } else {
+        format!("官方 agy CLI 已升级 v{prev_ver} → v{eff_ver}（通道：{used_route}，SHA-512 校验通过）")
+    };
+
+    json!({
+        "ok": true,
+        "method": method,
+        "installed": true,
+        "bin_path": target_bin.display().to_string(),
+        "previous_version": prev_ver,
+        "updated_version": eff_ver,
+        "current_version": eff_ver,
+        "latest_version": eff_ver,
+        "has_update": false,
+        "proxy_route": used_route,
+        "release_notes": info.get("release_notes").cloned().unwrap_or(json!("")),
+        "commands": agy_install_commands(),
+        "message": msg,
+        "error": "",
+    })
+}
+
+pub fn apply_agy_cli_update() -> Value {
+    apply_agy_cli_update_with(
+        None,
+        || check_agy_cli_update(true),
+        |url, dest, t| download_file_smart(url, dest, Duration::from_secs_f64(t.max(30.0)), USER_AGENT),
+        || run_native_agy_update(180.0),
+        |_| detect_local_agy_version().1,
+    )
 }
 
 fn install_commands(repo_slug: &str) -> Value {
@@ -311,6 +1120,7 @@ where
         "release_notes": notes,
         "changelog_v": 2,
         "install_mode": if root.join(".git").is_dir() { "git" } else { "zip" },
+        "proxy_route": current_route_summary(),
         "commands": cmds,
         "error": "",
     });
@@ -531,6 +1341,7 @@ where
         "release_notes": notes,
         "changelog_v": 2,
         "install_mode": if root.join(".git").is_dir() { "git" } else { "zip" },
+        "proxy_route": current_route_summary(),
         "commands": cmds,
         "error": "",
     });
@@ -669,6 +1480,107 @@ mod tests {
             zw.finish().unwrap();
         }
         assert!(safe_extract_zip(&bad_zip, &tmp.join("ext")).is_err());
+
+        env::remove_var(DATA_DIR_ENV);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_sha512_nist_vectors_and_agy_updater_flow() {
+        // NIST FIPS 180-4 SHA-512 test vectors
+        assert_eq!(
+            sha512_hex_bytes(b""),
+            "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+        );
+        assert_eq!(
+            sha512_hex_bytes(b"abc"),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
+        assert_eq!(
+            sha512_hex_bytes(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"),
+            "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
+        );
+
+        assert!(is_allowed_agy_download_url(
+            "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30/windows-x64/cli_windows_x64.exe"
+        ));
+        assert!(!is_allowed_agy_download_url("http://storage.googleapis.com/foo"));
+        assert!(!is_allowed_agy_download_url("https://evil.example.com/agy.exe"));
+
+        let cl_notes = extract_agy_changelog_notes(
+            "1.5.30:\n· Fixed auth sync.\n· Improved proxy.\n1.5.29:\n· Added filter.\n1.5.28:\n· Old.\n",
+            "1.5.30",
+            "1.5.28",
+        );
+        assert!(cl_notes.contains("### v1.5.30"));
+        assert!(cl_notes.contains("### v1.5.29"));
+        assert!(!cl_notes.contains("### v1.5.28"));
+
+        let _lock = crate::storage::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qm_rust_agy_upd_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var(DATA_DIR_ENV, &tmp);
+
+        let fake_bin = tmp.join("agy_test.exe");
+        fs::write(&fake_bin, b"old-binary-1.5.28").unwrap();
+        let new_payload = b"new-binary-1.5.30-verified";
+        let good_sha = sha512_hex_bytes(new_payload);
+
+        // 1. Check manifest
+        let chk = check_agy_cli_update_with(
+            true,
+            Some((Some(fake_bin.clone()), "1.5.28".into())),
+            |_, _| {
+                Ok((
+                    json!({
+                        "version": "1.5.30",
+                        "url": "https://storage.googleapis.com/antigravity-public/agy.exe",
+                        "sha512": good_sha,
+                    })
+                    .to_string(),
+                    "系统代理 (127.0.0.1:7897)".into(),
+                ))
+            },
+            || Some("1.5.30:\n· Unified session support.\n".into()),
+        );
+        assert_eq!(chk["ok"], true);
+        assert_eq!(chk["has_update"], true);
+        assert_eq!(chk["latest_version"], "1.5.30");
+        assert_eq!(chk["proxy_route"], "系统代理 (127.0.0.1:7897)");
+
+        // 2. Reject bad SHA-512 & fail fallback cleanly
+        let bad_res = apply_agy_cli_update_with(
+            Some(fake_bin.clone()),
+            || chk.clone(),
+            |_, dest, _| {
+                fs::write(dest, b"corrupted-payload").map_err(|e| e.to_string())?;
+                Ok("直连".into())
+            },
+            || Err("native disabled in test".into()),
+            |_| "1.5.28".into(),
+        );
+        assert_eq!(bad_res["ok"], false);
+        assert!(bad_res["error"].as_str().unwrap().contains("SHA-512"));
+        assert_eq!(fs::read(&fake_bin).unwrap(), b"old-binary-1.5.28");
+
+        // 3. Valid SHA-512 swaps binary atomically
+        let ok_res = apply_agy_cli_update_with(
+            Some(fake_bin.clone()),
+            || chk.clone(),
+            |_, dest, _| {
+                fs::write(dest, new_payload).map_err(|e| e.to_string())?;
+                Ok("系统代理 (127.0.0.1:7897)".into())
+            },
+            || Err("should not fallback".into()),
+            |_| "1.5.30".into(),
+        );
+        assert_eq!(ok_res["ok"], true);
+        assert_eq!(ok_res["method"], "manifest_sha512");
+        assert_eq!(ok_res["updated_version"], "1.5.30");
+        assert_eq!(fs::read(&fake_bin).unwrap(), new_payload);
 
         env::remove_var(DATA_DIR_ENV);
         let _ = fs::remove_dir_all(&tmp);

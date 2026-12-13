@@ -8,7 +8,7 @@ use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::fs::{self, File};
@@ -33,18 +33,6 @@ pub fn idx_to_cause(idx: i64) -> &'static str {
         4 => "cold_reload",
         5 => "cache_evict",
         _ => "",
-    }
-}
-
-#[allow(dead_code)]
-pub fn cause_to_idx(cause: &str) -> i64 {
-    match cause {
-        "model_switch" => 1,
-        "idle_ttl_300s" => 2,
-        "boundary_cut" => 3,
-        "cold_reload" => 4,
-        "cache_evict" => 5,
-        _ => 0,
     }
 }
 
@@ -204,12 +192,6 @@ pub fn load_conversation_titles_cached() -> (Vec<(PathBuf, u64, SystemTime)>, Ar
         *g = Some((sig.clone(), Arc::clone(&arc)));
     }
     (sig, arc)
-}
-
-#[allow(dead_code)]
-pub fn load_conversation_titles() -> HashMap<String, String> {
-    let (_, arc) = load_conversation_titles_cached();
-    arc.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
 // ---------- Zero-Allocation RFC3339 & O(1) Civil Calendar ----------

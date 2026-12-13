@@ -2,6 +2,22 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.4.0] - 2026-12-13
+
+### Added & Changed
+- **官方 `agy` CLI 版本抓取与无弹窗一键更新**：
+  - 新增 MCP 工具 `check_agy_cli_update` 与 `apply_agy_cli_update`：自动抓取 Google 官方 `agy` 发布清单与 `agy changelog` 更新日志，支持插件内一键下载、纯 Rust FIPS 180-4 SHA-512 完整性校验、跨进程锁保护原子替换（零 Windows Terminal 弹窗，失败自动回退静默 `agy update`），升级后自动重新同步登录态与实时额度。
+  - 更新弹窗升级为「插件 (`quota-matrix`) + 官方 CLI (`agy`)」双卡更新中心，顶栏 `NEW` 徽标与设置面板同步感知两者的版本更新状态。
+- **智能多路代理与网络墙自动穿透引擎（`proxy.rs`）**：
+  - 全面升级网络通道：按「自定义代理 → 记住的可用通道 → Windows/macOS 系统代理 → 环境变量代理 → 并行探测本机常见代理端口（Clash Verge `7897` / Clash `7890` / v2rayN `10809`/`10808` / sing-box / Surge 等）→ 直连（适配 TUN）」自动择优与故障切换，同时支持在设置与更新弹窗手动配置自定义代理。
+  - 所有 `agy` CLI 子进程调用同步注入已验证的活跃代理环境变量并在遇到网络重置/EOF/超时时自动切换通道重试；插件 GitHub 更新与 X Reset 调研同步接入智能代理容灾。
+- **登录态失步自愈防线**：
+  - 当桌面端大版本更新导致旧版 `agy` CLI 报 `not signed in` 时，自动检测官方新版 CLI：开启「CLI 失步自动更新」（默认开启）时自动完成静默升级与重连恢复，关闭或受阻时在横幅给出明确诊断与「一键更新 agy CLI」快捷按钮；同时监听桌面端统一会话标记变更时间戳，登录后立即唤醒恢复同步。
+
+### Fixed & Refactored
+- **悬浮条未同步状态误显旧号修复**：修复 `status_state == "logged_out"` / 离线无当前账号时，右上角悬浮条回退展示列表首号（如旧号 `周限 / 0% 1w`）的问题，改为清晰展示 `未同步` / `需更新` 警示态。
+- **全仓冗余代码与死 CSS 清理**：移除 5 处未使用 Rust 辅助函数（`agy_client.rs` / `cache_diag.rs` / `proxy.rs`）、3 处废弃前端绘图函数（`ui/app.js`）及 31 段无引用 CSS 规则（`ui/styles.css`），全 crate 零编译警告。
+
 ## [3.3.0] - 2026-12-10
 
 ### Added & Changed

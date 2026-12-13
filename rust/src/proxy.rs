@@ -1,5 +1,117 @@
+use crate::storage::load_state_arc;
+use std::collections::HashSet;
 use std::env;
-use std::time::Duration;
+use std::fs;
+use std::io;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+use url::Url;
+
+const GOOD_ROUTE_TTL_SEC: u64 = 300;
+const LOCAL_SCAN_TTL_SEC: u64 = 30;
+const LOOPBACK_PROBE_TIMEOUT_MS: u64 = 180;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyRoute {
+    pub url: Option<String>,
+    pub source: String,
+}
+
+impl ProxyRoute {
+    pub fn direct() -> Self {
+        Self {
+            url: None,
+            source: "直连".to_string(),
+        }
+    }
+
+    pub fn proxy(url: String, source: impl Into<String>) -> Self {
+        Self {
+            url: Some(url),
+            source: source.into(),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match &self.url {
+            None => self.source.clone(),
+            Some(u) => {
+                let short = u
+                    .trim_start_matches("http://")
+                    .trim_start_matches("https://");
+                format!("{} ({short})", self.source)
+            }
+        }
+    }
+}
+
+fn last_good_route_cache() -> &'static Mutex<Option<(Instant, String, ProxyRoute)>> {
+    static C: OnceLock<Mutex<Option<(Instant, String, ProxyRoute)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+fn local_scan_cache() -> &'static Mutex<Option<(Instant, Vec<ProxyRoute>)>> {
+    static C: OnceLock<Mutex<Option<(Instant, Vec<ProxyRoute>)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+pub fn invalidate_proxy_cache() {
+    if let Ok(mut g) = last_good_route_cache().lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = local_scan_cache().lock() {
+        *g = None;
+    }
+}
+
+fn remember_good_route(custom_key: &str, route: &ProxyRoute) {
+    if let Ok(mut g) = last_good_route_cache().lock() {
+        *g = Some((Instant::now(), custom_key.to_string(), route.clone()));
+    }
+}
+
+fn recall_good_route(custom_key: &str) -> Option<ProxyRoute> {
+    let g = last_good_route_cache().lock().ok()?;
+    let (at, key, route) = g.as_ref()?;
+    if at.elapsed() < Duration::from_secs(GOOD_ROUTE_TTL_SEC) && key == custom_key {
+        Some(route.clone())
+    } else {
+        None
+    }
+}
+
+pub fn normalize_proxy_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return None;
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = Url::parse(&candidate).ok()?;
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if !matches!(
+        scheme.as_str(),
+        "http" | "https" | "socks5" | "socks5h" | "socks4" | "socks4a"
+    ) {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if host.is_empty() {
+        return None;
+    }
+    let _ = parsed.port_or_known_default()?;
+    Some(candidate.trim_end_matches('/').to_string())
+}
 
 pub fn parse_win_proxy_server(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -7,11 +119,7 @@ pub fn parse_win_proxy_server(raw: &str) -> Option<String> {
         return None;
     }
     if !trimmed.contains('=') {
-        return Some(if trimmed.contains("://") {
-            trimmed.to_string()
-        } else {
-            format!("http://{trimmed}")
-        });
+        return normalize_proxy_url(trimmed);
     }
     let mut http_proxy: Option<String> = None;
     let mut socks_proxy: Option<String> = None;
@@ -25,30 +133,25 @@ pub fn parse_win_proxy_server(raw: &str) -> Option<String> {
             continue;
         }
         if scheme == "https" {
-            return Some(if addr.contains("://") {
-                addr.to_string()
-            } else {
-                format!("http://{addr}")
-            });
+            if let Some(u) = normalize_proxy_url(addr) {
+                return Some(u);
+            }
         } else if scheme == "http" {
-            http_proxy = Some(if addr.contains("://") {
-                addr.to_string()
-            } else {
-                format!("http://{addr}")
-            });
+            http_proxy = normalize_proxy_url(addr);
         } else if scheme.starts_with("socks") && socks_proxy.is_none() {
-            socks_proxy = Some(if addr.contains("://") {
+            let s = if addr.contains("://") {
                 addr.to_string()
             } else {
                 format!("socks5://{addr}")
-            });
+            };
+            socks_proxy = normalize_proxy_url(&s);
         }
     }
     http_proxy.or(socks_proxy)
 }
 
 #[cfg(windows)]
-fn read_windows_system_proxy() -> Option<String> {
+fn read_os_system_proxy() -> Option<String> {
     #[link(name = "advapi32")]
     extern "system" {
         fn RegOpenKeyExW(
@@ -118,12 +221,55 @@ fn read_windows_system_proxy() -> Option<String> {
     }
 }
 
-#[cfg(not(windows))]
-fn read_windows_system_proxy() -> Option<String> {
+#[cfg(target_os = "macos")]
+fn read_os_system_proxy() -> Option<String> {
+    let out = Command::new("scutil").arg("--proxy").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let txt = String::from_utf8_lossy(&out.stdout);
+    parse_macos_scutil_proxy(&txt)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn read_os_system_proxy() -> Option<String> {
     None
 }
 
-pub fn resolve_external_proxy() -> Option<String> {
+#[allow(dead_code)]
+pub fn parse_macos_scutil_proxy(txt: &str) -> Option<String> {
+    let mut vals = std::collections::HashMap::<String, String>::new();
+    for line in txt.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            vals.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    let get = |k: &str| vals.get(k).map(String::as_str).unwrap_or("");
+    if get("HTTPSEnable") == "1" && !get("HTTPSProxy").is_empty() && !get("HTTPSPort").is_empty() {
+        return normalize_proxy_url(&format!("http://{}:{}", get("HTTPSProxy"), get("HTTPSPort")));
+    }
+    if get("HTTPEnable") == "1" && !get("HTTPProxy").is_empty() && !get("HTTPPort").is_empty() {
+        return normalize_proxy_url(&format!("http://{}:{}", get("HTTPProxy"), get("HTTPPort")));
+    }
+    if get("SOCKSEnable") == "1" && !get("SOCKSProxy").is_empty() && !get("SOCKSPort").is_empty() {
+        return normalize_proxy_url(&format!(
+            "socks5://{}:{}",
+            get("SOCKSProxy"),
+            get("SOCKSPort")
+        ));
+    }
+    None
+}
+
+pub fn configured_custom_proxy() -> Option<String> {
+    let st = load_state_arc();
+    st.get("config")
+        .and_then(|c| c.get("proxy_url"))
+        .and_then(|v| v.as_str())
+        .and_then(normalize_proxy_url)
+}
+
+fn read_env_proxy() -> Option<String> {
     for key in [
         "HTTPS_PROXY",
         "https_proxy",
@@ -133,21 +279,476 @@ pub fn resolve_external_proxy() -> Option<String> {
         "all_proxy",
     ] {
         if let Ok(val) = env::var(key) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
+            if let Some(u) = normalize_proxy_url(&val) {
+                return Some(u);
             }
         }
     }
-    read_windows_system_proxy()
+    None
 }
 
-pub fn build_external_agent(timeout: Duration) -> ureq::Agent {
-    let mut builder = ureq::AgentBuilder::new().timeout(timeout);
-    if let Some(proxy_str) = resolve_external_proxy() {
-        if let Ok(proxy) = ureq::Proxy::new(&proxy_str) {
-            builder = builder.proxy(proxy);
+pub fn is_loopback_proxy_reachable(proxy_url: &str, timeout_ms: u64) -> bool {
+    let Ok(parsed) = Url::parse(proxy_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let is_local = host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "[::1]";
+    if !is_local {
+        return true;
+    }
+    let Some(port) = parsed.port_or_known_default() else {
+        return false;
+    };
+    let timeout = Duration::from_millis(timeout_ms.clamp(40, 1000));
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, timeout).is_ok() {
+            return true;
         }
     }
-    builder.build()
+    false
+}
+
+/// Parallel TCP loopback probe for popular local proxy tools (Clash/Mihomo/v2rayN/Nekoray/Surge).
+/// Runs all probes concurrently with a tight 180ms timeout so closed Windows loopback ports never stall.
+pub fn probe_local_proxy_ports(force: bool) -> Vec<ProxyRoute> {
+    if !force {
+        if let Ok(g) = local_scan_cache().lock() {
+            if let Some((at, ref cached)) = *g {
+                if at.elapsed() < Duration::from_secs(LOCAL_SCAN_TTL_SEC) {
+                    return cached.clone();
+                }
+            }
+        }
+    }
+
+    // (port, label, try_http, try_socks5)
+    const CANDIDATES: &[(u16, &str, bool, bool)] = &[
+        (7897, "Clash Verge", true, true),
+        (7890, "Clash", true, true),
+        (10809, "v2rayN", true, false),
+        (10808, "v2rayN", true, true),
+        (2080, "sing-box/Nekoray", true, true),
+        (2081, "sing-box/Nekoray", true, false),
+        (1087, "Shadowsocks", true, false),
+        (7891, "Clash SOCKS", false, true),
+        (1080, "SOCKS5", false, true),
+        (6152, "Surge", true, false),
+        (20171, "v2rayA", true, false),
+        (8118, "Privoxy", true, false),
+    ];
+
+    let timeout = Duration::from_millis(LOOPBACK_PROBE_TIMEOUT_MS);
+    let mut open_flags = vec![false; CANDIDATES.len()];
+
+    thread::scope(|s| {
+        let handles: Vec<_> = CANDIDATES
+            .iter()
+            .map(|&(port, _, _, _)| {
+                s.spawn(move || {
+                    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+                    TcpStream::connect_timeout(&addr, timeout).is_ok()
+                })
+            })
+            .collect();
+        for (i, h) in handles.into_iter().enumerate() {
+            open_flags[i] = h.join().unwrap_or(false);
+        }
+    });
+
+    let mut found = Vec::new();
+    for (idx, &(port, name, try_http, try_socks5)) in CANDIDATES.iter().enumerate() {
+        if !open_flags[idx] {
+            continue;
+        }
+        if try_http {
+            found.push(ProxyRoute::proxy(
+                format!("http://127.0.0.1:{port}"),
+                format!("自动探测 {name}"),
+            ));
+        }
+        if try_socks5 {
+            found.push(ProxyRoute::proxy(
+                format!("socks5://127.0.0.1:{port}"),
+                format!("自动探测 {name}"),
+            ));
+        }
+    }
+
+    if let Ok(mut g) = local_scan_cache().lock() {
+        *g = Some((Instant::now(), found.clone()));
+    }
+    found
+}
+
+pub fn build_proxy_candidates_from(
+    custom_proxy: Option<String>,
+    env_proxy: Option<String>,
+    os_proxy: Option<String>,
+    remembered: Option<ProxyRoute>,
+    scanned_local: Vec<ProxyRoute>,
+    verify_loopback: bool,
+) -> Vec<ProxyRoute> {
+    let mut out: Vec<ProxyRoute> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    let mut push_unique = |route: ProxyRoute, check_alive: bool| {
+        let key = route
+            .url
+            .as_deref()
+            .unwrap_or("__direct__")
+            .to_ascii_lowercase();
+        if seen.contains(&key) {
+            return;
+        }
+        if check_alive {
+            if let Some(ref u) = route.url {
+                if !is_loopback_proxy_reachable(u, LOOPBACK_PROBE_TIMEOUT_MS) {
+                    return;
+                }
+            }
+        }
+        seen.insert(key);
+        out.push(route);
+    };
+
+    if let Some(ref cp) = custom_proxy {
+        if let Some(u) = normalize_proxy_url(cp) {
+            push_unique(ProxyRoute::proxy(u, "自定义代理"), false);
+        }
+    }
+
+    if let Some(rem) = remembered {
+        push_unique(rem, verify_loopback);
+    }
+
+    if let Some(os) = os_proxy {
+        if let Some(u) = normalize_proxy_url(&os) {
+            push_unique(ProxyRoute::proxy(u, "系统代理"), verify_loopback);
+        }
+    }
+
+    if let Some(ev) = env_proxy {
+        if let Some(u) = normalize_proxy_url(&ev) {
+            push_unique(ProxyRoute::proxy(u, "环境代理"), verify_loopback);
+        }
+    }
+
+    for r in scanned_local {
+        push_unique(r, false);
+    }
+
+    push_unique(ProxyRoute::direct(), false);
+    out
+}
+
+pub fn resolve_proxy_candidates(include_local_scan: bool) -> Vec<ProxyRoute> {
+    let custom = configured_custom_proxy();
+    let custom_key = custom.as_deref().unwrap_or("");
+    let remembered = recall_good_route(custom_key);
+    let env_p = read_env_proxy();
+    let os_p = read_os_system_proxy();
+    let scanned = if include_local_scan {
+        probe_local_proxy_ports(false)
+    } else {
+        Vec::new()
+    };
+    build_proxy_candidates_from(custom, env_p, os_p, remembered, scanned, true)
+}
+
+/// Returns the best verified live proxy route (non-Direct) to pass into `agy` CLI subprocesses.
+pub fn resolve_live_proxy_for_cli() -> Option<ProxyRoute> {
+    let fast = resolve_proxy_candidates(false);
+    if let Some(r) = fast.into_iter().find(|r| r.url.is_some()) {
+        return Some(r);
+    }
+    probe_local_proxy_ports(false)
+        .into_iter()
+        .find(|r| r.url.is_some())
+}
+
+pub fn apply_proxy_env_to_cmd(cmd: &mut Command, route: Option<&ProxyRoute>) {
+    match route {
+        Some(r) => match r.url {
+            Some(ref u) => {
+                cmd.env("HTTPS_PROXY", u)
+                    .env("https_proxy", u)
+                    .env("HTTP_PROXY", u)
+                    .env("http_proxy", u)
+                    .env("ALL_PROXY", u)
+                    .env("all_proxy", u)
+                    .env("NO_PROXY", "localhost,127.0.0.1,::1")
+                    .env("no_proxy", "localhost,127.0.0.1,::1");
+            }
+            None => {
+                cmd.env_remove("HTTPS_PROXY")
+                    .env_remove("https_proxy")
+                    .env_remove("HTTP_PROXY")
+                    .env_remove("http_proxy")
+                    .env_remove("ALL_PROXY")
+                    .env_remove("all_proxy");
+            }
+        },
+        None => {}
+    }
+}
+
+pub fn build_agent_for_route(route: &ProxyRoute, timeout: Duration) -> Result<ureq::Agent, String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs_f64((timeout.as_secs_f64() * 0.6).clamp(3.0, 12.0)))
+        .timeout(timeout);
+    if let Some(ref proxy_str) = route.url {
+        let proxy = ureq::Proxy::new(proxy_str)
+            .map_err(|e| format!("代理配置无效 ({proxy_str}): {e}"))?;
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build())
+}
+
+fn should_failover_ureq_error(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::Transport(_) => true,
+        ureq::Error::Status(code, _) => matches!(*code, 407 | 502 | 503 | 504),
+    }
+}
+
+/// Fetches a URL text with automatic GFW / proxy failover:
+/// tries configured/system/env proxy -> direct -> auto-probed local Clash/v2ray ports.
+/// Returns `(body_text, working_route_label)`.
+pub fn fetch_text_smart(
+    url: &str,
+    timeout: Duration,
+    user_agent: &str,
+) -> Result<(String, String), String> {
+    let custom = configured_custom_proxy();
+    let custom_key = custom.as_deref().unwrap_or("").to_string();
+    let mut candidates = resolve_proxy_candidates(false);
+    let mut tried: HashSet<String> = HashSet::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut scanned = false;
+
+    loop {
+        let mut made_progress = false;
+        for route in &candidates {
+            let key = route
+                .url
+                .as_deref()
+                .unwrap_or("__direct__")
+                .to_ascii_lowercase();
+            if !tried.insert(key) {
+                continue;
+            }
+            made_progress = true;
+            let agent = match build_agent_for_route(route, timeout) {
+                Ok(a) => a,
+                Err(e) => {
+                    errors.push(format!("[{}] {e}", route.label()));
+                    continue;
+                }
+            };
+            match agent.get(url).set("User-Agent", user_agent).call() {
+                Ok(resp) => match resp.into_string() {
+                    Ok(body) => {
+                        remember_good_route(&custom_key, route);
+                        return Ok((body, route.label()));
+                    }
+                    Err(e) => {
+                        errors.push(format!("[{}] read: {e}", route.label()));
+                    }
+                },
+                Err(e) => {
+                    let failover = should_failover_ureq_error(&e);
+                    errors.push(format!("[{}] {e}", route.label()));
+                    if !failover {
+                        return Err(format!("GET {url} ({}): {e}", route.label()));
+                    }
+                }
+            }
+        }
+        if scanned || !made_progress {
+            break;
+        }
+        scanned = true;
+        let extra = probe_local_proxy_ports(false);
+        if extra.is_empty() {
+            break;
+        }
+        candidates.extend(extra);
+    }
+
+    Err(format!(
+        "所有网络通道均无法访问 {url}（已尝试 {} 路：{}）",
+        errors.len(),
+        errors
+            .into_iter()
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    ))
+}
+
+/// Downloads a URL to a local file with automatic GFW / proxy failover.
+/// Returns `working_route_label` on success.
+pub fn download_file_smart(
+    url: &str,
+    dest: &Path,
+    timeout: Duration,
+    user_agent: &str,
+) -> Result<String, String> {
+    let custom = configured_custom_proxy();
+    let custom_key = custom.as_deref().unwrap_or("").to_string();
+    let mut candidates = resolve_proxy_candidates(false);
+    let mut tried: HashSet<String> = HashSet::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut scanned = false;
+
+    loop {
+        let mut made_progress = false;
+        for route in &candidates {
+            let key = route
+                .url
+                .as_deref()
+                .unwrap_or("__direct__")
+                .to_ascii_lowercase();
+            if !tried.insert(key) {
+                continue;
+            }
+            made_progress = true;
+            let agent = match build_agent_for_route(route, timeout) {
+                Ok(a) => a,
+                Err(e) => {
+                    errors.push(format!("[{}] {e}", route.label()));
+                    continue;
+                }
+            };
+            match agent.get(url).set("User-Agent", user_agent).call() {
+                Ok(resp) => {
+                    let mut reader = resp.into_reader();
+                    let mut out = fs::File::create(dest)
+                        .map_err(|e| format!("创建下载临时文件失败: {e}"))?;
+                    match io::copy(&mut reader, &mut out) {
+                        Ok(_) => {
+                            remember_good_route(&custom_key, route);
+                            return Ok(route.label());
+                        }
+                        Err(e) => {
+                            let _ = fs::remove_file(dest);
+                            errors.push(format!("[{}] stream: {e}", route.label()));
+                        }
+                    }
+                }
+                Err(e) => {
+                    let failover = should_failover_ureq_error(&e);
+                    errors.push(format!("[{}] {e}", route.label()));
+                    if !failover {
+                        return Err(format!("下载失败 ({}): {e}", route.label()));
+                    }
+                }
+            }
+        }
+        if scanned || !made_progress {
+            break;
+        }
+        scanned = true;
+        let extra = probe_local_proxy_ports(false);
+        if extra.is_empty() {
+            break;
+        }
+        candidates.extend(extra);
+    }
+
+    Err(format!(
+        "所有网络通道均无法下载 {url}（已尝试 {} 路：{}）",
+        errors.len(),
+        errors
+            .into_iter()
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    ))
+}
+
+/// Returns a concise summary of the currently preferred network route (without issuing HTTP traffic).
+pub fn current_route_summary() -> String {
+    let custom = configured_custom_proxy();
+    if let Some(u) = custom {
+        return ProxyRoute::proxy(u, "自定义代理").label();
+    }
+    if let Some(r) = recall_good_route("") {
+        return r.label();
+    }
+    if let Some(r) = resolve_proxy_candidates(false).into_iter().next() {
+        return r.label();
+    }
+    "直连".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_and_win_proxy_parsing() {
+        assert_eq!(
+            normalize_proxy_url("127.0.0.1:7897").as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+        assert_eq!(
+            normalize_proxy_url("socks5://127.0.0.1:10808/").as_deref(),
+            Some("socks5://127.0.0.1:10808")
+        );
+        assert!(normalize_proxy_url("ftp://127.0.0.1:21").is_none());
+        assert!(normalize_proxy_url("http://bad host:7890").is_none());
+
+        assert_eq!(
+            parse_win_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7897").as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+        assert_eq!(
+            parse_win_proxy_server("socks=127.0.0.1:10808").as_deref(),
+            Some("socks5://127.0.0.1:10808")
+        );
+        assert_eq!(
+            parse_win_proxy_server("127.0.0.1:7897").as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+    }
+
+    #[test]
+    fn test_macos_scutil_and_candidate_ordering() {
+        let sample = "HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 7890\nHTTPSEnable : 1\nHTTPSProxy : 127.0.0.1\nHTTPSPort : 7897\n";
+        assert_eq!(
+            parse_macos_scutil_proxy(sample).as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+
+        let cands = build_proxy_candidates_from(
+            Some("127.0.0.1:9999".into()),
+            Some("http://127.0.0.1:7890".into()),
+            Some("http://127.0.0.1:7897".into()),
+            None,
+            vec![ProxyRoute::proxy(
+                "http://127.0.0.1:7897".into(),
+                "自动探测 Clash Verge",
+            )],
+            false,
+        );
+        let urls: Vec<Option<&str>> = cands.iter().map(|r| r.url.as_deref()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                Some("http://127.0.0.1:9999"),
+                Some("http://127.0.0.1:7897"),
+                Some("http://127.0.0.1:7890"),
+                None,
+            ]
+        );
+    }
 }

@@ -101,7 +101,7 @@ cargo build --release --manifest-path ~/.gemini/config/plugins/quota-matrix/rust
 - **聚焦 | 全景 双视图 & 平滑燃速**：
   - **聚焦模式**：突出当前登录账号与最快可切换账号时间点，适合狭长侧边栏；
   - **全景模式**：同屏查看「可用时间线」「双额与解锁总览」「消耗与缓存诊断」与账号详情卡片；内置滑动窗口燃速估算（`%/h` + ETA，避免冷启动虚高尖刺）。
-- **100% 官方 CLI 合规同步 & 多号轮转优化**：所有额度与当前账号识别全部通过官方文档化的 **`agy usage --json` + `agy login --status`**（要求 `agy >= v1.5.28`）完成，**零私有内部 RPC、零后台定时轮询、零凭据抓取**；支持 `agy login --status`（~0.8s）切号秒感知（换号立即打破冷却、防对话串号、自动解除受限熔断）以及 5h 余量 `<25%` 时 `Stop` 冷却自动缩至 `1m`（精准捕捉打空钟点），内置防嵌套递归与 403/受限自动熔断保护。
+- **100% 官方 CLI 合规同步 & 运行态按需轮询**：所有额度与当前账号识别全部通过官方文档化的 **`agy usage --json` + `agy login --status`**（要求 `agy >= v1.5.28`）完成，**零私有内部 RPC、零空闲空转、零凭据抓取**；支持 `agy login --status`（~0.5s）切号秒感知（换号立即打破冷却、防对话串号、自动解除受限熔断），任务运行期间通过 `PreInvocation` 非阻塞唤醒 + 运行态心跳按冷却间隔自动同步（5h `<25%` 或周限 `<15%` 自动缩至 `1m`，到点回血自动校准一次），空闲时零子进程空转，内置跨进程单飞锁、防嵌套递归与 403/受限自动熔断保护。
 - **一键防录屏脱敏**：开启右上角隐私开关后，完整遮挡所有面板（时间线、总览、卡片、Reset 对照、异常 Prompt 与错误横幅）中的真实邮箱、别名与头像，DOM 中不残留真实账户标识。
 
 ---
@@ -139,7 +139,7 @@ antigravity-quota-matrix/
 | `research_quota_reset` | Model + App | 拉取 X 上 `@_mohansolo` 全局 Reset 公告与历史记录，结合官方 `agy` CLI 实时探针审计各账号同步状态 |
 | `propagate_global_reset` | Model + App | 将官方全局 Gemini Reset 同步扩散到最后活跃早于 Reset 的离线账号（解除陈旧锁定并标记待校准） |
 | `revert_global_reset_propagation` | Model + App | 将尚未切号实测校准的账号恢复至 Reset 扩散前的原始配额与周限快照 |
-| `set_quota_config` | Model + App | 调整 `Stop` Hook 同步冷却（`0`=仅手动，`60–1800s`）、主题、排序、视图、隐私脱敏、计价口径及时间线偏好 |
+| `set_quota_config` | Model + App | 调整活跃任务轮询与 `Stop` Hook 冷却（`0`=仅手动，`60–1800s`）、主题、排序、视图、隐私脱敏、计价口径及时间线偏好 |
 | `set_account_meta` | Model + App | 设置账号自定义备注（`alias`）或置顶（`pinned`） |
 | `remove_quota_account` | App | 移除非当前账号的历史记录（不影响账号本身） |
 | `get_quota_snapshot` | App | 读取本地缓存快照供前端展示与倒计时刷新（纯本地读盘，不发任何外部请求） |
@@ -176,7 +176,7 @@ node scripts/test_ui_bundle.js
 
 ## 本地隐私与安全 / Privacy & Security
 
-- **100% 官方合规通道**：额度查询仅调用本机未修改的官方 `agy usage --json` 与 `agy login --status`（需安装官方 Antigravity CLI `v1.5.28+`），**不调用任何未公开的内部 Language Server RPC、不提取 OAuth Token、不做后台定时轮询**；对话 Token 取证仅在本地只读解析本机日志。
+- **100% 官方合规通道**：额度查询仅调用本机未修改的官方 `agy usage --json` 与 `agy login --status`（需安装官方 Antigravity CLI `v1.5.28+`），**不调用任何未公开的内部 Language Server RPC、不提取 OAuth Token、不在空闲态盲目轮询**；对话 Token 取证仅在本地只读解析本机日志。
 - **可选只读外部查询**：仅当触发版本更新检测或「Reset 调研」时，才会向 GitHub Release / `varunreset.com` / `api.fxtwitter.com` 发起公开只读 GET 请求；**绝不上传任何用户邮箱、别名、头像或账户令牌**。
 - **数据完全隔离**：全部历史与配置仅保存在本地 `data/state.json`，`data/` 已纳入 `.gitignore`，仓库中不含任何真实个人账户数据。
 

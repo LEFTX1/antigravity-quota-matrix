@@ -192,6 +192,7 @@ const MAX_LOG_BYTES: u64 = 100 * 1024;
 const TRIM_LOG_BYTES: usize = 50 * 1024;
 const LOCK_STALE_SEC: u64 = 12;
 const LOCK_TIMEOUT_SEC: f64 = 6.0;
+const AGY_FETCH_LOCK_STALE_SEC: u64 = 35;
 
 const LEGACY_DATA_FILES: &[&str] = &[
     "state.json",
@@ -295,6 +296,10 @@ pub fn lock_path() -> PathBuf {
     get_data_dir().join("state.lock")
 }
 
+pub fn agy_fetch_lock_path() -> PathBuf {
+    get_data_dir().join("agy_fetch.lock")
+}
+
 pub fn notify_port_path() -> PathBuf {
     get_data_dir().join("mcp_notify.json")
 }
@@ -361,6 +366,65 @@ pub fn state_lock() -> StateLockGuard {
         }
     }
     StateLockGuard { path: lp, acquired }
+}
+
+pub struct AgyFetchLockGuard {
+    path: PathBuf,
+}
+
+impl Drop for AgyFetchLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn try_create_agy_fetch_lock(lp: &Path) -> Option<AgyFetchLockGuard> {
+    if let Some(parent) = lp.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    for _ in 0..2 {
+        match OpenOptions::new().write(true).create_new(true).open(lp) {
+            Ok(mut f) => {
+                let _ = write!(f, "{}", std::process::id());
+                return Some(AgyFetchLockGuard {
+                    path: lp.to_path_buf(),
+                });
+            }
+            Err(_) => {
+                let stale = fs::metadata(lp)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .map(|mt| mt.elapsed().unwrap_or_default().as_secs() > AGY_FETCH_LOCK_STALE_SEC)
+                    .unwrap_or(false);
+                if stale {
+                    let _ = fs::remove_file(lp);
+                    continue;
+                }
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// Non-blocking cross-process single-flight lock for `agy usage --json`.
+pub fn try_agy_fetch_lock() -> Option<AgyFetchLockGuard> {
+    try_create_agy_fetch_lock(&agy_fetch_lock_path())
+}
+
+/// Blocking cross-process lock for manual refreshes (`refresh_quota_now` / `probe_agy_quota`).
+pub fn wait_agy_fetch_lock(max_wait_sec: f64) -> Option<AgyFetchLockGuard> {
+    let lp = agy_fetch_lock_path();
+    let deadline = Instant::now() + Duration::from_secs_f64(max_wait_sec.clamp(0.5, 30.0));
+    loop {
+        if let Some(g) = try_create_agy_fetch_lock(&lp) {
+            return Some(g);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
 }
 
 pub fn default_state() -> Value {
@@ -575,6 +639,24 @@ pub fn sanitize_config(raw: Option<&Value>, current: Option<&Value>) -> Value {
         hud_items = PILL_ORDER.iter().map(|s| (*s).to_string()).collect();
     }
     merged.insert("hud_pill_items".into(), json!(hud_items));
+
+    let auto_upd_cli = merged
+        .get("auto_update_agy_cli")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    merged.insert("auto_update_agy_cli".into(), json!(auto_upd_cli));
+
+    let raw_proxy = merged
+        .get("proxy_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let clean_proxy = if raw_proxy.is_empty() {
+        String::new()
+    } else {
+        crate::proxy::normalize_proxy_url(raw_proxy).unwrap_or_default()
+    };
+    merged.insert("proxy_url".into(), json!(clean_proxy));
 
     Value::Object(merged)
 }
@@ -1183,6 +1265,26 @@ pub(crate) mod tests {
         assert!((fams["Gemini 4 Neon"]["fraction"].as_f64().unwrap() - 0.88).abs() < 1e-6);
         assert!(fams.contains_key("Gemini 4 Hydrogen"));
         assert!(fams.contains_key("Orchestrator (Neon)"));
+
+        env::remove_var(DATA_DIR_ENV);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_agy_fetch_lock_single_flight() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let tmp = env::temp_dir().join(format!("qm_rust_agylock_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var(DATA_DIR_ENV, &tmp);
+
+        {
+            let g1 = try_agy_fetch_lock();
+            assert!(g1.is_some());
+            assert!(try_agy_fetch_lock().is_none());
+        }
+        // Released on drop
+        assert!(try_agy_fetch_lock().is_some());
 
         env::remove_var(DATA_DIR_ENV);
         let _ = fs::remove_dir_all(&tmp);

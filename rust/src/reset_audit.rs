@@ -2,7 +2,7 @@ use crate::agy_client::probe_agy_quota;
 use crate::analytics::{display_name_for, effective_pool, get_snapshot};
 use crate::constants::WEEKLY_LIMIT_FRACTION;
 use crate::core::apply_record;
-use crate::proxy::build_external_agent;
+use crate::proxy::fetch_text_smart;
 use crate::storage::{get_data_dir, load_state, now_epoch, save_state, state_lock};
 use chrono::DateTime;
 use serde_json::{json, Value};
@@ -29,13 +29,9 @@ fn lead_info() -> Value {
 }
 
 fn default_fetch_text(url: &str, timeout_sec: f64) -> Result<String, String> {
-    let agent = build_external_agent(Duration::from_secs_f64(timeout_sec.max(2.0)));
-    let resp = agent
-        .get(url)
-        .set("User-Agent", "antigravity-quota-matrix/3.2.0")
-        .call()
-        .map_err(|e| format!("GET {url}: {e}"))?;
-    resp.into_string().map_err(|e| format!("read {url}: {e}"))
+    let ua = concat!("antigravity-quota-matrix/", env!("CARGO_PKG_VERSION"));
+    let (body, _route) = fetch_text_smart(url, Duration::from_secs_f64(timeout_sec.max(2.0)), ua)?;
+    Ok(body)
 }
 
 fn parse_iso_ms(raw: Option<&str>) -> i64 {

@@ -59,6 +59,44 @@ pub fn transcript_roots() -> Vec<PathBuf> {
     ]
 }
 
+/// Fast local-disk check for whether any conversation transcript was modified within `window_sec`.
+/// Short-circuits on the first recent file without reading file contents.
+pub fn has_recent_transcript_activity(window_sec: f64, now: f64) -> bool {
+    if window_sec <= 0.0 || now <= 0.0 {
+        return false;
+    }
+    let cutoff = now - window_sec;
+    for root in transcript_roots() {
+        let brain = root.join("brain");
+        let Ok(rd) = fs::read_dir(&brain) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let logs = entry.path().join(".system_generated").join("logs");
+            for fname in ["transcript.jsonl", "transcript_full.jsonl"] {
+                let p = logs.join(fname);
+                if let Ok(meta) = fs::metadata(&p) {
+                    if meta.is_file() {
+                        if let Ok(mt) = meta.modified() {
+                            let m_sec = mt
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs_f64();
+                            if m_sec >= cutoff && m_sec <= now + 15.0 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn scan_transcript_files() -> Vec<(String, PathBuf, f64, u64)> {
     let custom_env = env::var(TRANSCRIPT_ROOTS_ENV)
         .map(|s| !s.trim().is_empty())
