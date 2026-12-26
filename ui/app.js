@@ -55,6 +55,7 @@
     agyUpdateChecking: false,
     agyUpdateApplying: false,
     agyUpdateInfo: null,
+    agyUpdateProgress: null,
     agyUpdateNotice: "",
     agyUpdateErr: "",
     agyCopiedUntil: 0,
@@ -1313,6 +1314,11 @@
       const next = snap.agy_cli;
       if (!prev.checked_at_ms || (next.checked_at_ms && next.checked_at_ms >= prev.checked_at_ms) || next.current_version !== prev.current_version) {
         S.agyUpdateInfo = { ...prev, ...next };
+      }
+      if (next.update_progress && next.update_progress.status === "running") {
+        S.agyUpdateApplying = true;
+        S.agyUpdateProgress = next.update_progress;
+        startAgyUpdatePoller(500);
       }
     }
     const acctEmails = new Set((snap?.accounts || []).map((a) => a.email));
@@ -5476,6 +5482,91 @@
     return cmds.update || "agy update";
   }
 
+  function fmtBytesSize(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+    return `${Math.max(0, Math.round(b))} B`;
+  }
+
+  function fmtTransferSpeed(bps) {
+    const v = Number(bps) || 0;
+    if (v <= 0) return "";
+    if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB/s`;
+    if (v >= 1024) return `${Math.round(v / 1024)} KB/s`;
+    return `${Math.round(v)} B/s`;
+  }
+
+  function agyApplyBtnText(agyInfo, isBanner) {
+    const prog = S.agyUpdateProgress;
+    const isInstall = agyInfo?.installed === false;
+    if (S.agyUpdateApplying) {
+      const ph = prog?.phase || "";
+      const pct = Number(prog?.pct) || 0;
+      if (ph === "downloading" && (Number(prog?.total_bytes) || 0) > 0) {
+        return `${isInstall ? "安装中" : "更新中"} ${Math.round(pct)}%`;
+      }
+      if (ph === "verifying") return "校验 SHA-512…";
+      if (ph === "installing") return "安装配置中…";
+      if (ph === "syncing") return "同步额度中…";
+      return isBanner ? (isInstall ? "安装中…" : "更新中…") : "下载校验中…";
+    }
+    if (isBanner) {
+      return isInstall
+        ? "一键安装 agy CLI"
+        : `一键更新 agy${agyInfo?.latest_version ? ` v${agyInfo.latest_version}` : ""}`;
+    }
+    return isInstall ? "一键安装 agy" : (agyInfo?.has_update ? "一键更新 agy" : "重新校验/更新");
+  }
+
+  function renderAgyProgressHtml(prog, compact = false) {
+    if (!S.agyUpdateApplying && prog?.status !== "running") return "";
+    const p = prog || {};
+    const ph = p.phase || "checking";
+    const dl = Number(p.downloaded_bytes) || 0;
+    const tot = Number(p.total_bytes) || 0;
+    const pct = tot > 0 ? Math.max(0, Math.min(100, Number(p.pct) || (dl / tot) * 100)) : 0;
+    const spd = fmtTransferSpeed(p.speed_bps);
+    const ver = p.target_version ? ` v${p.target_version}` : "";
+    const route = p.route ? ` · ${p.route}` : "";
+
+    let label = p.message || "正在准备下载官方 agy CLI…";
+    let rightText = "";
+    let determinate = false;
+    if (ph === "checking") {
+      label = "正在获取官方 agy CLI 清单…";
+    } else if (ph === "downloading") {
+      if (tot > 0) {
+        determinate = true;
+        label = `下载官方 agy CLI${ver} · ${fmtBytesSize(dl)} / ${fmtBytesSize(tot)}${spd ? ` · ${spd}` : ""}${route}`;
+        rightText = `${Math.round(pct)}%`;
+      } else {
+        label = `下载官方 agy CLI${ver}${dl > 0 ? ` · ${fmtBytesSize(dl)}` : "…"}${spd ? ` · ${spd}` : ""}${route}`;
+      }
+    } else if (ph === "verifying") {
+      label = `下载完成（${tot > 0 ? fmtBytesSize(tot) : fmtBytesSize(dl)}），正在校验 SHA-512…`;
+      rightText = "校验中";
+    } else if (ph === "installing") {
+      label = p.message || "SHA-512 校验通过，正在安装并配置 agy CLI…";
+      rightText = "安装中";
+    } else if (ph === "syncing") {
+      label = p.message || "安装完成，正在同步账号登录态与实时额度…";
+      rightText = "同步中";
+    }
+
+    return `
+      <div class="agy-prog-wrap ${compact ? "is-compact" : ""}">
+        <div class="agy-prog-head">
+          <span class="agy-prog-label">${esc(label)}</span>
+          ${rightText ? `<span class="agy-prog-pct">${esc(rightText)}</span>` : ""}
+        </div>
+        <div class="agy-prog-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${determinate ? `aria-valuenow="${Math.round(pct)}"` : ""}>
+          <div class="agy-prog-fill ${determinate ? "" : "is-indeterminate"}" style="width:${determinate ? pct.toFixed(1) : 36}%"></div>
+        </div>
+      </div>`;
+  }
+
   function renderUpdateModalHtml() {
     const info = S.updateInfo || {};
     const agy = S.agyUpdateInfo || S.snap?.agy_cli || {};
@@ -5538,6 +5629,7 @@
         </div>
         ${agyNotesHtml ? `<div class="upd-notes">${agyNotesHtml}</div>` : ""}
         ${(agy.path_conflicts || []).length > 1 ? `<div class="banner is-warn"><span class="banner-main">${ico("alert", 13)}<span>检测到 ${agy.path_conflicts.length} 个 agy 路径冲突，请确认 PATH 优先命中新版：${esc(maskText(agy.path_conflicts[0], buildPrivacyMap(S.snap)))}</span></span></div>` : ""}
+        ${renderAgyProgressHtml(S.agyUpdateProgress, false)}
         ${S.agyUpdateNotice ? `<div class="upd-notice">${esc(S.agyUpdateNotice)}</div>` : ""}
         ${agyErrText ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(agyErrText)}</span></span></div>` : ""}
         <div class="upd-cmd" title="终端备用更新命令">
@@ -5548,7 +5640,7 @@
         </div>
         <div class="upd-section-actions">
           <button type="button" class="btn sm ${S.agyUpdateChecking ? "spinning" : ""}" id="btn-agy-check" ${S.agyUpdateChecking || S.agyUpdateApplying ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.agyUpdateChecking ? "抓取中" : "检查 CLI"}</span></button>
-          <button type="button" class="btn sm ${agyHasNew ? "accent-cta" : ""}" id="btn-agy-apply" ${S.agyUpdateApplying || S.agyUpdateChecking ? "disabled" : ""}>${ico("update", 12)}<span>${S.agyUpdateApplying ? "下载校验中…" : (!agyInstalled ? "一键安装 agy" : agyHasNew ? "一键更新 agy" : "重新校验/更新")}</span></button>
+          <button type="button" class="btn sm ${agyHasNew ? "accent-cta" : ""}" id="btn-agy-apply" ${S.agyUpdateApplying || S.agyUpdateChecking ? "disabled" : ""}>${ico("update", 12)}<span>${esc(agyApplyBtnText(agy, false))}</span></button>
         </div>
       </div>`;
 
@@ -5799,16 +5891,19 @@
     const agyBannerBtns = showAgyBannerAct
       ? `<span class="banner-actions">
            ${(agyBannerInfo.has_update || agyBannerInfo.installed === false)
-             ? `<button type="button" class="btn sm accent-cta" id="btn-banner-agy-update" ${S.agyUpdateApplying ? "disabled" : ""}>${ico("update", 12)}<span>${S.agyUpdateApplying ? "更新中…" : (agyBannerInfo.installed === false ? "一键安装 agy CLI" : `一键更新 agy${agyBannerInfo.latest_version ? ` v${esc(agyBannerInfo.latest_version)}` : ""}`)}</span></button>`
+             ? `<button type="button" class="btn sm accent-cta" id="btn-banner-agy-update" ${S.agyUpdateApplying ? "disabled" : ""}>${ico("update", 12)}<span>${esc(agyApplyBtnText(agyBannerInfo, true))}</span></button>`
              : `<button type="button" class="btn sm" id="btn-banner-agy-check" ${S.agyUpdateChecking ? "disabled" : ""}>${ico("update", 12)}<span>检查 agy 更新</span></button>`}
          </span>`
       : "";
+    const showMainErrBanner = Boolean(snapErr && !snap.connected);
+    const agyBannerProg = S.agyUpdateApplying ? renderAgyProgressHtml(S.agyUpdateProgress, true) : "";
 
     root.innerHTML = `
       <div class="shell">
         ${renderTopbar(snap, pmap)}
         ${renderSettingsPopover(snap)}
-        ${snapErr && !snap.connected ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(snapErr, pmap))}</span></span>${agyBannerBtns}</div>` : ""}
+        ${showMainErrBanner ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(snapErr, pmap))}</span></span>${agyBannerBtns}${agyBannerProg}</div>` : (agyBannerProg ? `<div class="banner is-warn">${agyBannerProg}</div>` : "")}
+        ${!S.updateModalOpen && S.agyUpdateErr ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(S.agyUpdateErr, pmap))}</span></span><span class="banner-actions"><button type="button" class="btn sm" id="btn-banner-open-update">${ico("settings", 12)}<span>代理与详情</span></button><button type="button" class="btn sm icon-only" id="btn-banner-agy-err-close" aria-label="关闭提示">✕</button></span></div>` : ""}
         ${S.err ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(S.err, pmap))}</span></span></div>` : ""}
         ${mainBody}
       </div>`;
@@ -6038,29 +6133,129 @@
     }
   }
 
+  let agyUpdatePollTimer = null;
+  let agyUpdatePollInFlight = false;
+  let agyUpdatePollFailCount = 0;
+
+  function stopAgyUpdatePoller() {
+    if (agyUpdatePollTimer) {
+      clearTimeout(agyUpdatePollTimer);
+      agyUpdatePollTimer = null;
+    }
+    agyUpdatePollInFlight = false;
+    agyUpdatePollFailCount = 0;
+  }
+
+  function renderAgyProgressSafe() {
+    if (document.activeElement?.id === "upd-proxy-input") {
+      // Avoid interrupting keyboard input inside the proxy override box while polling
+      return;
+    }
+    render();
+  }
+
+  function finishAgyCliUpdateResult(sc, fallbackErr) {
+    stopAgyUpdatePoller();
+    S.agyUpdateApplying = false;
+    S.agyUpdateProgress = null;
+    if (!sc || !sc.ok) {
+      S.agyUpdateErr = sc?.error || fallbackErr || "agy CLI 更新失败，请检查代理或使用备用命令";
+      showToast(`agy CLI 操作失败：${S.agyUpdateErr.slice(0, 64)}`);
+    } else {
+      S.agyUpdateErr = "";
+      S.agyUpdateInfo = { ...(S.agyUpdateInfo || {}), ...sc, has_update: false, installed: true };
+      S.agyUpdateNotice = sc.message || `官方 agy CLI 已更新至 v${sc.updated_version || ""}`;
+      if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+      showToast(sc.snapshot?.connected ? `agy 已就绪 v${sc.updated_version || ""} 并恢复同步` : (sc.message || `agy CLI 已更新至 v${sc.updated_version || ""}`));
+    }
+    render();
+  }
+
+  function startAgyUpdatePoller(delayMs = 650) {
+    if (agyUpdatePollTimer) return;
+    agyUpdatePollTimer = setTimeout(pollAgyUpdateStatus, delayMs);
+  }
+
+  async function pollAgyUpdateStatus() {
+    agyUpdatePollTimer = null;
+    if (!S.agyUpdateApplying || agyUpdatePollInFlight) return;
+    agyUpdatePollInFlight = true;
+    try {
+      const res = await app.callServerTool({
+        name: "apply_agy_cli_update",
+        arguments: { status_only: true }
+      });
+      const sc = res?.structuredContent;
+      agyUpdatePollFailCount = 0;
+      if (res?.isError) {
+        finishAgyCliUpdateResult(null, res.content?.[0]?.text || "查询 agy CLI 更新状态失败");
+        return;
+      }
+      if (sc?.in_progress || sc?.progress?.status === "running") {
+        S.agyUpdateProgress = sc.progress || S.agyUpdateProgress;
+        renderAgyProgressSafe();
+        agyUpdatePollInFlight = false;
+        startAgyUpdatePoller(650);
+        return;
+      }
+      if (sc && (sc.progress?.status === "done" || sc.progress?.status === "error" || sc.ok === false || sc.updated_version)) {
+        finishAgyCliUpdateResult(sc, "");
+        return;
+      }
+      stopAgyUpdatePoller();
+      S.agyUpdateApplying = false;
+      S.agyUpdateProgress = null;
+      render();
+    } catch (e) {
+      agyUpdatePollFailCount += 1;
+      if (agyUpdatePollFailCount >= 5) {
+        finishAgyCliUpdateResult(null, formatUpdateToolError(e));
+        return;
+      }
+      agyUpdatePollInFlight = false;
+      startAgyUpdatePoller(1200);
+      return;
+    } finally {
+      agyUpdatePollInFlight = false;
+    }
+  }
+
   async function applyAgyCliUpdateNow() {
     if (S.agyUpdateApplying) return;
+    stopAgyUpdatePoller();
     S.agyUpdateApplying = true;
     S.agyUpdateErr = "";
     S.agyUpdateNotice = "";
+    S.agyUpdateProgress = {
+      status: "running",
+      phase: "checking",
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      speed_bps: 0,
+      pct: 0,
+      message: "正在启动官方 agy CLI 下载任务…"
+    };
     render();
     try {
-      const res = await app.callServerTool({ name: "apply_agy_cli_update", arguments: {} });
+      const res = await app.callServerTool({
+        name: "apply_agy_cli_update",
+        arguments: { background: true }
+      });
       const sc = res?.structuredContent;
-      if (res?.isError || !sc?.ok) {
-        S.agyUpdateErr = sc?.error || res?.content?.[0]?.text || "agy CLI 更新失败，请检查代理或使用备用命令";
-        showToast("agy CLI 更新失败，请查看详情");
-      } else {
-        S.agyUpdateInfo = { ...(S.agyUpdateInfo || {}), ...sc, has_update: false };
-        S.agyUpdateNotice = sc.message || `官方 agy CLI 已更新至 v${sc.updated_version || ""}`;
-        if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
-        showToast(sc.snapshot?.connected ? `agy 已更新至 v${sc.updated_version || ""} 并恢复同步` : `agy CLI 已更新至 v${sc.updated_version || ""}`);
+      if (res?.isError) {
+        finishAgyCliUpdateResult(null, res.content?.[0]?.text || "agy CLI 更新失败，请检查代理或使用备用命令");
+        return;
       }
+      if (sc?.in_progress || sc?.progress?.status === "running") {
+        S.agyUpdateProgress = sc.progress || S.agyUpdateProgress;
+        showToast(sc.started === false ? "官方 agy CLI 正在后台下载中…" : "已开始后台下载官方 agy CLI（支持断点续传）");
+        render();
+        startAgyUpdatePoller(550);
+        return;
+      }
+      finishAgyCliUpdateResult(sc, res?.content?.[0]?.text || "");
     } catch (e) {
-      S.agyUpdateErr = formatUpdateToolError(e);
-    } finally {
-      S.agyUpdateApplying = false;
-      render();
+      finishAgyCliUpdateResult(null, formatUpdateToolError(e));
     }
   }
 
@@ -6243,6 +6438,7 @@
     return JSON.stringify([
       sc.connected, sc.status_state, sc.last_error, sc.last_poll_ms, sc.current,
       sc.config, sc.hud, sc.agy_cli?.latest_version, sc.agy_cli?.has_update,
+      sc.agy_cli?.update_progress?.status, sc.agy_cli?.update_progress?.phase, sc.agy_cli?.update_progress?.pct,
       sc.reset_badge?.has_new_reset, sc.reset_badge?.needs_propagation,
       sc.fleet?.ready_accounts, sc.fleet?.residual_accounts, sc.fleet?.recommended?.email,
       (sc.accounts || []).map((a) => [
@@ -6449,11 +6645,21 @@
       QMMotion.rememberTrigger(btn);
       S.updateModalOpen = true;
       S.updateErr = "";
-      S.agyUpdateErr = "";
       renderModals();
       if (!S.updateInfo || !S.updateInfo.ok || !S.agyUpdateInfo || !S.agyUpdateInfo.checked_at_ms) {
         checkPluginUpdate(true, false);
       }
+      return;
+    }
+    if (btn.id === "btn-banner-open-update") {
+      QMMotion.rememberTrigger(btn);
+      S.updateModalOpen = true;
+      renderModals();
+      return;
+    }
+    if (btn.id === "btn-banner-agy-err-close") {
+      S.agyUpdateErr = "";
+      render();
       return;
     }
     if (btn.id === "btn-banner-agy-update") {

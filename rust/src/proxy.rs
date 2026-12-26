@@ -1,8 +1,8 @@
 use crate::storage::load_state_arc;
 use std::collections::{HashMap, HashSet};
 use std::env;
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::Command;
@@ -627,6 +627,289 @@ pub fn build_agent_for_route(route: &ProxyRoute, timeout: Duration) -> Result<ur
     Ok(builder.build())
 }
 
+/// Builds a streaming download agent using connect/read/write idle timeouts WITHOUT an overall
+/// wall-clock `.timeout(...)` cap. In `ureq 2.x`, `.timeout()` limits the entire response body
+/// download duration and overrides `.timeout_read()`, which would abort large binaries (e.g. 335 MB
+/// `agy` CLI) mid-stream on moderate-speed proxy connections.
+pub fn build_download_agent_for_route(
+    route: &ProxyRoute,
+    idle_read_timeout: Duration,
+) -> Result<ureq::Agent, String> {
+    let read_to = idle_read_timeout.clamp(Duration::from_secs(15), Duration::from_secs(120));
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(read_to)
+        .timeout_write(Duration::from_secs(15));
+    if let Some(ref proxy_str) = route.url {
+        let proxy = ureq::Proxy::new(proxy_str)
+            .map_err(|e| format!("代理配置无效 ({proxy_str}): {e}"))?;
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build())
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadProgress {
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub speed_bps: u64,
+    pub route: String,
+}
+
+/// Parses HTTP `Content-Range` header (e.g. `bytes 100-199/500` or `bytes */500`) into
+/// `(range_start, total_size)`.
+pub fn parse_content_range(header: &str) -> (Option<u64>, Option<u64>) {
+    let trimmed = header.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("bytes ")
+        .or_else(|| trimmed.strip_prefix("BYTES "))
+    else {
+        return (None, None);
+    };
+    let Some((range_part, total_part)) = rest.split_once('/') else {
+        return (None, None);
+    };
+    let total = if total_part.trim() == "*" {
+        None
+    } else {
+        total_part.trim().parse::<u64>().ok()
+    };
+    let start = if range_part.trim() == "*" {
+        None
+    } else {
+        range_part
+            .split_once('-')
+            .and_then(|(s, _)| s.trim().parse::<u64>().ok())
+    };
+    (start, total)
+}
+
+fn download_single_route_resumable<F>(
+    route: &ProxyRoute,
+    url: &str,
+    dest: &Path,
+    idle_read_timeout: Duration,
+    user_agent: &str,
+    resume_if_exists: bool,
+    on_progress: &mut F,
+) -> Result<(), (String, bool)>
+where
+    F: FnMut(DownloadProgress),
+{
+    const MAX_RANGE_RETRIES: usize = 6;
+    const CHUNK_SIZE: usize = 64 * 1024;
+    const PROGRESS_INTERVAL_MS: u128 = 250;
+
+    let agent = build_download_agent_for_route(route, idle_read_timeout)
+        .map_err(|e| (format!("[{}] {e}", route.label()), true))?;
+    let route_label = route.label();
+
+    let mut downloaded: u64 = if resume_if_exists {
+        fs::metadata(dest).map(|m| m.len()).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut expected_total: u64 = 0;
+    let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut consecutive_no_progress = 0usize;
+
+    for attempt in 0..MAX_RANGE_RETRIES {
+        let mut req = agent.get(url).set("User-Agent", user_agent);
+        let requested_range = downloaded > 0;
+        if requested_range {
+            req = req.set("Range", &format!("bytes={downloaded}-"));
+        }
+
+        match req.call() {
+            Ok(resp) => {
+                let status = resp.status();
+                let content_len = resp
+                    .header("content-length")
+                    .and_then(|s| s.trim().parse::<u64>().ok());
+                let content_range = resp.header("content-range").map(parse_content_range);
+
+                let mut out = if status == 206 && requested_range {
+                    let (start_opt, total_opt) = content_range.unwrap_or((None, None));
+                    if start_opt != Some(downloaded) {
+                        // Unexpected partial offset; restart cleanly from byte 0
+                        downloaded = 0;
+                        expected_total = 0;
+                        let _ = fs::remove_file(dest);
+                        continue;
+                    }
+                    if let Some(tot) = total_opt {
+                        expected_total = tot;
+                    } else if let Some(cl) = content_len {
+                        expected_total = downloaded.saturating_add(cl);
+                    }
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(dest)
+                        .map_err(|e| (format!("打开续传临时文件失败: {e}"), false))?
+                } else {
+                    // Fresh 200 OK (either first download or server ignored Range)
+                    downloaded = 0;
+                    expected_total = content_len.unwrap_or(0);
+                    fs::File::create(dest)
+                        .map_err(|e| (format!("创建下载临时文件失败: {e}"), false))?
+                };
+
+                let mut reader = resp.into_reader();
+                let mut attempt_bytes: u64 = 0;
+                let mut win_start = Instant::now();
+                let mut win_bytes: u64 = 0;
+                let mut smooth_bps: u64 = 0;
+                let mut last_emit = Instant::now() - Duration::from_millis(PROGRESS_INTERVAL_MS as u64);
+
+                on_progress(DownloadProgress {
+                    downloaded_bytes: downloaded,
+                    total_bytes: expected_total,
+                    speed_bps: 0,
+                    route: route_label.clone(),
+                });
+
+                let mut stream_err: Option<String> = None;
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if let Err(e) = out.write_all(&buf[..n]) {
+                                stream_err = Some(format!("写入下载临时文件失败: {e}"));
+                                break;
+                            }
+                            let nu = n as u64;
+                            downloaded = downloaded.saturating_add(nu);
+                            attempt_bytes = attempt_bytes.saturating_add(nu);
+                            win_bytes = win_bytes.saturating_add(nu);
+
+                            let win_dt = win_start.elapsed().as_secs_f64();
+                            if win_dt >= 0.5 {
+                                let inst_bps = (win_bytes as f64 / win_dt) as u64;
+                                smooth_bps = if smooth_bps == 0 {
+                                    inst_bps
+                                } else {
+                                    ((smooth_bps as f64 * 0.65) + (inst_bps as f64 * 0.35)) as u64
+                                };
+                                win_start = Instant::now();
+                                win_bytes = 0;
+                            }
+
+                            if last_emit.elapsed().as_millis() >= PROGRESS_INTERVAL_MS {
+                                let eff_bps = if smooth_bps > 0 {
+                                    smooth_bps
+                                } else {
+                                    let dt = win_start.elapsed().as_secs_f64().max(0.05);
+                                    (win_bytes as f64 / dt) as u64
+                                };
+                                on_progress(DownloadProgress {
+                                    downloaded_bytes: downloaded,
+                                    total_bytes: expected_total,
+                                    speed_bps: eff_bps,
+                                    route: route_label.clone(),
+                                });
+                                last_emit = Instant::now();
+                            }
+                        }
+                        Err(e) => {
+                            stream_err = Some(format!("stream: {e}"));
+                            break;
+                        }
+                    }
+                }
+                let _ = out.flush();
+
+                if let Some(err_s) = stream_err {
+                    if attempt_bytes > 0 {
+                        consecutive_no_progress = 0;
+                    } else {
+                        consecutive_no_progress += 1;
+                    }
+                    if attempt + 1 < MAX_RANGE_RETRIES && downloaded > 0 && consecutive_no_progress < 2 {
+                        thread::sleep(Duration::from_millis(500 * (attempt as u64 + 1).min(4)));
+                        continue;
+                    }
+                    if !resume_if_exists {
+                        let _ = fs::remove_file(dest);
+                    }
+                    return Err((format!("[{route_label}] {err_s}"), true));
+                }
+
+                if expected_total > 0 && downloaded < expected_total {
+                    if attempt_bytes > 0 {
+                        consecutive_no_progress = 0;
+                    } else {
+                        consecutive_no_progress += 1;
+                    }
+                    if attempt + 1 < MAX_RANGE_RETRIES && consecutive_no_progress < 2 {
+                        thread::sleep(Duration::from_millis(500 * (attempt as u64 + 1).min(4)));
+                        continue;
+                    }
+                    if !resume_if_exists {
+                        let _ = fs::remove_file(dest);
+                    }
+                    return Err((
+                        format!(
+                            "[{route_label}] 下载提前结束（已收到 {downloaded}/{expected_total} 字节）"
+                        ),
+                        true,
+                    ));
+                }
+
+                on_progress(DownloadProgress {
+                    downloaded_bytes: downloaded,
+                    total_bytes: expected_total.max(downloaded),
+                    speed_bps: smooth_bps,
+                    route: route_label.clone(),
+                });
+                return Ok(());
+            }
+            Err(ureq::Error::Status(416, resp)) if requested_range => {
+                let (_, total_opt) = resp
+                    .header("content-range")
+                    .map(parse_content_range)
+                    .unwrap_or((None, None));
+                if let Some(tot) = total_opt {
+                    if tot > 0 && downloaded == tot {
+                        on_progress(DownloadProgress {
+                            downloaded_bytes: downloaded,
+                            total_bytes: tot,
+                            speed_bps: 0,
+                            route: route_label.clone(),
+                        });
+                        return Ok(());
+                    }
+                }
+                // Stale or oversized partial file: discard and retry from byte 0
+                downloaded = 0;
+                expected_total = 0;
+                let _ = fs::remove_file(dest);
+                if attempt + 1 < MAX_RANGE_RETRIES {
+                    continue;
+                }
+                return Err((format!("[{route_label}] HTTP 416 Range Not Satisfiable"), true));
+            }
+            Err(e) => {
+                let failover = should_failover_ureq_error(&e);
+                if !failover {
+                    return Err((format!("下载失败 ({route_label}): {e}"), false));
+                }
+                consecutive_no_progress += 1;
+                if downloaded > 0 && attempt + 1 < MAX_RANGE_RETRIES && consecutive_no_progress < 2 {
+                    thread::sleep(Duration::from_millis(600 * (attempt as u64 + 1).min(4)));
+                    continue;
+                }
+                return Err((format!("[{route_label}] {e}"), true));
+            }
+        }
+    }
+
+    if !resume_if_exists {
+        let _ = fs::remove_file(dest);
+    }
+    Err((format!("[{route_label}] 多次断点续传重试后仍未完成下载"), true))
+}
+
 fn should_failover_ureq_error(err: &ureq::Error) -> bool {
     match err {
         ureq::Error::Transport(_) => true,
@@ -791,14 +1074,20 @@ pub fn fetch_text_smart(
     ))
 }
 
-/// Downloads a URL to a local file with automatic GFW / proxy failover.
-/// Returns `working_route_label` on success.
-pub fn download_file_smart(
+/// Downloads a URL to a local file with automatic GFW / proxy failover, per-read idle timeout
+/// (no overall wall-clock cap that would kill large binaries), HTTP Range resume, and live
+/// progress reporting. Returns `working_route_label` on success.
+pub fn download_file_smart_with_progress<F>(
     url: &str,
     dest: &Path,
-    timeout: Duration,
+    idle_read_timeout: Duration,
     user_agent: &str,
-) -> Result<String, String> {
+    resume_if_exists: bool,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(DownloadProgress),
+{
     let custom = configured_custom_proxy();
     let custom_key = custom.as_deref().unwrap_or("").to_string();
     let mut candidates = resolve_proxy_candidates_for_url(false, url);
@@ -818,34 +1107,23 @@ pub fn download_file_smart(
                 continue;
             }
             made_progress = true;
-            let agent = match build_agent_for_route(route, timeout) {
-                Ok(a) => a,
-                Err(e) => {
-                    errors.push(format!("[{}] {e}", route.label()));
-                    continue;
+            match download_single_route_resumable(
+                route,
+                url,
+                dest,
+                idle_read_timeout,
+                user_agent,
+                resume_if_exists,
+                &mut on_progress,
+            ) {
+                Ok(()) => {
+                    remember_good_route(&custom_key, url, route);
+                    return Ok(route.label());
                 }
-            };
-            match agent.get(url).set("User-Agent", user_agent).call() {
-                Ok(resp) => {
-                    let mut reader = resp.into_reader();
-                    let mut out = fs::File::create(dest)
-                        .map_err(|e| format!("创建下载临时文件失败: {e}"))?;
-                    match io::copy(&mut reader, &mut out) {
-                        Ok(_) => {
-                            remember_good_route(&custom_key, url, route);
-                            return Ok(route.label());
-                        }
-                        Err(e) => {
-                            let _ = fs::remove_file(dest);
-                            errors.push(format!("[{}] stream: {e}", route.label()));
-                        }
-                    }
-                }
-                Err(e) => {
-                    let failover = should_failover_ureq_error(&e);
-                    errors.push(format!("[{}] {e}", route.label()));
+                Err((err_msg, failover)) => {
+                    errors.push(err_msg.clone());
                     if !failover {
-                        return Err(format!("下载失败 ({}): {e}", route.label()));
+                        return Err(err_msg);
                     }
                 }
             }
@@ -870,6 +1148,18 @@ pub fn download_file_smart(
             .collect::<Vec<_>>()
             .join(" | ")
     ))
+}
+
+/// Downloads a URL to a local file with automatic GFW / proxy failover.
+/// Returns `working_route_label` on success.
+pub fn download_file_smart(
+    url: &str,
+    dest: &Path,
+    timeout: Duration,
+    user_agent: &str,
+) -> Result<String, String> {
+    let idle_to = timeout.clamp(Duration::from_secs(15), Duration::from_secs(45));
+    download_file_smart_with_progress(url, dest, idle_to, user_agent, false, |_| {})
 }
 
 /// Tests connectivity and round-trip latency for the configured or supplied proxy URL.
@@ -1028,5 +1318,82 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    #[test]
+    fn test_parse_content_range_and_resumable_download() {
+        assert_eq!(parse_content_range("bytes 0-99/500"), (Some(0), Some(500)));
+        assert_eq!(parse_content_range("bytes 12345-67890/99999"), (Some(12345), Some(99999)));
+        assert_eq!(parse_content_range("bytes */335365632"), (None, Some(335365632)));
+        assert_eq!(parse_content_range("invalid"), (None, None));
+
+        use std::io::{self, BufRead};
+        use std::net::TcpListener;
+
+        let payload: Vec<u8> = (0..180_000u32).map(|i| ((i * 31) % 251) as u8).collect();
+        let split_at = 70_000usize;
+        let payload_srv = payload.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let srv = thread::spawn(move || {
+            for req_idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = io::BufReader::new(stream.try_clone().unwrap());
+                let mut range_start: usize = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    let low = line.to_ascii_lowercase();
+                    if let Some(rest) = low.strip_prefix("range: bytes=") {
+                        if let Some((s, _)) = rest.trim().split_once('-') {
+                            range_start = s.parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+                let total = payload_srv.len();
+                if req_idx == 0 {
+                    // Simulate mid-stream drop after sending only part of the declared Content-Length
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(&payload_srv[..split_at]);
+                    let _ = stream.flush();
+                } else {
+                    assert_eq!(range_start, split_at);
+                    let rem = &payload_srv[range_start..];
+                    let hdr = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {range_start}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        total - 1,
+                        rem.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(rem);
+                    let _ = stream.flush();
+                }
+            }
+        });
+
+        let tmp = env::temp_dir().join(format!("qm_proxy_resume_test_{}.bin", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        let mut seen_progress = Vec::new();
+        let res = download_single_route_resumable(
+            &ProxyRoute::direct(),
+            &format!("http://127.0.0.1:{port}/agy.exe"),
+            &tmp,
+            Duration::from_secs(15),
+            "test-agent",
+            true,
+            &mut |p| seen_progress.push((p.downloaded_bytes, p.total_bytes)),
+        );
+        srv.join().unwrap();
+        assert!(res.is_ok(), "resumable download should succeed: {res:?}");
+        let got = fs::read(&tmp).unwrap();
+        assert_eq!(got, payload);
+        assert!(seen_progress.last().copied() == Some((payload.len() as u64, payload.len() as u64)));
+        let _ = fs::remove_file(&tmp);
     }
 }
