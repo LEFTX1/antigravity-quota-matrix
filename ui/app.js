@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "3.5.0";
+  const APP_VERSION = "3.5.1";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");

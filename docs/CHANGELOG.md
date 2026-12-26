@@ -2,6 +2,14 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.5.1] - 2026-12-26
+
+### Performance & Architecture
+- **悬浮条零 UIA + 事件驱动贴靠深度优化（`uia_probe.rs` / `hud_win.rs` / `hud_data.rs`）**：
+  - 默认启用 **Zero-UIA 模式**（零后台 UIA 线程、零跨进程 `IUIAutomation` 遍历），彻底消除触发 Antigravity/Electron Chromium `AXTree` 导致的主渲染器高 CPU 与流式吐字卡顿（保留 `QUOTA_MATRIX_ENABLE_UIA=1` 环境变量按需回退）。
+  - 窗口贴靠升级为 **`SetWinEventHook` 事件驱动**（全局切窗/缩放/最小化 + 仅绑定 Antigravity PID 的移动/改尺寸/标题变更事件）+ **`MsgWaitForMultipleObjects` 零空转消息循环**；消除每 2s 全桌面 `EnumWindows` 扫描，安全心跳降至 `1.5s–2.5s`，数据刷新自适应 `2.5s–10s`，目录重扫 TTL 提至 `30s`。
+  - 实测悬浮条稳态空载 CPU 降至 **`0.00%`**、内存由 `~171 MB` 压降至 **`~79 MB`（−53%）**。
+
 ## [3.5.0] - 2026-12-26
 
 ### Fixed & Hardened (100-Point Audit Remediation)
@@ -22,7 +30,6 @@ All notable changes to `antigravity-quota-matrix` are documented in this file.
   - 可用时间线补齐今日周刷、`<2h` 相对倒计时、前缀撞车消歧、点击定位账号卡与「全部 / 仅解锁」筛选；UIA 探测支持中/英文无障碍名称并对非对话页退避缓存。
   - 修复 `Tab` 焦点陷阱双触发/逃逸、`Escape` 双重关闭、设置抽屉外点关闭、时间线点击锁定 hover、`execCommand` 剪贴板回退、键盘快捷键（`R/P/F/T/S`）与焦点提示气泡。
   - `token_log` 默认优先解析紧凑型 `transcript.jsonl` 并定期 GC 孤儿缓存；`cache_diag` 支持 `pricing_override.json` 热覆盖与 `gemini-4-helium` 等新模型定价并降低 Skill/附件前缀变更误报。
-  - **悬浮条零 UIA + 事件驱动贴靠深度优化（`uia_probe.rs` / `hud_win.rs` / `hud_data.rs`）**：默认关闭跨进程 Windows UIA DOM 遍历（彻底消除触发 Antigravity/Electron Chromium `AXTree` 导致的主渲染器高 CPU 与吐字卡顿，保留 `QUOTA_MATRIX_ENABLE_UIA=1` 按需回退）；窗口贴靠升级为 `SetWinEventHook`（全局切窗/最小化 + 仅绑定 Antigravity PID 的移动/缩放/标题变更事件）与 `MsgWaitForMultipleObjects` 零空转消息循环，闲置心跳降至 `1.5s–2.5s`、数据刷新自适应 `2.5s–10s`，HUD 自身内存由 `~171 MB` 降至 `~79 MB`、空载 CPU 趋近 `0%`。
 
 ## [3.4.0] - 2026-12-13
 
