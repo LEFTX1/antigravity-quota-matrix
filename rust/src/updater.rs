@@ -2,7 +2,10 @@ use crate::agy_client::{
     clear_login_cache, default_agy_install_path, detect_local_agy_version, fetch_agy_changelog_text,
     find_agy_binary, invalidate_agy_version_cache, run_agy_install_setup, run_native_agy_update,
 };
-use crate::proxy::{current_route_summary, download_file_smart, fetch_text_smart};
+use crate::proxy::{
+    current_route_summary, download_file_smart, download_file_smart_with_progress, fetch_text_smart,
+    DownloadProgress,
+};
 use crate::storage::{get_data_dir, log_msg, now_epoch, plugin_root, wait_agy_fetch_lock};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -11,6 +14,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::thread;
 use std::time::{Duration, SystemTime};
 use url::Url;
 use zip::ZipArchive;
@@ -49,6 +53,186 @@ fn agy_update_cache_path() -> PathBuf {
 fn agy_update_mutex() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[derive(Debug, Clone)]
+struct AgyUpdateJobState {
+    status: String, // "idle" | "running" | "done" | "error"
+    phase: String,  // "idle" | "checking" | "downloading" | "verifying" | "installing" | "syncing" | "done" | "error"
+    started_at_ms: i64,
+    updated_at_ms: i64,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    speed_bps: u64,
+    route: String,
+    target_version: String,
+    was_installed: bool,
+    message: String,
+    error: String,
+    result: Option<Value>,
+}
+
+impl Default for AgyUpdateJobState {
+    fn default() -> Self {
+        Self {
+            status: "idle".into(),
+            phase: "idle".into(),
+            started_at_ms: 0,
+            updated_at_ms: 0,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            speed_bps: 0,
+            route: String::new(),
+            target_version: String::new(),
+            was_installed: false,
+            message: String::new(),
+            error: String::new(),
+            result: None,
+        }
+    }
+}
+
+impl AgyUpdateJobState {
+    fn to_progress_json(&self) -> Value {
+        let pct = if self.total_bytes > 0 {
+            ((self.downloaded_bytes as f64 / self.total_bytes as f64) * 100.0).clamp(0.0, 100.0)
+        } else if self.status == "done" {
+            100.0
+        } else {
+            0.0
+        };
+        json!({
+            "status": self.status,
+            "phase": self.phase,
+            "started_at_ms": self.started_at_ms,
+            "updated_at_ms": self.updated_at_ms,
+            "downloaded_bytes": self.downloaded_bytes,
+            "total_bytes": self.total_bytes,
+            "speed_bps": self.speed_bps,
+            "pct": (pct * 10.0).round() / 10.0,
+            "route": self.route,
+            "target_version": self.target_version,
+            "was_installed": self.was_installed,
+            "message": self.message,
+            "error": self.error,
+        })
+    }
+}
+
+fn agy_update_job() -> &'static Mutex<AgyUpdateJobState> {
+    static JOB: OnceLock<Mutex<AgyUpdateJobState>> = OnceLock::new();
+    JOB.get_or_init(|| Mutex::new(AgyUpdateJobState::default()))
+}
+
+fn set_agy_job_phase(phase: &str, message: &str) {
+    let now_ms = (now_epoch() * 1000.0).round() as i64;
+    if let Ok(mut g) = agy_update_job().lock() {
+        g.phase = phase.to_string();
+        if !message.is_empty() {
+            g.message = message.to_string();
+        }
+        g.updated_at_ms = now_ms;
+    }
+}
+
+fn update_agy_job_manifest(was_installed: bool, latest_ver: &str, route: &str) {
+    let now_ms = (now_epoch() * 1000.0).round() as i64;
+    if let Ok(mut g) = agy_update_job().lock() {
+        g.was_installed = was_installed;
+        if !latest_ver.is_empty() {
+            g.target_version = latest_ver.to_string();
+        }
+        if !route.is_empty() {
+            g.route = route.to_string();
+        }
+        g.updated_at_ms = now_ms;
+    }
+}
+
+fn update_agy_job_download_progress(p: &DownloadProgress) {
+    let now_ms = (now_epoch() * 1000.0).round() as i64;
+    if let Ok(mut g) = agy_update_job().lock() {
+        g.phase = "downloading".into();
+        g.downloaded_bytes = p.downloaded_bytes;
+        if p.total_bytes > 0 {
+            g.total_bytes = p.total_bytes;
+        }
+        g.speed_bps = p.speed_bps;
+        if !p.route.is_empty() {
+            g.route = p.route.clone();
+        }
+        g.updated_at_ms = now_ms;
+    }
+}
+
+/// Fast, zero-network read of the current `agy` CLI download/install progress.
+pub fn read_agy_cli_update_progress() -> Value {
+    if let Ok(g) = agy_update_job().lock() {
+        g.to_progress_json()
+    } else {
+        AgyUpdateJobState::default().to_progress_json()
+    }
+}
+
+/// Returns the current background `agy` CLI update job status (and final result once completed).
+pub fn read_agy_cli_update_job_status() -> Value {
+    let g = agy_update_job()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let progress = g.to_progress_json();
+    match g.status.as_str() {
+        "running" => json!({
+            "ok": true,
+            "async": true,
+            "in_progress": true,
+            "progress": progress,
+            "commands": agy_install_commands(),
+        }),
+        "done" | "error" => {
+            let mut out = g.result.clone().unwrap_or_else(|| {
+                json!({
+                    "ok": g.status == "done",
+                    "message": g.message,
+                    "error": g.error,
+                    "commands": agy_install_commands(),
+                })
+            });
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("async".into(), json!(true));
+                obj.insert("in_progress".into(), json!(false));
+                obj.insert("progress".into(), progress);
+            }
+            out
+        }
+        _ => json!({
+            "ok": true,
+            "async": true,
+            "in_progress": false,
+            "status": "idle",
+            "progress": progress,
+            "commands": agy_install_commands(),
+        }),
+    }
+}
+
+fn agy_resume_cache_dir() -> PathBuf {
+    env::temp_dir().join("qm_agy_upd_cache")
+}
+
+fn prepare_agy_resume_part_file(expected_sha: &str) -> Result<PathBuf, String> {
+    let dir = agy_resume_cache_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("创建断点续传缓存目录失败: {e}"))?;
+    let key = &expected_sha[..expected_sha.len().min(16)];
+    let target_name = format!("agy_{key}.part");
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name != target_name && name.ends_with(".part") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(dir.join(target_name))
 }
 
 pub fn read_local_manifest(root: &Path) -> Value {
@@ -541,7 +725,7 @@ pub fn read_cached_agy_cli_summary() -> Value {
         || (!latest_ver.is_empty()
             && !local_ver.is_empty()
             && is_newer_version(&latest_ver, &local_ver));
-    json!({
+    let mut out = json!({
         "ok": ok,
         "installed": installed,
         "bin_path": bin_path,
@@ -553,7 +737,14 @@ pub fn read_cached_agy_cli_summary() -> Value {
         "checked_at_ms": checked_at_ms,
         "commands": agy_install_commands(),
         "error": err_msg,
-    })
+    });
+    let prog = read_agy_cli_update_progress();
+    if prog.get("status").and_then(|v| v.as_str()) != Some("idle") {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("update_progress".into(), prog);
+        }
+    }
+    out
 }
 
 pub fn check_agy_cli_update_with<F, C>(
@@ -750,8 +941,10 @@ fn mark_executable(path: &Path) {
 #[cfg(not(unix))]
 fn mark_executable(_path: &Path) {}
 
-pub fn apply_agy_cli_update_with<M, D, N, V>(
+fn apply_agy_cli_update_inner<M, D, N, V>(
     target_bin_override: Option<PathBuf>,
+    use_resume_cache: bool,
+    track_progress: bool,
     mut check_manifest_fn: M,
     mut download_fn: D,
     mut native_fallback_fn: N,
@@ -768,11 +961,17 @@ where
         Err(_) => {
             return json!({
                 "ok": false,
+                "in_progress": true,
+                "progress": read_agy_cli_update_progress(),
                 "error": "已有 agy CLI 更新任务正在进行中，请稍候",
                 "commands": agy_install_commands(),
             });
         }
     };
+
+    if track_progress {
+        set_agy_job_phase("checking", "正在拉取官方 agy CLI 版本清单…");
+    }
 
     let info = check_manifest_fn();
     let prev_ver = info
@@ -812,6 +1011,10 @@ where
         .to_string();
     let mut method = "manifest_sha512";
 
+    if track_progress {
+        update_agy_job_manifest(was_installed, &latest_ver, &used_route);
+    }
+
     let direct_ok = if info.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
         && !dl_url.is_empty()
         && expected_sha.len() == 128
@@ -821,50 +1024,119 @@ where
             direct_err = format!("拒绝非官方下载地址：{dl_url}");
             false
         } else {
-            let stage_dir = env::temp_dir().join(format!("qm_agy_upd_{}", std::process::id()));
-            let _ = fs::remove_dir_all(&stage_dir);
-            if let Err(e) = fs::create_dir_all(&stage_dir) {
-                direct_err = format!("创建临时下载目录失败: {e}");
-                false
+            let stage_setup: Result<(PathBuf, Option<PathBuf>), String> = if use_resume_cache {
+                prepare_agy_resume_part_file(&expected_sha).map(|p| (p, None))
             } else {
-                let stage_file = stage_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
-                match download_fn(&dl_url, &stage_file, 180.0) {
-                    Ok(route) => {
-                        used_route = route;
-                        match sha512_hex_file(&stage_file) {
-                            Ok(actual_sha) if actual_sha.eq_ignore_ascii_case(&expected_sha) => {
-                                mark_executable(&stage_file);
-                                let _proc_lock = wait_agy_fetch_lock(20.0);
-                                match atomic_copy_file(&stage_file, &target_bin) {
-                                    Ok(()) => {
-                                        mark_executable(&target_bin);
-                                        let _ = fs::remove_dir_all(&stage_dir);
-                                        true
+                let stage_dir = env::temp_dir().join(format!("qm_agy_upd_{}", std::process::id()));
+                let _ = fs::remove_dir_all(&stage_dir);
+                fs::create_dir_all(&stage_dir)
+                    .map_err(|e| format!("创建临时下载目录失败: {e}"))
+                    .map(|()| {
+                        let sf = stage_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+                        (sf, Some(stage_dir))
+                    })
+            };
+
+            match stage_setup {
+                Err(e) => {
+                    direct_err = e;
+                    false
+                }
+                Ok((stage_file, cleanup_dir)) => {
+                    let mut ok_installed = false;
+                    // If a resumed `.part` file fails SHA-512 (e.g. truncated/corrupt local cache),
+                    // discard it and perform one clean re-download from byte 0 before aborting.
+                    let max_passes = if use_resume_cache { 2 } else { 1 };
+                    for pass in 0..max_passes {
+                        let had_existing = use_resume_cache
+                            && fs::metadata(&stage_file).map(|m| m.len()).unwrap_or(0) > 0;
+                        if track_progress {
+                            set_agy_job_phase(
+                                "downloading",
+                                if had_existing {
+                                    "正在断点续传官方 agy CLI…"
+                                } else {
+                                    "正在下载官方 agy CLI…"
+                                },
+                            );
+                        }
+                        match download_fn(&dl_url, &stage_file, 30.0) {
+                            Ok(route) => {
+                                used_route = route;
+                                if track_progress {
+                                    set_agy_job_phase("verifying", "正在校验 SHA-512 完整性…");
+                                }
+                                match sha512_hex_file(&stage_file) {
+                                    Ok(actual_sha)
+                                        if actual_sha.eq_ignore_ascii_case(&expected_sha) =>
+                                    {
+                                        if track_progress {
+                                            set_agy_job_phase(
+                                                "installing",
+                                                "SHA-512 校验通过，正在安装并配置 agy CLI…",
+                                            );
+                                        }
+                                        mark_executable(&stage_file);
+                                        let _proc_lock = wait_agy_fetch_lock(20.0);
+                                        match atomic_copy_file(&stage_file, &target_bin) {
+                                            Ok(()) => {
+                                                mark_executable(&target_bin);
+                                                let _ = fs::remove_file(&stage_file);
+                                                if let Some(ref d) = cleanup_dir {
+                                                    let _ = fs::remove_dir_all(d);
+                                                }
+                                                ok_installed = true;
+                                                break;
+                                            }
+                                            Err(e) => {
+                                                if let Some(ref d) = cleanup_dir {
+                                                    let _ = fs::remove_dir_all(d);
+                                                }
+                                                direct_err = format!(
+                                                    "写入 agy 二进制失败（可能正被占用）: {e}"
+                                                );
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    Ok(_) => {
+                                        let _ = fs::remove_file(&stage_file);
+                                        if had_existing && pass + 1 < max_passes {
+                                            if track_progress {
+                                                if let Ok(mut g) = agy_update_job().lock() {
+                                                    g.downloaded_bytes = 0;
+                                                    g.speed_bps = 0;
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                        if let Some(ref d) = cleanup_dir {
+                                            let _ = fs::remove_dir_all(d);
+                                        }
+                                        direct_err =
+                                            "SHA-512 完整性校验失败，已中止更新以保护安全".into();
+                                        break;
                                     }
                                     Err(e) => {
-                                        let _ = fs::remove_dir_all(&stage_dir);
-                                        direct_err = format!("写入 agy 二进制失败（可能正被占用）: {e}");
-                                        false
+                                        if let Some(ref d) = cleanup_dir {
+                                            let _ = fs::remove_dir_all(d);
+                                        }
+                                        direct_err = e;
+                                        break;
                                     }
                                 }
                             }
-                            Ok(_) => {
-                                let _ = fs::remove_dir_all(&stage_dir);
-                                direct_err = "SHA-512 完整性校验失败，已中止更新以保护安全".into();
-                                false
-                            }
                             Err(e) => {
-                                let _ = fs::remove_dir_all(&stage_dir);
+                                // Keep `.part` file when `use_resume_cache` is true so retry resumes.
+                                if let Some(ref d) = cleanup_dir {
+                                    let _ = fs::remove_dir_all(d);
+                                }
                                 direct_err = e;
-                                false
+                                break;
                             }
                         }
                     }
-                    Err(e) => {
-                        let _ = fs::remove_dir_all(&stage_dir);
-                        direct_err = e;
-                        false
-                    }
+                    ok_installed
                 }
             }
         }
@@ -880,6 +1152,9 @@ where
 
     if !direct_ok {
         if was_installed {
+            if track_progress {
+                set_agy_job_phase("installing", "正在回退 `agy update` 原生更新…");
+            }
             match native_fallback_fn() {
                 Ok((_out, route)) => {
                     method = "native_agy_update";
@@ -909,6 +1184,9 @@ where
     }
 
     if !was_installed {
+        if track_progress {
+            set_agy_job_phase("installing", "正在执行 `agy install` 环境初始化…");
+        }
         let _ = run_agy_install_setup(&target_bin);
     }
 
@@ -979,14 +1257,170 @@ where
     })
 }
 
-pub fn apply_agy_cli_update() -> Value {
-    apply_agy_cli_update_with(
+#[allow(dead_code)]
+pub fn apply_agy_cli_update_with<M, D, N, V>(
+    target_bin_override: Option<PathBuf>,
+    check_manifest_fn: M,
+    download_fn: D,
+    native_fallback_fn: N,
+    verify_ver_fn: V,
+) -> Value
+where
+    M: FnMut() -> Value,
+    D: FnMut(&str, &Path, f64) -> Result<String, String>,
+    N: FnMut() -> Result<(String, String), String>,
+    V: FnMut(&Path) -> String,
+{
+    apply_agy_cli_update_inner(
+        target_bin_override,
+        false,
+        false,
+        check_manifest_fn,
+        download_fn,
+        native_fallback_fn,
+        verify_ver_fn,
+    )
+}
+
+fn apply_agy_cli_update_live(track_progress: bool) -> Value {
+    apply_agy_cli_update_inner(
         None,
+        true,
+        track_progress,
         || check_agy_cli_update(true),
-        |url, dest, t| download_file_smart(url, dest, Duration::from_secs_f64(t.max(30.0)), USER_AGENT),
+        |url, dest, idle_sec| {
+            download_file_smart_with_progress(
+                url,
+                dest,
+                Duration::from_secs_f64(idle_sec.max(30.0)),
+                USER_AGENT,
+                true,
+                |p| {
+                    if track_progress {
+                        update_agy_job_download_progress(&p);
+                    }
+                },
+            )
+        },
         || run_native_agy_update(180.0),
         |_| detect_local_agy_version().1,
     )
+}
+
+pub fn apply_agy_cli_update() -> Value {
+    apply_agy_cli_update_live(false)
+}
+
+/// Launches the `agy` CLI download/install/update job on a background worker thread and returns
+/// immediately (<5ms) so MCP tool calls never hit the 60s client timeout on ~335 MB binaries.
+/// Concurrent calls return the existing running job's live progress instead of failing.
+pub fn start_agy_cli_update_background_with<R, P>(run_fn: R, post_sync_fn: P) -> Value
+where
+    R: FnOnce() -> Value + Send + 'static,
+    P: FnOnce(&mut Value) + Send + 'static,
+{
+    let now_ms = (now_epoch() * 1000.0).round() as i64;
+    let initial_progress = {
+        let mut g = agy_update_job()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if g.status == "running" {
+            return json!({
+                "ok": true,
+                "async": true,
+                "started": false,
+                "in_progress": true,
+                "progress": g.to_progress_json(),
+                "commands": agy_install_commands(),
+            });
+        }
+        *g = AgyUpdateJobState {
+            status: "running".into(),
+            phase: "checking".into(),
+            started_at_ms: now_ms,
+            updated_at_ms: now_ms,
+            message: "正在拉取官方 agy CLI 版本清单…".into(),
+            ..AgyUpdateJobState::default()
+        };
+        g.to_progress_json()
+    };
+
+    thread::spawn(move || {
+        struct PanicGuard {
+            completed: bool,
+        }
+        impl Drop for PanicGuard {
+            fn drop(&mut self) {
+                if !self.completed {
+                    let ts = (now_epoch() * 1000.0).round() as i64;
+                    if let Ok(mut g) = agy_update_job().lock() {
+                        if g.status == "running" {
+                            g.status = "error".into();
+                            g.phase = "error".into();
+                            g.error = "agy CLI 后台更新线程意外中断，请重试".into();
+                            g.updated_at_ms = ts;
+                            g.result = Some(json!({
+                                "ok": false,
+                                "error": g.error.clone(),
+                                "commands": agy_install_commands(),
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        let mut guard = PanicGuard { completed: false };
+
+        let mut res = run_fn();
+        let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if ok {
+            set_agy_job_phase("syncing", "安装完成，正在同步账号登录态与实时额度…");
+            post_sync_fn(&mut res);
+        }
+        let finish_ms = (now_epoch() * 1000.0).round() as i64;
+        if let Ok(mut g) = agy_update_job().lock() {
+            g.updated_at_ms = finish_ms;
+            if ok {
+                g.status = "done".into();
+                g.phase = "done".into();
+                if g.total_bytes > 0 {
+                    g.downloaded_bytes = g.total_bytes;
+                }
+                g.message = res
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("官方 agy CLI 更新完成")
+                    .to_string();
+                g.error.clear();
+            } else {
+                g.status = "error".into();
+                g.phase = "error".into();
+                g.error = res
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("agy CLI 更新失败")
+                    .to_string();
+            }
+            g.result = Some(res);
+        }
+        guard.completed = true;
+    });
+
+    json!({
+        "ok": true,
+        "async": true,
+        "started": true,
+        "in_progress": true,
+        "progress": initial_progress,
+        "commands": agy_install_commands(),
+    })
+}
+
+pub fn start_agy_cli_update_background<P>(post_sync_fn: P) -> Value
+where
+    P: FnOnce(&mut Value) + Send + 'static,
+{
+    start_agy_cli_update_background_with(|| apply_agy_cli_update_live(true), post_sync_fn)
 }
 
 fn install_commands(repo_slug: &str) -> Value {
@@ -1693,5 +2127,72 @@ mod tests {
 
         env::remove_var(DATA_DIR_ENV);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_background_agy_cli_update_job_lifecycle_and_dedup() {
+        let _lock = crate::storage::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Ok(mut g) = agy_update_job().lock() {
+            *g = AgyUpdateJobState::default();
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let started = start_agy_cli_update_background_with(
+            move || {
+                update_agy_job_download_progress(&DownloadProgress {
+                    downloaded_bytes: 50_000_000,
+                    total_bytes: 335_000_000,
+                    speed_bps: 1_500_000,
+                    route: "系统代理 (127.0.0.1:7897)".into(),
+                });
+                let _ = rx.recv_timeout(Duration::from_secs(3));
+                json!({
+                    "ok": true,
+                    "installed": true,
+                    "updated_version": "1.6.4",
+                    "message": "已安装官方 agy CLI v1.6.4",
+                })
+            },
+            |res| {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("synced".into(), json!(true));
+                }
+            },
+        );
+        assert_eq!(started["ok"], true);
+        assert_eq!(started["started"], true);
+        assert_eq!(started["in_progress"], true);
+
+        // Concurrent trigger must return existing in-progress job instead of an error
+        let dup = start_agy_cli_update_background_with(|| json!({"ok": false}), |_| {});
+        assert_eq!(dup["ok"], true);
+        assert_eq!(dup["started"], false);
+        assert_eq!(dup["in_progress"], true);
+
+        // Wait briefly for progress update to register, then release worker
+        thread::sleep(Duration::from_millis(60));
+        let mid = read_agy_cli_update_job_status();
+        assert_eq!(mid["in_progress"], true);
+        let _ = tx.send(());
+
+        let mut final_st = Value::Null;
+        for _ in 0..40 {
+            let st = read_agy_cli_update_job_status();
+            if st["in_progress"] == false {
+                final_st = st;
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(final_st["ok"], true);
+        assert_eq!(final_st["updated_version"], "1.6.4");
+        assert_eq!(final_st["synced"], true);
+        assert_eq!(final_st["progress"]["status"], "done");
+
+        if let Ok(mut g) = agy_update_job().lock() {
+            *g = AgyUpdateJobState::default();
+        }
     }
 }

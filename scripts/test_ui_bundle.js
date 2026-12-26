@@ -226,17 +226,23 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
           connect: async () => {},
           getHostContext: () => ({ theme: "dark" }),
           getHostCapabilities: () => ({ openLinks: true }),
-          callServerTool: async ({ name }) => ({
-            structuredContent: name === "get_usage_timeline"
-              ? tlFixture
-              : name === "check_plugin_update"
-                ? updateFixture
-                : name === "research_quota_reset"
-                  ? (opts.resetResearch || { ok: true, official: { ok: false, resets: [] }, audit: { accounts: [], counts: {} } })
-                  : name === "propagate_global_reset"
-                    ? (opts.propagateResult || { ok: true, applied_count: 1, snapshot: snap })
-                    : snap
-          })
+          callServerTool: async ({ name, arguments: toolArgs }) => {
+            if (typeof opts.onCallServerTool === "function") {
+              const custom = await opts.onCallServerTool(name, toolArgs || {});
+              if (custom !== undefined) return custom;
+            }
+            return {
+              structuredContent: name === "get_usage_timeline"
+                ? tlFixture
+                : name === "check_plugin_update"
+                  ? updateFixture
+                  : name === "research_quota_reset"
+                    ? (opts.resetResearch || { ok: true, official: { ok: false, resets: [] }, audit: { accounts: [], counts: {} } })
+                    : name === "propagate_global_reset"
+                      ? (opts.propagateResult || { ok: true, applied_count: 1, snapshot: snap })
+                      : snap
+            };
+          }
         };
         return fakeApp;
       }
@@ -263,6 +269,21 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
         setImmediate(() => setImmediate(() => resolve({ html: appEl.innerHTML, modalHtml: modalEl.innerHTML })));
       })));
     }
+  }
+  if (opts.clickBannerAgyUpdate) {
+    return new Promise((resolve) => setImmediate(async () => {
+      appEl._trigger("click", { target: { closest: (sel) => (sel === "button" ? { id: "btn-banner-agy-update", dataset: {} } : null) } });
+      await new Promise((r) => setImmediate(() => setImmediate(r)));
+      const midHtml = appEl.innerHTML;
+      if (opts.flushScheduled) {
+        const pending = scheduled.splice(0, scheduled.length);
+        for (const fn of pending) {
+          try { await fn(); } catch {}
+        }
+        await new Promise((r) => setImmediate(() => setImmediate(r)));
+      }
+      resolve({ html: appEl.innerHTML, midHtml, modalHtml: modalEl.innerHTML });
+    }));
   }
   const clickDs = opts.clickDataset || (opts.relayLanes ? { tlRstyle: "lanes" } : null);
   if (clickDs) {
@@ -793,6 +814,88 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     const tomorrowChunk = tomorrowIdx >= 0 ? htmlNoDupTomorrow.slice(Math.max(0, tomorrowIdx - 200), tomorrowIdx) : "";
     assert(!tomorrowChunk.includes('class="avail-delta ok">+1</span>'), "Today 5h recovery must not emit bogus +1 on tomorrow");
   }
+
+  // Async agy CLI background install + live progress + visible banner error regression tests
+  const agyToolCalls = [];
+  const { midHtml: agyMidHtml, html: agyDoneHtml } = await renderWithState("all", false, (s) => {
+    s.connected = false;
+    s.status_state = "offline";
+    s.last_error = "未检测到官方 agy CLI";
+    s.agy_cli = { ok: true, installed: false, has_update: true, latest_version: "1.6.4", proxy_route: "系统代理 (127.0.0.1:7897)" };
+  }, {
+    clickBannerAgyUpdate: true,
+    flushScheduled: true,
+    onCallServerTool: async (name, args) => {
+      if (name !== "apply_agy_cli_update") return undefined;
+      agyToolCalls.push(args);
+      if (args.background) {
+        return {
+          structuredContent: {
+            ok: true,
+            async: true,
+            started: true,
+            in_progress: true,
+            progress: {
+              status: "running",
+              phase: "downloading",
+              downloaded_bytes: 134217728,
+              total_bytes: 335544320,
+              speed_bps: 1887436,
+              pct: 40.0,
+              route: "系统代理 (127.0.0.1:7897)",
+              target_version: "1.6.4"
+            }
+          }
+        };
+      }
+      if (args.status_only) {
+        return {
+          structuredContent: {
+            ok: true,
+            async: true,
+            in_progress: false,
+            installed: true,
+            updated_version: "1.6.4",
+            message: "已安装官方 agy CLI v1.6.4",
+            progress: { status: "done", phase: "done", pct: 100 },
+            snapshot: { ...fixture, connected: true, status_state: "connected", last_error: "", agy_cli: { ok: true, installed: true, has_update: false, current_version: "1.6.4", latest_version: "1.6.4" } }
+          }
+        };
+      }
+      return undefined;
+    }
+  });
+  assert(
+    agyToolCalls.some((a) => a.background === true) && agyToolCalls.some((a) => a.status_only === true),
+    "Banner install button must launch background job and poll status_only"
+  );
+  assert(
+    agyMidHtml.includes("agy-prog-wrap") && agyMidHtml.includes("128.0 MB / 320.0 MB") && agyMidHtml.includes("40%") && agyMidHtml.includes("安装中 40%"),
+    "Live download progress bar (MB, %, button text) missing during background install"
+  );
+  assert(
+    !agyDoneHtml.includes("agy-prog-wrap") && !agyDoneHtml.includes("未检测到官方 agy CLI"),
+    "Progress bar and offline error banner must clear once install completes and syncs"
+  );
+
+  const { html: agyErrHtml } = await renderWithState("all", false, (s) => {
+    s.connected = false;
+    s.status_state = "offline";
+    s.last_error = "未检测到官方 agy CLI";
+    s.agy_cli = { ok: true, installed: false, has_update: true, latest_version: "1.6.4" };
+  }, {
+    clickBannerAgyUpdate: true,
+    onCallServerTool: async (name) => {
+      if (name === "apply_agy_cli_update") {
+        throw new Error("Simulated network failure");
+      }
+      return undefined;
+    }
+  });
+  assert(
+    agyErrHtml.includes("Simulated network failure") && agyErrHtml.includes('id="btn-banner-open-update"'),
+    "CLI install error must be visible directly on main dashboard banner when modal is closed"
+  );
 
   console.log("UI_BUNDLE_TESTS_OK");
 })();

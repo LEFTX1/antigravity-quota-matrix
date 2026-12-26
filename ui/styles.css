@@ -3545,6 +3545,63 @@ ol.upd-md-list { list-style: decimal; }
   color: var(--ok);
   text-wrap: pretty;
 }
+.agy-prog-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: var(--r-inner);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+.agy-prog-wrap.is-compact {
+  flex: 1 0 100%;
+  margin-top: 2px;
+  padding: 6px 9px;
+  background-color: color-mix(in oklab, var(--surface) 82%, transparent);
+}
+.agy-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.agy-prog-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+}
+.agy-prog-pct {
+  flex-shrink: 0;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.agy-prog-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background-color: var(--track, color-mix(in oklab, var(--border) 65%, transparent));
+}
+.agy-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--brand);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.agy-prog-fill.is-indeterminate {
+  position: relative;
+  animation: agyProgSlide 1.35s ease-in-out infinite;
+}
+@keyframes agyProgSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}
 
 /* ── Floating HUD Toggle & Reset Research Modal ─────────────────────────── */
 /* Optical padding: leading icon gets 2px less inline-start padding */

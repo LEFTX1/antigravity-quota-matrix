@@ -27,7 +27,7 @@ use crate::timeline::{
 use crate::token_log::has_recent_transcript_activity;
 use crate::updater::{
     apply_agy_cli_update, apply_plugin_update, check_agy_cli_update, check_plugin_update,
-    read_cached_agy_cli_summary,
+    read_agy_cli_update_job_status, read_cached_agy_cli_summary, start_agy_cli_update_background,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
@@ -113,17 +113,21 @@ impl SharedState {
         }
     }
 
-    fn stamp_snapshot(&self, mut snap: Value) -> Value {
-        if let Some(obj) = snap.as_object_mut() {
-            if !self.server_version.is_empty() {
-                obj.insert("server_version".into(), json!(self.server_version));
-            }
-            obj.insert("hud".into(), hud_status());
-            obj.insert("agy_cli".into(), read_cached_agy_cli_summary());
-            obj.insert("reset_badge".into(), read_cached_reset_badge(now_epoch()));
-        }
-        snap
+    fn stamp_snapshot(&self, snap: Value) -> Value {
+        stamp_snapshot_with_version(&self.server_version, snap)
     }
+}
+
+fn stamp_snapshot_with_version(server_version: &str, mut snap: Value) -> Value {
+    if let Some(obj) = snap.as_object_mut() {
+        if !server_version.is_empty() {
+            obj.insert("server_version".into(), json!(server_version));
+        }
+        obj.insert("hud".into(), hud_status());
+        obj.insert("agy_cli".into(), read_cached_agy_cli_summary());
+        obj.insert("reset_badge".into(), read_cached_reset_badge(now_epoch()));
+    }
+    snap
 }
 
 fn spawn_udp_listener(shared: Arc<SharedState>) {
@@ -551,8 +555,15 @@ pub fn list_tools_value() -> Value {
         {
             "name": "apply_agy_cli_update",
             "title": "一键更新 agy CLI",
-            "description": "通过智能代理下载官方最新版 agy CLI，严格校验 SHA-512 并无弹窗原子替换（失败自动回退静默 agy update），升级完成后自动重新同步登录态与实时额度。",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "description": "通过智能代理下载官方最新版 agy CLI（支持断点续传与实时进度），严格校验 SHA-512 并无弹窗原子替换（失败自动回退静默 agy update），升级完成后自动重新同步登录态与实时额度。传入 background=true 可立即在后台启动并返回进度，传入 status_only=true 查询当前后台安装进度。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "background": {"type": "boolean", "default": false},
+                    "status_only": {"type": "boolean", "default": false}
+                },
+                "additionalProperties": false
+            },
             "_meta": both_meta(),
         },
         {
@@ -829,6 +840,29 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
             tool_ok(check_agy_cli_update(force))
         }
         "apply_agy_cli_update" => {
+            let status_only = args
+                .get("status_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if status_only {
+                return tool_ok(read_agy_cli_update_job_status());
+            }
+            let background = args
+                .get("background")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if background {
+                let ver = shared.server_version.clone();
+                let res = start_agy_cli_update_background(move |out| {
+                    let st = tick(true, None);
+                    let snap = stamp_snapshot_with_version(&ver, get_snapshot(&st, None));
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert("snapshot".into(), snap);
+                    }
+                    crate::hud_ctl::wake_hud();
+                });
+                return tool_ok(res);
+            }
             let mut res = apply_agy_cli_update();
             if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
                 let st = tick(true, None);
@@ -1119,7 +1153,18 @@ pub fn run_mcp_server() {
             .and_then(|p| p.get("name"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
+        let tool_args = msg.get("params").and_then(|p| p.get("arguments"));
+        let is_fast_agy_update = tool_name == "apply_agy_cli_update"
+            && (tool_args
+                .and_then(|a| a.get("background"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || tool_args
+                    .and_then(|a| a.get("status_only"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false));
         let is_slow_call = msg.get("method").and_then(|v| v.as_str()) == Some("tools/call")
+            && !is_fast_agy_update
             && matches!(
                 tool_name,
                 "refresh_quota_now"
