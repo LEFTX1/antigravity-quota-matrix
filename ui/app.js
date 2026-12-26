@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "3.4.0";
+  const APP_VERSION = "3.5.0";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -17,14 +17,28 @@
     busy: false,
     syncOkUntil: 0,
     confirmDel: null,
+    confirmDelEmail: "",
     flipKey: "",
     lastDigest: "",
+    pollInFlight: false,
     themeMode: "auto",
     themeDirty: false,
     hostTheme: "dark",
+    lang: "auto",
     sortMode: "smart",
     sortDirty: false,
     calHorizon: "auto",
+    calEventFilter: "all",
+    searchQuery: "",
+    statusFilter: "all",
+    diagOpen: false,
+    diagLoading: false,
+    diagData: null,
+    proxyTestResult: null,
+    proxyTesting: false,
+    resetCheckedEmails: new Set(),
+    timelinePinnedIdx: -1,
+    tlSelectedAnomalyKey: "",
     viewMode: "all",
     viewDirty: false,
     privacyMode: false,
@@ -89,6 +103,64 @@
 
   let toastTimer = null;
   let updCopyTimer = null;
+  let agyCopyTimer = null;
+  let lastSyncedHudTheme = "";
+
+  const AVATAR_TONES = [
+    "#5b6ef5", "#8b5cf6", "#0ea5e9", "#10b981", "#d97757", "#e11d48", "#d97706", "#0d9488"
+  ];
+  function avatarToneFor(email) {
+    const h = QMMotion.hashKey(email || "?");
+    let n = 0;
+    for (let i = 0; i < h.length; i += 1) n = (n * 31 + h.charCodeAt(i)) >>> 0;
+    return AVATAR_TONES[n % AVATAR_TONES.length];
+  }
+
+  function effectiveLang() {
+    if (S.lang === "zh" || S.lang === "en") return S.lang;
+    try {
+      return /^en/i.test(navigator.language || "") ? "en" : "zh";
+    } catch {
+      return "zh";
+    }
+  }
+  const I18N_MAP = {
+    title: { zh: "额度监控", en: "Quota Monitor" },
+    focus: { zh: "聚焦", en: "Focus" },
+    all: { zh: "全景", en: "All" },
+    avail_title: { zh: "可用时间线", en: "Availability Rail" },
+    settings: { zh: "设置", en: "Settings" },
+  };
+  function tr(key, fallback) {
+    const ent = I18N_MAP[key];
+    if (!ent) return fallback;
+    return ent[effectiveLang()] || ent.zh || fallback;
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = String(text || "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select?.();
+      const ok = Boolean(document.execCommand?.("copy"));
+      ta.remove?.();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function safeCopyText(text) {
+    try {
+      await navigator.clipboard.writeText(String(text || ""));
+      return true;
+    } catch {
+      return fallbackCopyText(text);
+    }
+  }
 
   // ── QMMotion: Analytical Spring Solver, Sliding Indicators, Drawers & FLIP ─
   const QMMotion = (() => {
@@ -875,10 +947,16 @@
       if (!items.length) return;
       const first = items[0];
       const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      const active = document.activeElement;
+      if (!dialog.contains?.(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
+      if (e.shiftKey && active === first) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && active === last) {
         e.preventDefault();
         first.focus();
       }
@@ -1154,6 +1232,12 @@
     } else {
       commit();
     }
+    if (S.snap && S.themeMode === "auto" && lastSyncedHudTheme !== t && typeof app.callServerTool === "function") {
+      if (S.snap.config?.hud_resolved_theme !== t) {
+        lastSyncedHudTheme = t;
+        app.callServerTool({ name: "save_ui_prefs", arguments: { hud_resolved_theme: t } }).catch(() => {});
+      }
+    }
   }
 
   function tlDayToggleAllowed() {
@@ -1200,6 +1284,20 @@
       if (typeof cfg.timeline_show_theo === "boolean") {
         S.timelineShowTheo = cfg.timeline_show_theo;
       }
+      if (["theo", "relay", "spend"].includes(cfg.timeline_left_mode)) S.tlLeftMode = cfg.timeline_left_mode;
+      if (["theo", "wl", "rate"].includes(cfg.timeline_right_mode)) S.tlRightMode = cfg.timeline_right_mode;
+      if (["stack", "lanes"].includes(cfg.timeline_relay_style)) S.tlRelayStyle = cfg.timeline_relay_style;
+      if (["seg", "cum"].includes(cfg.timeline_theo_style)) S.tlTheoStyle = cfg.timeline_theo_style;
+      if (typeof cfg.timeline_gap_zoom === "boolean") S.tlGapZoom = cfg.timeline_gap_zoom;
+    }
+    if (cfg.cal_horizon === "7d" || cfg.cal_horizon === "14d") {
+      S.calHorizon = cfg.cal_horizon;
+    }
+    if (cfg.cal_event_filter === "all" || cfg.cal_event_filter === "unlock") {
+      S.calEventFilter = cfg.cal_event_filter;
+    }
+    if (cfg.lang === "auto" || cfg.lang === "zh" || cfg.lang === "en") {
+      S.lang = cfg.lang;
     }
     if (["auto", "promo", "standard"].includes(cfg.pricing_mode)) {
       S.pricingMode = cfg.pricing_mode;
@@ -1285,17 +1383,23 @@
   const WEEKLY_LIMIT_THRESHOLD = 0.05;
   const EXHAUSTED_THRESHOLD = 0.01;
 
+  function fmtShortDur(msDiff) {
+    const min = Math.max(1, Math.ceil(msDiff / 60000));
+    if (min >= 60) return `${Math.floor(min / 60)}h${min % 60}m`;
+    return `${min}m`;
+  }
+
   function quotaTier5h(frac) {
-    const f = Number(frac || 0);
-    if (f >= 0.5) return { cls: "ok", col: "var(--ok)" };
-    if (f >= 0.2) return { cls: "warn", col: "var(--warn)" };
+    const pct = Math.round(Number(frac || 0) * 100);
+    if (pct >= 50) return { cls: "ok", col: "var(--ok)" };
+    if (pct >= 20) return { cls: "warn", col: "var(--warn)" };
     return { cls: "danger", col: "var(--danger)" };
   }
 
   function quotaTier1w(frac) {
-    const f = Number(frac || 0);
-    if (f >= 0.5) return { cls: "ok", col: "var(--ok)" };
-    if (f > WEEKLY_LIMIT_THRESHOLD) return { cls: "warn", col: "var(--warn)" };
+    const pct = Math.round(Number(frac || 0) * 100);
+    if (pct >= 50) return { cls: "ok", col: "var(--ok)" };
+    if (Number(frac || 0) > WEEKLY_LIMIT_THRESHOLD) return { cls: "warn", col: "var(--warn)" };
     return { cls: "danger", col: "var(--danger)" };
   }
 
@@ -1361,7 +1465,15 @@
   }
 
   function showToast(msg) {
-    const el = document.getElementById("ag-toast");
+    let el = document.getElementById("ag-toast");
+    if ((!el || !el.isConnected) && document.body?.appendChild && typeof document.createElement === "function") {
+      el = document.createElement("div");
+      el.id = "ag-toast";
+      el.className = "ag-toast";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      document.body.appendChild(el);
+    }
     if (!el || !msg) return;
     el.textContent = msg;
     el.classList.add("is-open");
@@ -1390,6 +1502,14 @@
     return { byEmail, tokens };
   }
 
+  function acctDomKey(email) {
+    return QMMotion.hashKey(String(email || ""));
+  }
+  function findAcctByKey(key) {
+    if (!key) return null;
+    return S.acctList.find((a) => acctDomKey(a.email) === key || a.email === key) || null;
+  }
+
   function pubName(email, fallback, pmap) {
     if (!S.privacyMode) return fallback || String(email || "").split("@")[0];
     return pmap?.byEmail.get(email)?.label || "账号 •";
@@ -1403,9 +1523,37 @@
     let s = String(text ?? "");
     if (!S.privacyMode || !s) return s;
     for (const [needle, repl] of (pmap?.tokens || [])) {
-      if (s.includes(needle)) s = s.split(needle).join(repl);
+      if (!needle) continue;
+      const escNeedle = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      s = s.replace(new RegExp(escNeedle, "gi"), repl);
     }
-    return s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "已脱敏账号");
+    s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "已脱敏账号");
+    s = s.replace(/(?:[A-Za-z]:\\Users\\|\/Users\/|\/home\/)[^\\/\s:]+/gi, "<用户目录>");
+    return s;
+  }
+
+  function buildShortNameMap(accounts, pmap) {
+    const out = new Map();
+    if (S.privacyMode) {
+      accounts.forEach((a) => out.set(a.email, pubName(a.email, a.display_name, pmap)));
+      return out;
+    }
+    const prefixCounts = new Map();
+    accounts.forEach((a) => {
+      const nm = String(a.display_name || String(a.email || "").split("@")[0]);
+      const p4 = nm.slice(0, 4).toLowerCase();
+      prefixCounts.set(p4, (prefixCounts.get(p4) || 0) + 1);
+    });
+    accounts.forEach((a) => {
+      const nm = String(a.display_name || String(a.email || "").split("@")[0]);
+      const p4 = nm.slice(0, 4).toLowerCase();
+      if ((prefixCounts.get(p4) || 0) > 1 && nm.length > 7) {
+        out.set(a.email, `${nm.slice(0, 4)}..${nm.slice(-2)}`);
+      } else {
+        out.set(a.email, nm);
+      }
+    });
+    return out;
   }
 
   function ico(name, size = 14) {
@@ -1558,10 +1706,14 @@
         : ico("update", 13);
 
     const hasResetEst = Number(fleet.reset_est_accounts || 0) > 0;
+    const hasNewReset = Boolean(snap.reset_badge?.has_new_reset);
     const resetTip = hasResetEst
-      ? `Reset 调研 (@_mohansolo) · 当前 ${fleet.reset_est_accounts} 个账号为全局 Reset 推算状态（待切号实测）`
-      : "调研 X 负责人 (@_mohansolo) 发布的 Reset 信息并扩散到全部账号";
+      ? `Reset 多源调研 · 当前 ${fleet.reset_est_accounts} 个账号为全局 Reset 推算状态（保留原周刷时间，待切号实测）`
+      : hasNewReset
+        ? `检测到新的官方全局 Reset，${snap.reset_badge.needs_propagation || 1} 个离线账号可扩散`
+        : "并发调研多源公开 Antigravity Reset 公告（@_mohansolo / @antigravity / @googleaidevs）并扩散到全部账号";
     const hud = snap.hud || {};
+    const hudSupported = hud.supported !== false;
     const hudRunning = Boolean(hud.running);
     const hudMin = Boolean(hudRunning && hud.minimized);
     const hudVisible = Boolean(hudRunning && !hudMin);
@@ -1577,6 +1729,13 @@
       : hudMin
         ? "浮条已收起为顶部小三角（点击小三角或此按钮可随时恢复展开，右键小三角可彻底关闭）"
         : "一键开启 Antigravity 右上角零侵入贴靠悬浮条（账号 5h/1w + 对话上下文/速度/Token，可自定义外显项）";
+    const hudBtnHtml = hudSupported
+      ? `<button type="button" class="btn hud-btn ${hudCls}" id="btn-hud-toggle" title="${esc(hudTip)}" ${S.hudBusy ? "disabled" : ""}>
+            <span class="qm-ico-wrap" data-ico-key="hud" data-ico-state="${hudVisible ? "on" : hudMin ? "min" : "off"}">${ico("hud", 13)}</span><span class="hud-btn-lbl">${hudLbl}</span>${hudDot}
+          </button>`
+      : "";
+    const residualCnt = Number(fleet.residual_accounts || 0);
+    const pillTxtDisplay = state === "connected" && residualCnt > 0 ? `${pillTxt} · ${residualCnt}残余` : pillTxt;
 
     const readyAttrs = state === "connected"
       ? ` data-num-key="fleet-ready" data-num-val="${readyCount}" data-num-fmt="ratio" data-num-total="${fleet.total_accounts || 0}"`
@@ -1586,29 +1745,28 @@
       <header class="topbar">
         <div class="brand-lockup">
           ${brandMark(24)}
-          <h1>额度监控</h1>
-          <span class="status-dot-chip ${pillCls}" data-tip="${esc(pillTip)}"${readyAttrs}><span class="live-dot"></span>${esc(pillTxt)}</span>
+          <h1>${esc(tr("title", "额度监控"))}</h1>
+          <span class="status-dot-chip ${pillCls}" data-tip="${esc(pillTip)}"${readyAttrs}><span class="live-dot"></span>${esc(pillTxtDisplay)}</span>
         </div>
         <div class="actions">
           <div class="seg-pill" role="tablist" aria-label="视图模式" data-seg-group="view">
-            <button type="button" role="tab" aria-selected="${S.viewMode === "focus"}" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">聚焦</button>
-            <button type="button" role="tab" aria-selected="${S.viewMode === "all"}" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="全景总览图">全景</button>
+            <button type="button" role="tab" aria-selected="${S.viewMode === "focus"}" class="seg-btn ${S.viewMode === "focus" ? "active" : ""}" data-view-set="focus" title="仅看当前账号">${esc(tr("focus", "聚焦"))}</button>
+            <button type="button" role="tab" aria-selected="${S.viewMode === "all"}" class="seg-btn ${S.viewMode === "all" ? "active" : ""}" data-view-set="all" title="全景总览图">${esc(tr("all", "全景"))}</button>
           </div>
           <button type="button" class="btn icon-only ${S.privacyMode ? "active-toggle" : ""}" id="btn-privacy" aria-pressed="${S.privacyMode}" aria-label="${S.privacyMode ? "关闭隐私脱敏" : "开启隐私脱敏"}" title="${S.privacyMode ? "关闭隐私脱敏" : "隐私脱敏：录屏时遮挡账号与头像"}">
             <span class="qm-ico-wrap" data-ico-key="privacy" data-ico-state="${S.privacyMode ? "on" : "off"}">${ico(S.privacyMode ? "eyeOff" : "eye", 13)}</span>
           </button>
           <div class="seg-pill" role="group" aria-label="外观模式" data-seg-group="theme">
-            <button type="button" aria-pressed="${curTheme === "dark"}" aria-label="暗炭模式" class="seg-btn ico ${curTheme === "dark" ? "active" : ""}" data-theme-set="dark" title="暗炭模式">${ico("moon", 12)}</button>
-            <button type="button" aria-pressed="${curTheme === "light"}" aria-label="暖白模式" class="seg-btn ico ${curTheme === "light" ? "active" : ""}" data-theme-set="light" title="暖白模式">${ico("sun", 12)}</button>
+            <button type="button" aria-pressed="${S.themeMode === "auto"}" aria-label="跟随宿主" class="seg-btn ${S.themeMode === "auto" ? "active" : ""}" data-theme-set="auto" title="跟随宿主/系统主题">自动</button>
+            <button type="button" aria-pressed="${S.themeMode === "dark" || (S.themeMode === "auto" && curTheme === "dark" && false)}" aria-label="暗炭模式" class="seg-btn ico ${S.themeMode === "dark" ? "active" : ""}" data-theme-set="dark" title="暗炭模式">${ico("moon", 12)}</button>
+            <button type="button" aria-pressed="${S.themeMode === "light"}" aria-label="暖白模式" class="seg-btn ico ${S.themeMode === "light" ? "active" : ""}" data-theme-set="light" title="暖白模式">${ico("sun", 12)}</button>
           </div>
-          <button type="button" class="btn hud-btn ${hudCls}" id="btn-hud-toggle" title="${esc(hudTip)}" ${S.hudBusy ? "disabled" : ""}>
-            <span class="qm-ico-wrap" data-ico-key="hud" data-ico-state="${hudVisible ? "on" : hudMin ? "min" : "off"}">${ico("hud", 13)}</span><span class="hud-btn-lbl">${hudLbl}</span>${hudDot}
-          </button>
-          <button type="button" class="btn rst-btn ${hasResetEst ? "has-est" : ""} ${S.resetModalOpen ? "active-toggle" : ""} ${S.resetLoading ? "spinning" : ""}" id="btn-reset-research" title="${esc(resetTip)}">
-            ${ico("radar", 13)}<span class="rst-btn-lbl">Reset调研</span>${hasResetEst ? '<span class="rst-dot"></span>' : ""}
+          ${hudBtnHtml}
+          <button type="button" class="btn rst-btn ${hasResetEst ? "has-est" : ""} ${hasNewReset ? "has-new-reset" : ""} ${S.resetModalOpen ? "active-toggle" : ""} ${S.resetLoading ? "spinning" : ""}" id="btn-reset-research" title="${esc(resetTip)}">
+            ${ico("radar", 13)}<span class="rst-btn-lbl">Reset调研</span>${(hasResetEst || hasNewReset) ? '<span class="rst-dot"></span>' : ""}
           </button>
           <button type="button" class="btn ${updBtnCls}${S.updateChecking ? " spinning" : ""}" id="btn-update" aria-label="检查更新" title="${esc(updTip)}">${updInner}</button>
-          <button type="button" class="btn icon-only ${S.settingsOpen ? "active-toggle" : ""}" id="btn-settings" aria-expanded="${S.settingsOpen}" aria-label="设置" title="设置">${ico("sliders", 13)}</button>
+          <button type="button" class="btn icon-only ${S.settingsOpen ? "active-toggle" : ""}" id="btn-settings" aria-expanded="${S.settingsOpen}" aria-label="${esc(tr("settings", "设置"))}" title="${esc(tr("settings", "设置"))}">${ico("sliders", 13)}</button>
           <button type="button" class="btn primary icon-only ${S.busy ? "spinning" : ""} ${synced ? "is-synced" : ""}" id="btn-refresh" aria-label="立即强刷实时额度" title="立即强刷实时额度" ${S.busy ? "disabled" : ""}>
             <span class="qm-ico-wrap" data-ico-key="refresh" data-ico-state="${synced ? "ok" : S.busy ? "busy" : "idle"}">${synced ? ico("check", 13) : ico("refresh", 13)}</span>
           </button>
@@ -1635,8 +1793,31 @@
     const curTtl = Number(cfg.cache_ttl_sec || S.cacheTtlSec || 3600);
     const curCtxScale = cfg.hud_ctx_scale === "1m" ? "1m" : "500k";
     const curSideFollow = cfg.hud_side_follow !== false;
-    const pillOrder = ["q5", "q1", "ctx", "tps", "io"];
-    const curPillSet = new Set(Array.isArray(cfg.hud_pill_items) && cfg.hud_pill_items.length ? cfg.hud_pill_items : pillOrder);
+    const curCompactIdle = cfg.hud_compact_idle !== false;
+    const curAvoidPlugin = cfg.hud_avoid_plugin_page !== false;
+    const curUsableFloor = Number(cfg.usable_floor || 0.01) >= 0.04 ? 0.05 : 0.01;
+    const curAutoRst = cfg.auto_reset_check !== false;
+    const curNotify = Boolean(cfg.notify_enabled);
+    const curGuard = Boolean(cfg.low_quota_guard);
+    const curLang = cfg.lang || "auto";
+    const pillOrder = ["q5", "q1", "ctx", "tps", "io", "eta", "next"];
+    const curPillSet = new Set(Array.isArray(cfg.hud_pill_items) && cfg.hud_pill_items.length ? cfg.hud_pill_items : ["q5", "q1", "ctx", "tps", "io"]);
+    const pTest = S.proxyTestResult;
+    const diag = S.diagData;
+    const diagHtml = S.diagOpen
+      ? `<div class="diag-drawer">
+           ${S.diagLoading ? "<span>正在采集运行诊断…</span>" : diag ? `
+             <span>agy CLI：${esc(diag.agy_version || "未检测")} · ${esc(maskText(diag.agy_bin || "—", buildPrivacyMap(snap)))}</span>
+             ${(diag.agy_path_conflicts || []).length > 1 ? `<span style="color:var(--warn)">⚠ 检测到 ${diag.agy_path_conflicts.length} 个重复 agy 路径冲突</span>` : ""}
+             <span>代理通道：${esc(diag.proxy_route || "直连")} · UDP 端口：${esc(diag.udp_port || 0)}</span>
+             <span>状态体积：state ${(Number(diag.state_bytes || 0) / 1024).toFixed(0)}KB · cache ${(Number(diag.token_cache_bytes || 0) / 1024).toFixed(0)}KB</span>
+             <div class="diag-logs">${esc((diag.recent_logs || []).join("\n") || "暂无日志")}</div>
+             <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:4px">
+               <button type="button" class="btn sm" id="btn-diag-copy">复制诊断报告</button>
+               <button type="button" class="btn sm" id="btn-diag-refresh">刷新</button>
+             </div>` : "<span>暂无诊断数据</span>"}
+         </div>`
+      : "";
     return `
       <section class="settings-panel" id="settings-panel" aria-label="面板设置">
         <div class="settings-row">
@@ -1652,10 +1833,13 @@
                 ["quota", "余量", "在线最前 · 按剩余额度降序，同余量按刷新时间由近到远"]
               ].map(([id, lbl, tip]) => `<button type="button" class="${S.sortMode === id ? "active" : ""}" data-sort-mode="${id}" title="${tip}">${lbl}</button>`).join("")}
             </div>
+            <div class="seg" data-seg-group="settings-floor" title="计入“可用”的 5h 最低余量门槛（1% 或 5% 严格过滤残血号）">
+              ${[[0.01, "1%可用"], [0.05, "5%可用"]].map(([v, lbl]) => `<button type="button" class="${curUsableFloor === v ? "active" : ""}" data-usable-floor="${v}">${lbl}</button>`).join("")}
+            </div>
           </div>
         </div>
         <div class="settings-row settings-divider">
-          <span class="settings-label">右上角浮条 · 外显项与上限尺度</span>
+          <span class="settings-label">右上角浮条 · 外显项与行为</span>
           <div class="settings-controls">
             <div class="seg" title="自定义悬浮胶囊外显内容（至少保留 1 项，实时生效）">
               ${[
@@ -1663,20 +1847,31 @@
                 ["q1", "1w"],
                 ["ctx", "上下文"],
                 ["tps", "速度"],
-                ["io", "Token"]
+                ["io", "Token"],
+                ["eta", "ETA"],
+                ["next", "备用"]
               ].map(([id, lbl]) => `<button type="button" aria-pressed="${curPillSet.has(id)}" class="${curPillSet.has(id) ? "active" : ""}" data-hud-pill-item="${id}">${lbl}</button>`).join("")}
             </div>
             <button type="button" role="switch" aria-checked="${curSideFollow}" class="qm-switch-btn ${curSideFollow ? "active" : ""}" data-hud-side-follow="1" title="鼠标移入或聚焦主/侧边对话输入框时，自动切换浮条展示对应对话数据">
               <span>侧边跟随</span>
               <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
             </button>
+            <button type="button" role="switch" aria-checked="${curCompactIdle}" class="qm-switch-btn ${curCompactIdle ? "active" : ""}" data-hud-compact-idle="1" title="空闲或无上下文时自动收起 0.0% ctx / - tok/s 死占位">
+              <span>空闲紧凑</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
+            <button type="button" role="switch" aria-checked="${curAvoidPlugin}" class="qm-switch-btn ${curAvoidPlugin ? "active" : ""}" data-hud-avoid-plugin="1" title="在额度监控页自动贴顶避让顶栏按钮">
+              <span>顶栏避让</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
             <div class="seg" data-seg-group="settings-ctx" title="上下文百分比分母：500K 自动压缩线 或 1M 模型上限">
               ${[["500k", "500K压缩"], ["1m", "1M上限"]].map(([id, lbl]) => `<button type="button" class="${curCtxScale === id ? "active" : ""}" data-hud-ctx-scale="${id}">${lbl}</button>`).join("")}
             </div>
+            <button type="button" class="btn sm" id="btn-hud-reset-pos" title="重置悬浮条到标题栏右上角默认位置">归位浮条</button>
           </div>
         </div>
         <div class="settings-row settings-divider">
-          <span class="settings-label">缓存对照基准 · 计价与 TTL</span>
+          <span class="settings-label">偏好 · 缓存基准 / 提醒 / 语言</span>
           <div class="settings-controls">
             <div class="seg" data-seg-group="settings-pricing" title="12/01 起 Carbon/Argon 自动切换正式价格，或手动强制对比">
               ${[["auto", "自动定价"], ["promo", "优惠价"], ["standard", "正式价"]].map(([id, lbl]) => `<button type="button" class="${curPrice === id ? "active" : ""}" data-pricing-mode="${id}">${lbl}</button>`).join("")}
@@ -1684,16 +1879,32 @@
             <div class="seg" data-seg-group="settings-ttl" title="缓存判定活跃窗口：5m(仅捕捉短暂抖动) 或 1h(含5m-1h闲置过期告警)">
               ${[[300, "5m严格"], [3600, "1h告警"]].map(([sec, lbl]) => `<button type="button" class="${curTtl === sec ? "active" : ""}" data-cache-ttl="${sec}">${lbl}</button>`).join("")}
             </div>
+            <button type="button" role="switch" aria-checked="${curAutoRst}" class="qm-switch-btn ${curAutoRst ? "active" : ""}" data-auto-reset-check="1" title="开面板且距上次检测超 2h 时静默检查官方新 Reset">
+              <span>静默查Reset</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
+            <button type="button" role="switch" aria-checked="${curNotify}" class="qm-switch-btn ${curNotify ? "active" : ""}" data-notify-toggle="1" title="低余量或账号回血时温和提示">
+              <span>提醒</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
+            <button type="button" role="switch" aria-checked="${curGuard}" class="qm-switch-btn ${curGuard ? "active" : ""}" data-guard-toggle="1" title="低额度启动护栏提示">
+              <span>护栏</span>
+              <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
+            </button>
+            <div class="seg" data-seg-group="settings-lang" title="界面语言">
+              ${[["auto", "自动"], ["zh", "中文"], ["en", "EN"]].map(([id, lbl]) => `<button type="button" class="${curLang === id ? "active" : ""}" data-lang-set="${id}">${lbl}</button>`).join("")}
+            </div>
           </div>
         </div>
         <div class="settings-row settings-divider">
-          <span class="settings-label" title="自动穿透系统代理/环境变量/本机 Clash/v2rayN/TUN；填自定义代理可覆盖自动探测">网络代理与 CLI 自愈 · ${esc(curRouteHint)}</span>
+          <span class="settings-label" title="自动穿透系统代理/环境变量/本机 Clash/v2rayN/TUN；填自定义代理可覆盖自动探测">网络代理与 CLI 自愈 · ${esc(curRouteHint)}${pTest ? ` · ${pTest.ok ? `✓ ${pTest.latency_ms}ms` : `✕ ${esc(pTest.error || "失败")}`}` : ""}</span>
           <div class="settings-proxy-group">
             <button type="button" role="switch" aria-checked="${curAutoUpdCli}" class="qm-switch-btn ${curAutoUpdCli ? "active" : ""}" data-auto-update-agy="1" title="当桌面端升级导致旧版 agy CLI 无法同步登录态时，自动静默升级 agy CLI 并重连">
               <span>失步自愈更新</span>
               <span class="qm-switch-track" aria-hidden="true"><span class="qm-switch-thumb"></span></span>
             </button>
             <input type="text" class="proxy-input" id="settings-proxy-input" name="proxy_url" maxlength="256" placeholder="代理留空自动探测 (如 127.0.0.1:7897)" value="${esc(curProxyVal)}"/>
+            <button type="button" class="btn sm" id="btn-proxy-test" ${S.proxyTesting ? "disabled" : ""}>${S.proxyTesting ? "测速中" : "测试连接"}</button>
             <button type="button" class="btn sm" id="btn-proxy-save" ${S.proxySaving ? "disabled" : ""}>${S.proxySaving ? "保存中" : "应用"}</button>
           </div>
         </div>
@@ -1703,13 +1914,18 @@
             ${hasPlugNew ? `<span class="new-badge">NEW</span><span>v${esc(latestVer)}</span>` : ""}
             <span>· agy ${agyCurVer ? `v${esc(agyCurVer)}` : (agyUpd?.installed === false ? "未安装" : "待检")}</span>
             ${hasAgyNew && agyLatestVer ? `<span class="new-badge">NEW</span><span>v${esc(agyLatestVer)}</span>` : ""}
+            <span style="opacity:.6;margin-left:4px">快捷键 R/P/F/T/S</span>
           </span>
-          <button type="button" class="btn sm ${hasNew ? "upd-btn has-new" : ""}" id="btn-settings-update">
-            ${ico("update", 12)}
-            <span>${hasNew ? "查看更新" : "检查更新"}</span>
-            ${hasNew ? '<span class="new-badge">NEW</span>' : ""}
-          </button>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn sm" id="btn-diag-toggle">${S.diagOpen ? "收起诊断" : "运行诊断"}</button>
+            <button type="button" class="btn sm ${hasNew ? "upd-btn has-new" : ""}" id="btn-settings-update">
+              ${ico("update", 12)}
+              <span>${hasNew ? "查看更新" : "检查更新"}</span>
+              ${hasNew ? '<span class="new-badge">NEW</span>' : ""}
+            </button>
+          </div>
         </div>
+        ${diagHtml}
       </section>`;
   }
 
@@ -1739,24 +1955,30 @@
   function renderAvailTimeline(accounts, now, pmap) {
     if (!accounts.length) return "";
     const items = rankTimelineRows(accounts, now);
+    const shortNames = buildShortNameMap(accounts, pmap);
 
     const usableItems = items.filter((r) => r.ev.usableNow);
     const coolItems = items.filter((r) => r.ev.tier === 1 && r.ev.reset5h > now);
     const wkItems = items.filter((r) => r.ev.weekLocked && r.ev.reset1w > now);
+    const fleetRec = S.snap?.fleet?.recommended;
 
     let summaryHtml = `<span class="avail-summary">暂无解锁时间</span>`;
     if (usableItems.length) {
-      const top = usableItems[0];
-      const topName = pubName(top.a.email, top.a.display_name, pmap);
-      summaryHtml = `<span class="avail-summary ok">✓ 现在 ${usableItems.length} 个可用 · 推荐 ${esc(topName)}</span>`;
+      const topName = fleetRec
+        ? pubName(fleetRec.email, fleetRec.display_name, pmap)
+        : pubName(usableItems[0].a.email, usableItems[0].a.display_name, pmap);
+      const topReason = fleetRec?.reason ? ` (${esc(fleetRec.reason)})` : "";
+      summaryHtml = `<span class="avail-summary ok">✓ 现在 ${usableItems.length} 个可用 · 推荐 ${esc(topName)}${topReason}</span>`;
     } else if (coolItems.length) {
       const next = coolItems[0];
       const nextName = pubName(next.a.email, next.a.display_name, pmap);
-      summaryHtml = `<span class="avail-summary warn">最早 <span class="avail-summary-clock">${fmtTime(next.ev.reset5h)}</span> 可用 · ${esc(nextName)} (<span data-reset="${next.ev.reset5h}">${fmtClockPlain(next.ev.reset5h - now)}</span>)</span>`;
+      const blackoutHtml = (S.snap?.fleet?.blackout_windows || []).length ? `<span class="avail-blackout-pill">空窗</span>` : "";
+      summaryHtml = `${blackoutHtml}<span class="avail-summary warn">最早 <span class="avail-summary-clock">${fmtTime(next.ev.reset5h)}</span> 可用 · ${esc(nextName)} (<span data-reset="${next.ev.reset5h}">${fmtClockPlain(next.ev.reset5h - now)}</span>)</span>`;
     } else if (wkItems.length) {
       const next = wkItems[0];
       const nextName = pubName(next.a.email, next.a.display_name, pmap);
-      summaryHtml = `<span class="avail-summary danger">周限最早 <span class="avail-summary-clock">${fmtTime(next.ev.reset1w)}</span> 解锁 · ${esc(nextName)} (<span data-week-reset-short="${next.ev.reset1w}">${fmtWeekShort(next.ev.reset1w - now)}</span>)</span>`;
+      const blackoutHtml = (S.snap?.fleet?.blackout_windows || []).length ? `<span class="avail-blackout-pill">空窗</span>` : "";
+      summaryHtml = `${blackoutHtml}<span class="avail-summary danger">周限最早 <span class="avail-summary-clock">${fmtTime(next.ev.reset1w)}</span> 解锁 · ${esc(nextName)} (<span data-week-reset-short="${next.ev.reset1w}">${fmtWeekShort(next.ev.reset1w - now)}</span>)</span>`;
     }
 
     // Build real 7-column wrapping calendar days (7 days or 14 days = 2x7 rows, never squished horizontally!)
@@ -1796,15 +2018,15 @@
       let todayCoolLater = 0;
 
       for (const rm of rowsMeta) {
-        const nm = pubName(rm.a.email, rm.a.display_name, pmap);
+        const nm = shortNames.get(rm.a.email) || pubName(rm.a.email, rm.a.display_name, pmap);
         if (rm.ev.usableNow) {
           availCount += 1;
-          if (d > 0 && rm.wkResetDay === d) {
-            refreshes.push({ name: nm, hm: fmtHm(rm.ev.reset1w), kind: "refresh", isCurrent: Boolean(rm.a.is_current) });
+          if (S.calEventFilter !== "unlock" && rm.wkResetDay === d) {
+            refreshes.push({ email: rm.a.email, name: nm, hm: fmtHm(rm.ev.reset1w), resetMs: rm.ev.reset1w, kind: "refresh", isCurrent: Boolean(rm.a.is_current) });
           }
         } else if (rm.ev.tier === 1) {
           if (rm.unlock5hDay === d) {
-            unlocks.push({ name: nm, hm: fmtHm(rm.ev.reset5h), kind: "5h", isCurrent: Boolean(rm.a.is_current) });
+            unlocks.push({ email: rm.a.email, name: nm, hm: fmtHm(rm.ev.reset5h), resetMs: rm.ev.reset5h, kind: "5h", isCurrent: Boolean(rm.a.is_current) });
             if (d === 0) todayCoolLater += 1;
           }
           if (d > 0 && rm.unlock5hDay >= 0 && rm.unlock5hDay <= d) {
@@ -1812,7 +2034,7 @@
           }
         } else if (rm.ev.tier === 2) {
           if (rm.unlock1wDay === d) {
-            unlocks.push({ name: nm, hm: fmtHm(rm.ev.reset1w), kind: "unlock", isCurrent: Boolean(rm.a.is_current) });
+            unlocks.push({ email: rm.a.email, name: nm, hm: fmtHm(rm.ev.reset1w), resetMs: rm.ev.reset1w, kind: "unlock", isCurrent: Boolean(rm.a.is_current) });
           }
           if (rm.unlock1wDay >= 0 && rm.unlock1wDay <= d) {
             availCount += 1;
@@ -1822,8 +2044,12 @@
 
       unlocks.sort((x, y) => String(x.hm).localeCompare(String(y.hm)));
       refreshes.sort((x, y) => String(x.hm).localeCompare(String(y.hm)));
-      const prevCnt = d > 0 ? allDays[d - 1].availCount : availCount;
-      const delta = d > 0 ? availCount - prevCnt : 0;
+      // Compare Day 1 against end-of-today availability (including today's 5h recoveries) so
+      // today's "+1 5h" is never double-counted as a bogus "+1" badge on tomorrow!
+      const prevCnt = d === 1
+        ? (allDays[0].availCount + allDays[0].todayCoolLater)
+        : (d > 1 ? allDays[d - 1].availCount : availCount);
+      const delta = d > 0 ? Math.max(0, availCount - prevCnt) : 0;
       const dotCls = availCount >= total
         ? "ok"
         : availCount > 0
@@ -2024,11 +2250,14 @@
             : is5h
               ? `${evItem.name} · ${nd.rel}（${nd.md} ${nd.wk} ${evItem.hm}）5h 冷却恢复`
               : `${evItem.name} · ${nd.rel}（${nd.md} ${nd.wk} ${evItem.hm}）1w 周额刷新`;
+          const soonMs = evItem.resetMs && evItem.resetMs > now && (evItem.resetMs - now) <= 2 * 3600 * 1000
+            ? `<span class="avail-ev-cd" data-reset-short="${evItem.resetMs}">${fmtShortDur(evItem.resetMs - now)}</span>`
+            : "";
           return `
-            <div class="avail-ev-chip ${evCls}" data-tip="${esc(evTip)}">
+            <div class="avail-ev-chip is-clickable ${evCls}" data-focus-key="${esc(acctDomKey(evItem.email || ""))}" data-tip="${esc(evTip)}">
               <div class="avail-ev-meta">
                 <span class="avail-ev-kind ${kindCls}">${kindTag}</span>
-                <span class="avail-ev-hm">${esc(evItem.hm)}</span>
+                <span class="avail-ev-hm">${esc(evItem.hm)}</span>${soonMs}
               </div>
               <span class="avail-ev-who">${esc(evItem.name)}</span>
             </div>`;
@@ -2074,6 +2303,10 @@
               <button type="button" class="${!showTwoWeeks ? "active" : ""}" data-cal-horizon="7d" title="展示未来 7 天刷新时间线">7天</button>
               <button type="button" class="${showTwoWeeks ? "active" : ""}" data-cal-horizon="14d" title="双周换行展示未来 14 天刷新时间线">14天${!showTwoWeeks && week2Events > 0 ? '<i class="avail-w2-dot"></i>' : ""}</button>
             </div>
+            <div class="seg avail-range-seg" role="group" aria-label="事件筛选" data-seg-group="cal-filter">
+              <button type="button" class="${S.calEventFilter !== "unlock" ? "active" : ""}" data-cal-filter="all" title="展示全部事件">全部</button>
+              <button type="button" class="${S.calEventFilter === "unlock" ? "active" : ""}" data-cal-filter="unlock" title="仅显示 5h 冷却恢复与周限解锁">仅解锁</button>
+            </div>
           </div>
           ${summaryHtml}
         </div>
@@ -2090,7 +2323,7 @@
       const pctNum = Math.round(ev.frac5h * 100);
       const isSub1 = ev.frac5h > 0.0005 && ev.frac5h < 0.01;
       const t5 = quotaTier5h(ev.frac5h);
-      const clockAt = (!ev.weekLocked && !ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtHm(ev.reset5h)}</span>` : "";
+      const clockAt = (!ev.weekLocked && !ev.done5h && ev.reset5h > now) ? `<span class="meter-clock-at">${fmtHm(ev.reset5h)}</span><span class="meter-sep">·</span>` : "";
       const cd = ev.weekLocked
         ? `<span class="meter-cd danger">周限制</span>`
         : ev.done5h
@@ -2098,6 +2331,7 @@
           : ev.reset5h > now
             ? `<span class="meter-cd ${t5.cls}" data-reset="${ev.reset5h}">${fmtClockPlain(ev.reset5h - now)}</span>`
             : `<span class="meter-cd">—</span>`;
+      const minW5 = pctNum > 0 ? ";min-width:4px" : "";
 
       box5h = `
         <div class="meter-box">
@@ -2108,7 +2342,7 @@
             </div>
             <div class="meter-right">${clockAt}${cd}</div>
           </div>
-          <div class="meter-track"><div class="meter-fill" data-bar-key="b5-${fKey}" data-bar-pct="${pctNum}" style="width:${pctNum}%;background:${t5.col}"></div></div>
+          <div class="meter-track"><div class="meter-fill" data-bar-key="b5-${fKey}" data-bar-pct="${pctNum}" style="width:${pctNum}%;background:${t5.col}${minW5}"></div></div>
         </div>`;
     } else {
       box5h = `<div class="meter-box"><span class="chip-sm">暂无 5h 数据</span></div>`;
@@ -2119,6 +2353,7 @@
       const wpct = Math.round(ev.frac1w * 100);
       const isSub1w = ev.frac1w > 0.0005 && ev.frac1w < 0.01;
       const t1 = quotaTier1w(ev.frac1w);
+      const minW1 = wpct > 0 ? ";min-width:4px" : "";
       box1w = `
         <div class="meter-box">
           <div class="meter-head">
@@ -2127,13 +2362,13 @@
               <span class="meter-pct sub ${t1.cls}" data-num-key="m1-${fKey}" data-num-val="${isSub1w ? -1 : wpct}" data-num-fmt="pct">${esc(fmtPct(ev.frac1w))}</span>
             </div>
             <div class="meter-right">
-              <span class="meter-clock-at">${fmtDateShort(ev.reset1w)}</span>
+              <span class="meter-clock-at">${fmtDateShort(ev.reset1w)}</span><span class="meter-sep">·</span>
               <span class="meter-cd ${t1.cls}" data-week-reset-short="${ev.reset1w}">${fmtWeekShort(ev.reset1w - now)}</span>
             </div>
           </div>
           <div class="meter-track">
             <span class="mx-thresh"></span>
-            <div class="meter-fill" data-bar-key="b1-${fKey}" data-bar-pct="${wpct}" style="width:${wpct}%;background:${t1.col}"></div>
+            <div class="meter-fill" data-bar-key="b1-${fKey}" data-bar-pct="${wpct}" style="width:${wpct}%;background:${t1.col}${minW1}"></div>
           </div>
         </div>`;
     } else {
@@ -2147,10 +2382,21 @@
     }
 
     let whisper = "";
+    const wkBurn = acct.weekly_burn;
+    const tp = acct.pools?.third_party;
+    const tpTag = tp && tp.fraction_5h != null ? `3P ${fmtPct(tp.fraction_5h)}` : "";
     if (!ev.weekLocked && ev.burn && ev.burn.rate_per_hour > 0.005 && !ev.done5h && (ev.frac5h || 0) > EXHAUSTED_THRESHOLD) {
       const rate = `${(ev.burn.rate_per_hour * 100).toFixed(0)}%/h`;
+      const burst = ev.burn.burst_rate_per_hour && ev.burn.burst_rate_per_hour >= 1.0 && ev.burn.burst_rate_per_hour > ev.burn.rate_per_hour * 1.25
+        ? ` · 突发${(ev.burn.burst_rate_per_hour * 100).toFixed(0)}%`
+        : "";
       const eta = ev.burn.eta_deplete_ms ? `预计 ${fmtHm(ev.burn.eta_deplete_ms)} 用尽` : "";
-      whisper = `<div class="card-whisper"><span>平滑燃速 ${rate}</span><span>${eta}</span></div>`;
+      whisper = `<div class="card-whisper"><span>平滑燃速 ${rate}${burst}</span><span>${eta}</span></div>`;
+    } else if (wkBurn && wkBurn.safe_daily_budget > 0) {
+      const dailyPct = Math.round(wkBurn.safe_daily_budget * 100);
+      whisper = `<div class="card-whisper is-muted"><span>日均可烧 ${dailyPct}%/天</span><span>${tpTag || (ev.weekLocked ? "等待周解" : ev.done5h ? "满额待命" : "待命中")}</span></div>`;
+    } else {
+      whisper = `<div class="card-whisper is-muted"><span>${acct.pools?.gemini?.stale_synthetic ? "过点本地推算" : (ev.done5h ? "满额待命" : (ev.weekLocked ? "周限锁定" : "—"))}</span><span>${tpTag}</span></div>`;
     }
 
     return `<div class="dual-meters">${box5h}${box1w}</div>${whisper}`;
@@ -2161,11 +2407,17 @@
     const displayName = pubName(acct.email, acct.display_name, pmap);
 
     let avInner = "";
+    let avStyle = "";
     if (S.privacyMode) {
       avInner = esc(pubAvatarCode(acct.email, pmap));
     } else {
       const avUri = cleanAvatar(acct.avatar);
-      avInner = avUri ? `<img src="${avUri}" alt=""/>` : esc((displayName[0] || "?").toUpperCase());
+      if (avUri) {
+        avInner = `<img src="${avUri}" alt=""/>`;
+      } else {
+        avInner = esc((displayName[0] || "?").toUpperCase());
+        avStyle = ` style="background:${avatarToneFor(acct.email)};color:#fff"`;
+      }
     }
 
     const isResetEst = Boolean(acct.global_reset_sync && !acct.global_reset_sync.verified_live);
@@ -2173,13 +2425,29 @@
       ? `<span class="chip-sm live">在线</span>`
       : `<span class="chip-sm">${fmtAgo(acct.last_seen_ms)}</span>`;
     const estChip = isResetEst
-      ? `<span class="chip-sm reset-est" data-tip="已应用 Varun (@_mohansolo) 全局 Reset 推算，切号登录即自动校准真实额度">· Reset推算</span>`
+      ? `<span class="chip-sm reset-est" data-tip="已应用多源确认的全局 Reset 推算（保留原周刷时间），切号登录即自动校准真实额度">· Reset推算</span>`
+      : "";
+    const staleChip = !isResetEst && acct.pools?.gemini?.stale_synthetic
+      ? `<span class="chip-sm" data-tip="过点后本地推算满额，切号后实测校准">· 待实测</span>`
+      : "";
+    const healthChip = acct.health?.suspended
+      ? `<span class="chip-sm bad" data-tip="${esc(maskText(acct.health.last_error || "账号受限", pmap))}">· 受限</span>`
+      : Number(acct.health?.consecutive_errors || 0) >= 2
+        ? `<span class="chip-sm bad" data-tip="${esc(maskText(acct.health.last_error || "同步连续失败", pmap))}">· 异常</span>`
+        : "";
+    const planStr = String(acct.plan || "").trim();
+    const planShort = /ultra/i.test(planStr) ? "Ultra" : /pro/i.test(planStr) ? "Pro" : /free/i.test(planStr) ? "Free" : "";
+    const planChip = !S.privacyMode && planShort
+      ? `<span class="plan-chip ${planShort === "Ultra" ? "is-ultra" : planShort === "Pro" ? "is-pro" : ""}">${planShort}</span>`
       : "";
     const stateChip = ev.weekLocked && ev.isWkOnly
       ? `<span class="chip-sm bad">· 周限制</span>`
       : "";
 
-    const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${S.confirmDel === idx ? "danger" : ""}" data-del-idx="${idx}" title="移除记录">${S.confirmDel === idx ? "确认" : "✕"}</button>`;
+    const isConfirmingDel = S.confirmDelEmail === acct.email;
+    const acctKey = acctDomKey(acct.email);
+    const delBtn = acct.is_current ? "" : `<button type="button" class="ico-act ${isConfirmingDel ? "danger" : ""}" data-del-key="${esc(acctKey)}" title="移除记录">${isConfirmingDel ? "确认" : "✕"}</button>`;
+    const copyBtn = S.privacyMode ? "" : `<button type="button" class="ico-act" data-copy-key="${esc(acctKey)}" title="复制邮箱">${ico("copy", 11)}</button>`;
     const famHint = Number(acct.family_count || 0) > 0 ? ` · ${acct.family_count}个模型家族` : "";
     const nameTip = S.privacyMode
       ? `${displayName}${acct.plan ? " · " + acct.plan : ""}${famHint}`
@@ -2188,22 +2456,23 @@
     const flipId = QMMotion.hashKey(acct.email);
 
     return `
-      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"} ${isTlActive ? "is-tl-selected" : ""}" data-flip-id="${flipId}">
+      <article class="acct-card ${acct.is_current ? "is-current" : ""} ${ev.usableNow ? "is-usable" : "is-unavailable"} ${isTlActive ? "is-tl-selected" : ""}" data-flip-id="${flipId}" data-acct-key="${esc(acctKey)}">
         <div class="card-head">
           <div class="av-wrap">
-            <div class="avatar ${S.privacyMode ? "is-masked" : ""}">${avInner}</div>
+            <div class="avatar ${S.privacyMode ? "is-masked" : ""}"${avStyle}>${avInner}</div>
             ${acct.is_current ? `<span class="av-presence ${ev.usableNow ? "" : "no"}" title="当前登录账号"></span>` : ""}
           </div>
           <div class="who">
             <span class="acct-who-txt" data-tip="${esc(nameTip)}">
               <span class="acct-name">${esc(displayName)}</span>
             </span>
-            ${metaChip}${estChip}${stateChip}
+            ${planChip}${metaChip}${estChip}${staleChip}${healthChip}${stateChip}
           </div>
           <div class="card-tools">
-            <button type="button" class="ico-act is-tl-act ${isTlActive ? "active" : ""}" data-tl-acct-idx="${idx}" title="展开消耗与速率时间线">${ico("chart", 11)}</button>
-            <button type="button" class="ico-act ${acct.pinned ? "is-pinned" : ""}" data-pin-idx="${idx}" title="${acct.pinned ? "取消置顶" : "置顶"}">${ico("star", 11)}</button>
-            ${S.privacyMode ? "" : `<button type="button" class="ico-act" data-alias-idx="${idx}" title="备注">${ico("edit", 11)}</button>`}
+            <button type="button" class="ico-act is-tl-act ${isTlActive ? "active" : ""}" data-tl-acct-key="${esc(acctKey)}" title="展开消耗与速率时间线">${ico("chart", 11)}</button>
+            ${copyBtn}
+            <button type="button" class="ico-act ${acct.pinned ? "is-pinned" : ""}" data-pin-key="${esc(acctKey)}" title="${acct.pinned ? "取消置顶" : "置顶"}">${ico("star", 11)}</button>
+            ${S.privacyMode ? "" : `<button type="button" class="ico-act" data-alias-key="${esc(acctKey)}" title="备注">${ico("edit", 11)}</button>`}
             ${delBtn}
           </div>
         </div>
@@ -4572,13 +4841,17 @@
   function renderTimelineSection(snap, sorted, now, pmap) {
     if (!sorted.length) return "";
     if (!S.timelineOpen) {
+      const cachedSm = S.timelineData?.summary;
+      const miniKpis = cachedSm && cachedSm.total_spend > 0
+        ? `<span class="tl-collapsed-kpis"><span>${esc(fmtTlVal(cachedSm.total_spend, S.timelineData.metric, S.timelineData.token_unit))}</span>${cachedSm.cache_hit_pct ? `<span>· 命中 ${Number(cachedSm.cache_hit_pct).toFixed(0)}%</span>` : ""}${cachedSm.miss_events ? `<span style="color:var(--warn)">· ${cachedSm.miss_events} 异常</span>` : ""}</span>`
+        : `<span class="tl-sub">实际 vs 满缓存应有 · 差值放大对照</span>`;
       return `
         <section class="tl-card is-collapsed" id="tl-panel">
           <div class="tl-head">
             <div class="tl-head-left">
               <span class="tl-title-ico">${ico("chart", 15)}</span>
               <span class="mx-title">消耗与速率时间线</span>
-              <span class="tl-sub">实际 vs 满缓存应有 · 差值放大对照</span>
+              ${miniKpis}
             </div>
             <div class="tl-head-right">
               <button type="button" class="tl-toggle-btn" id="btn-tl-toggle" aria-expanded="false">展开时间线 ${ico("chevDown", 12)}</button>
@@ -4936,11 +5209,19 @@
 
   function clearTimelineHoverState() {
     S.timelineHoverIdx = -1;
+    S.timelinePinnedIdx = -1;
     S.tlSelectedAnomalyIdx = -1;
+    S.tlSelectedAnomalyKey = "";
     S.tlAnomalyShowAll = false;
   }
 
-  function updateTimelineHover(idx) {
+  function updateTimelineHover(idx, fromClick = false) {
+    if (fromClick) {
+      S.timelinePinnedIdx = idx;
+    } else if (S.timelinePinnedIdx >= 0 && idx < 0) {
+      // Keep click-locked readout visible until user clicks again or picks another point
+      idx = S.timelinePinnedIdx;
+    }
     if (S.timelineHoverIdx === idx) return;
     S.timelineHoverIdx = idx;
     syncTimelineHoverDom(idx);
@@ -4968,6 +5249,8 @@
     const off = data.official || {};
     const lead = off.lead || { handle: "_mohansolo", name: "Varun Mohan", role: "Google DeepMind / Antigravity 负责人", url: "https://x.com/_mohansolo" };
     const resets = off.resets || [];
+    const sourcesList = off.sources || [];
+    const srcSummary = off.sources_summary || {};
     const selected = data.selected_reset || resets.find((r) => r.id === S.resetSelectedId) || off.latest || null;
     const probe = data.live_probe || null;
     const audit = data.audit || {};
@@ -4977,8 +5260,9 @@
     const revertCount = Number(audit.revertible_count || 0);
     const leadUrl = SAFE_ABS_URL_RE.test(String(lead.url || "")) ? lead.url : "https://x.com/_mohansolo";
     const postUrl = SAFE_ABS_URL_RE.test(String(selected?.source_url || "")) ? selected.source_url : leadUrl;
+    const selAuthor = String(selected?.author || lead.handle || "_mohansolo").replace(/^@/, "");
 
-    let statusPill = `<span class="rst-pill">${S.resetLoading ? "正在拉取 X 动态…" : "等待调研"}</span>`;
+    let statusPill = `<span class="rst-pill">${S.resetLoading ? "正在并发拉取多源动态…" : "等待调研"}</span>`;
     if (selected) {
       const elapsedH = Math.max(0, (Date.now() - Number(selected.announced_ms || 0)) / 3600000);
       const cls = elapsedH < 24 ? "ok" : "";
@@ -4986,12 +5270,27 @@
     }
 
     const statsParts = [];
+    if (srcSummary.total) statsParts.push(`多源 ${srcSummary.ok ?? 0}/${srcSummary.total}`);
     if (off.last_interval_days != null) statsParts.push(`距前次 ${off.last_interval_days}d`);
     if (off.avg_interval_days != null) statsParts.push(`均值 ${off.avg_interval_days}d`);
+    if (off.median_interval_days != null) statsParts.push(`中位 ${off.median_interval_days}d`);
     if (off.total_resets) statsParts.push(`历史 ${off.total_resets} 次`);
     if (off.drop_likelihood_pct != null) statsParts.push(`再 Reset 概率 ${off.drop_likelihood_pct}%`);
     if (off.from_cache) statsParts.push(off.stale ? "离线缓存" : "缓存命中");
 
+    const sourcesHtml = sourcesList.length
+      ? `<div class="rst-sources-row">${sourcesList.map((src) => {
+          const ok = Boolean(src.ok);
+          const lat = src.latency_ms > 0 ? ` ${src.latency_ms}ms` : "";
+          const cnt = ok ? `${src.count || 0}条` : "异常";
+          const tip = ok
+            ? `${src.name}（${src.count || 0} 条，耗时 ${src.latency_ms || 0}ms）· ${src.url || ""}`
+            : `${src.name} 不可用：${src.error || "未知错误"}`;
+          return `<span class="rst-src-pill ${ok ? "ok" : "err"}" title="${esc(tip)}"><span class="rst-src-dot"></span>${esc(src.name)} · ${esc(cnt)}${esc(ok ? lat : "")}</span>`;
+        }).join("")}</div>`
+      : "";
+
+    const selSources = Array.isArray(selected?.sources) ? selected.sources : [];
     const quoteHtml = selected
       ? `
         <div class="rst-quote">
@@ -4999,15 +5298,17 @@
           ${selected.text ? `<div class="rst-quote-en">${esc(selected.text)}</div>` : ""}
           <div class="rst-chips">
             ${(selected.models || []).map((m) => `<span class="daily-mod-chip">${esc(m)}</span>`).join("")}
+            ${selected.preserves_weekly_clock ? `<span class="daily-mod-chip">保留原周刷时间</span>` : ""}
+            ${selSources.length ? `<span class="daily-mod-chip">${selSources.length} 源交叉确认</span>` : ""}
             ${selected.likes ? `<span class="daily-mod-chip">❤ ${esc(selected.likes)}</span>` : ""}
             ${selected.views ? `<span class="daily-mod-chip">👁 ${esc(Math.round(selected.views / 10000))}w</span>` : ""}
           </div>
         </div>
         <div class="rst-meta-row">
-          <span>X 发布：${esc(fmtDateTime(selected.announced_ms))} · 本地推断生效起点：${esc(audit.effective_ms ? fmtDateTime(audit.effective_ms) : fmtDateTime(selected.announced_ms))}</span>
+          <span>@${esc(selAuthor)} 发布：${esc(fmtDateTime(selected.announced_ms))} · 本地推断生效起点：${esc(audit.effective_ms ? fmtDateTime(audit.effective_ms) : fmtDateTime(selected.announced_ms))}</span>
           <a href="#" class="upd-md-link" data-upd-link="${esc(postUrl)}">在 X 查看原帖 ↗</a>
         </div>`
-      : `<div class="rst-quote"><div class="rst-quote-en">${S.resetLoading ? "正在从 X (@_mohansolo) 追踪源加载最新公告…" : esc(off.error || "暂未获取到官方 Reset 公告")}</div></div>`;
+      : `<div class="rst-quote"><div class="rst-quote-en">${S.resetLoading ? "正在并发从 antigravity-resets / RadarUltra / geminireset / antigravityreset.online 加载最新公告…" : esc(off.error || "暂未获取到官方 Reset 公告")}</div></div>`;
 
     let probeHtml = "";
     if (probe && probe.connected) {
@@ -5017,13 +5318,14 @@
       const lagDiff = (probe.status_5h != null && probe.realtime_5h != null)
         ? `${((probe.status_5h - probe.realtime_5h) * 100 >= 0 ? "+" : "")}${((probe.status_5h - probe.realtime_5h) * 100).toFixed(1)}%`
         : "—";
+      const wkResetStr = probe.weekly_reset_ms ? fmtDateTime(probe.weekly_reset_ms) : "—";
       probeHtml = isAgyCli
         ? `
         <div class="rst-probe-grid">
-          <div class="rst-probe-cell" title="通过官方 agy usage --json 实时查询当前账号 Gemini 配额">
+          <div class="rst-probe-cell" title="通过官方 agy usage --json 实时查询当前账号 Gemini 配额与周刷新时间">
             <span class="rst-probe-k">官方 CLI 实时额度 · ${esc(pName)}</span>
             <span class="rst-probe-v">${probe.realtime_5h != null ? fmtPct(probe.realtime_5h) : "—"} / 1w ${probe.realtime_wk != null ? fmtPct(probe.realtime_wk) : "—"}</span>
-            <span class="rst-probe-s">5h 刷新 ${probe.realtime_reset_ms ? fmtTime(probe.realtime_reset_ms) : "—"}</span>
+            <span class="rst-probe-s" title="5h 刷新 ${probe.realtime_reset_ms ? esc(fmtDateTime(probe.realtime_reset_ms)) : "—"} · 1w 刷新 ${esc(wkResetStr)}">5h ${probe.realtime_reset_ms ? fmtTime(probe.realtime_reset_ms) : "—"} · 1w ${probe.weekly_reset_ms ? fmtDateShort(probe.weekly_reset_ms) : "—"}</span>
           </div>
           <div class="rst-probe-cell" title="通过官方 agy usage --json 同步读取 Claude / GPT 模型池状态">
             <span class="rst-probe-k">Claude / GPT 配额</span>
@@ -5067,6 +5369,12 @@
           const q1 = r.frac_1w != null ? fmtPct(r.frac_1w) : "—";
           const sbTag = r.split_brain ? `<span class="daily-mod-chip" title="本次 Reset 期间捕获到 ${r.split_brain.cycles} 轮双轨 resetTime 震荡，已由清洗器收敛">双轨 ${r.split_brain.cycles} 轮</span>` : "";
           const hitTag = r.observed_hit?.hit_ms ? `<span class="daily-mod-chip">命中 ${fmtTime(r.observed_hit.hit_ms)}</span>` : "";
+          const rKey = acctDomKey(r.email);
+          const rowActHtml = r.correlation_state === "needs_propagation"
+            ? `<button type="button" class="btn sm" data-reset-prop-one="${esc(rKey)}">仅扩散</button>`
+            : r.correlation_state === "propagated_pending"
+              ? `<button type="button" class="btn sm" data-reset-rev-one="${esc(rKey)}">撤销</button>`
+              : "";
           return `
             <div class="rst-acct-row ${rowCls}">
               <div class="rst-acct-top">
@@ -5075,7 +5383,10 @@
                   ${r.is_current ? '<span class="chip-sm live">当前在线</span>' : `<span class="chip-sm">${fmtAgo(r.last_seen_ms)}</span>`}
                   <span class="chip-sm">5h ${q5} · 1w ${q1}${r.weekly_estimated ? "(推算)" : ""}</span>
                 </div>
-                <span class="rst-pill ${badge.cls}">${badge.text}</span>
+                <div class="rst-acct-actions">
+                  ${rowActHtml}
+                  <span class="rst-pill ${badge.cls}">${badge.text}</span>
+                </div>
               </div>
               <div class="rst-acct-sub">
                 <span>${esc(maskText(r.reason, pmap))}</span>
@@ -5088,12 +5399,14 @@
     const histHtml = resets.length
       ? resets.map((r) => {
           const isSel = selected && r.id === selected.id;
+          const rSrcCnt = Array.isArray(r.sources) ? r.sources.length : 0;
           return `
             <button type="button" class="rst-hist-item ${isSel ? "is-selected" : ""}" data-reset-pick="${esc(r.id)}">
               <div class="rst-hist-top">
                 <strong>${esc(fmtDateTime(r.announced_ms))}</strong>
                 <div class="rst-chips">
                   ${r.delta_days_from_prev != null ? `<span class="daily-mod-chip">+${r.delta_days_from_prev}d</span>` : ""}
+                  ${rSrcCnt > 1 ? `<span class="daily-mod-chip">${rSrcCnt}源</span>` : ""}
                   ${(r.models || []).slice(0, 3).map((m) => `<span class="daily-mod-chip">${esc(m)}</span>`).join("")}
                 </div>
               </div>
@@ -5106,9 +5419,9 @@
 
     return `
       <div class="modal-backdrop" id="modal-backdrop">
-        <div class="modal-dialog rst-dialog" role="dialog" aria-modal="true" aria-label="X 官方 Reset 调研与全账号扩散">
+        <div class="modal-dialog rst-dialog" role="dialog" aria-modal="true" aria-label="多源官方 Reset 调研与全账号扩散">
           <div class="modal-head">
-            <span class="modal-title">Reset 调研 · X 负责人追踪与全账号扩散</span>
+            <span class="modal-title">Reset 调研 · 多源官方追踪与全账号扩散</span>
             <button type="button" class="ico-act" style="opacity:1" id="btn-modal-close" aria-label="关闭弹窗">✕</button>
           </div>
           <div class="rst-lead-card">
@@ -5120,6 +5433,7 @@
               </div>
               ${statusPill}
             </div>
+            ${sourcesHtml}
             ${quoteHtml}
             ${statsParts.length ? `<div class="rst-meta-row"><span>${esc(statsParts.join(" · "))}</span></div>` : ""}
           </div>
@@ -5135,7 +5449,7 @@
             </div>
           </div>
           <div class="rst-acct-list">${acctRowsHtml}</div>
-          ${histHtml ? `<div class="rst-sec-hd"><span>@_mohansolo 历史全局 Reset 记录 (${resets.length})</span></div><div class="rst-hist-list">${histHtml}</div>` : ""}
+          ${histHtml ? `<div class="rst-sec-hd"><span>多源归档历史全局 Reset 记录 (${resets.length})</span></div><div class="rst-hist-list">${histHtml}</div>` : ""}
           <div class="modal-actions">
             ${revertCount > 0 ? `<button type="button" class="btn sm" id="btn-reset-revert" ${S.resetPropagating || S.resetLoading ? "disabled" : ""}>撤销推算 (${revertCount})</button>` : ""}
             <button type="button" class="btn sm ${S.resetLoading ? "spinning" : ""}" id="btn-reset-refresh" ${S.resetLoading || S.resetPropagating ? "disabled" : ""}>${ico("refresh", 12)}<span>${S.resetLoading ? "调研中…" : "重新调研"}</span></button>
@@ -5223,6 +5537,7 @@
           <span>网络通道：${esc(agyRoute)}</span>
         </div>
         ${agyNotesHtml ? `<div class="upd-notes">${agyNotesHtml}</div>` : ""}
+        ${(agy.path_conflicts || []).length > 1 ? `<div class="banner is-warn"><span class="banner-main">${ico("alert", 13)}<span>检测到 ${agy.path_conflicts.length} 个 agy 路径冲突，请确认 PATH 优先命中新版：${esc(maskText(agy.path_conflicts[0], buildPrivacyMap(S.snap)))}</span></span></div>` : ""}
         ${S.agyUpdateNotice ? `<div class="upd-notice">${esc(S.agyUpdateNotice)}</div>` : ""}
         ${agyErrText ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(agyErrText)}</span></span></div>` : ""}
         <div class="upd-cmd" title="终端备用更新命令">
@@ -5369,9 +5684,32 @@
     if (!sorted.length) {
       return `<div class="empty-state">${brandMark(32)}<span>等待同步首个账号</span></div>`;
     }
+    const q = String(S.searchQuery || "").trim().toLowerCase();
+    const sf = S.statusFilter || "all";
+    const filterBar = sorted.length >= 5
+      ? `<div class="acct-filter-row">
+           <input type="search" class="acct-search-input" id="acct-search-input" placeholder="筛选账号…" value="${esc(S.searchQuery || "")}"/>
+           <div class="seg" role="group" aria-label="状态筛选">
+             ${[["all", "全部"], ["ready", "可用"], ["cooling", "冷却"], ["locked", "周限"], ["est", "待校准"]].map(([id, lbl]) => `<button type="button" class="${sf === id ? "active" : ""}" data-status-filter="${id}">${lbl}</button>`).join("")}
+           </div>
+         </div>`
+      : "";
+    const filtered = sorted.filter((acct) => {
+      const ev = evalAccount(acct, now);
+      if (sf === "ready" && !ev.usableNow) return false;
+      if (sf === "cooling" && ev.tier !== 1) return false;
+      if (sf === "locked" && !ev.weekLocked) return false;
+      if (sf === "est" && !(acct.global_reset_sync && !acct.global_reset_sync.verified_live)) return false;
+      if (q && !S.privacyMode) {
+        const hay = `${acct.email} ${acct.display_name || ""} ${acct.alias || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
     const primary = [];
     const folded = [];
-    sorted.forEach((acct, origIdx) => {
+    filtered.forEach((acct, origIdx) => {
       const ev = evalAccount(acct, now);
       if (isDualLimited(acct, ev)) folded.push({ acct, origIdx, ev });
       else primary.push({ acct, origIdx, ev });
@@ -5379,9 +5717,9 @@
 
     const primaryHtml = primary.length
       ? `<div class="acct-grid">${primary.map((x) => renderAccountCard(x.acct, x.origIdx, now, pmap)).join("")}</div>`
-      : "";
+      : (folded.length ? "" : `<div class="empty-state" style="padding:18px"><span>无匹配账号</span></div>`);
 
-    if (!folded.length) return primaryHtml;
+    if (!folded.length) return `${filterBar}${primaryHtml}`;
 
     const earliest = folded
       .map((x) => x.ev.reset1w)
@@ -5407,6 +5745,7 @@
       : "";
 
     return `
+      ${filterBar}
       ${primaryHtml}
       <section class="dual-fold ${S.dualLimitedExpanded ? "is-open" : ""}" aria-label="双限额已折叠账号">
         <button type="button" class="dual-fold-head" data-toggle-dual-fold="1" aria-expanded="${S.dualLimitedExpanded ? "true" : "false"}">
@@ -5447,9 +5786,10 @@
          ${renderTimelineSection(snap, sorted, now, pmap)}
          ${renderAccountGridWithFold(sorted, now, pmap)}`;
 
+    const snapErr = String(snap.last_error || snap.error || "").trim();
     const agyBannerInfo = S.agyUpdateInfo || snap.agy_cli || {};
     const showAgyBannerAct = Boolean(
-      snap.error && !snap.connected && (
+      snapErr && !snap.connected && (
         snap.status_state === "logged_out"
         || snap.status_state === "offline"
         || agyBannerInfo.has_update
@@ -5468,15 +5808,14 @@
       <div class="shell">
         ${renderTopbar(snap, pmap)}
         ${renderSettingsPopover(snap)}
-        ${snap.error && !snap.connected ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(snap.error, pmap))}</span></span>${agyBannerBtns}</div>` : ""}
+        ${snapErr && !snap.connected ? `<div class="banner ${snap.status_state === "switching" ? "is-warn" : ""}"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(snapErr, pmap))}</span></span>${agyBannerBtns}</div>` : ""}
         ${S.err ? `<div class="banner"><span class="banner-main">${ico("alert", 13)}<span>${esc(maskText(S.err, pmap))}</span></span></div>` : ""}
         ${mainBody}
-      </div>
-      <div id="ag-toast" class="ag-toast" role="status" aria-live="polite"></div>`;
+      </div>`;
 
     S.flipKey = computeFlipKey(snap, now);
-    if (S.timelineOpen && (S.timelineHoverIdx >= 0 || S.timelineHoverGapIdx >= 0)) {
-      syncTimelineHoverDom(S.timelineHoverIdx, S.timelineHoverGapIdx);
+    if (S.timelineOpen && S.timelineHoverIdx >= 0) {
+      syncTimelineHoverDom(S.timelineHoverIdx);
     }
     convertTitles(root);
     QMMotion.afterRender(root);
@@ -5548,6 +5887,18 @@
       }, 45);
     }, true);
     document.addEventListener("pointerout", (e) => { if (tipTarget && !find(e.relatedTarget)) hideTip(false); }, true);
+    document.addEventListener("focusin", (e) => {
+      const t = find(e.target);
+      if (!t || t === tipTarget) return;
+      const txt = t.getAttribute("data-tip");
+      if (!txt) return;
+      tipTarget = t;
+      const el = ensureTip();
+      el.innerHTML = `<div class="ag-tip-body">${esc(txt)}<span class="ag-tip-arrow"></span></div>`;
+      positionTip(t);
+      el.classList.add("is-open");
+    }, true);
+    document.addEventListener("focusout", (e) => { if (tipTarget && !find(e.relatedTarget)) hideTip(false); }, true);
     document.addEventListener("pointerdown", () => hideTip(true), true);
     document.addEventListener("pointerleave", () => hideTip(true));
     window.addEventListener("blur", () => hideTip(true));
@@ -5565,7 +5916,12 @@
         timeline_token_unit: S.timelineTokenUnit,
         timeline_range: S.timelineRange,
         timeline_granularity: S.timelineGranularity,
-        timeline_show_theo: S.timelineShowTheo
+        timeline_show_theo: S.timelineShowTheo,
+        timeline_left_mode: S.tlLeftMode,
+        timeline_right_mode: S.tlRightMode,
+        timeline_relay_style: S.tlRelayStyle,
+        timeline_theo_style: S.tlTheoStyle,
+        timeline_gap_zoom: Boolean(S.tlGapZoom)
       }
     }).catch(() => {});
   }
@@ -5598,7 +5954,7 @@
         S.timelineLastFetchAt = Date.now();
         const bLen = S.timelineData.buckets?.length || 0;
         if (S.timelineHoverIdx >= bLen) S.timelineHoverIdx = -1;
-        S.timelineHoverGapIdx = -1;
+        if (S.timelinePinnedIdx >= bLen) S.timelinePinnedIdx = -1;
       }
     } catch (e) {
       if (reqId !== S.timelineSeq) return;
@@ -5885,18 +6241,24 @@
   function snapshotDigest(sc) {
     if (!sc) return "";
     return JSON.stringify([
-      sc.connected, sc.status_state, sc.current, sc.config, sc.hud,
+      sc.connected, sc.status_state, sc.last_error, sc.last_poll_ms, sc.current,
+      sc.config, sc.hud, sc.agy_cli?.latest_version, sc.agy_cli?.has_update,
+      sc.reset_badge?.has_new_reset, sc.reset_badge?.needs_propagation,
+      sc.fleet?.ready_accounts, sc.fleet?.residual_accounts, sc.fleet?.recommended?.email,
       (sc.accounts || []).map((a) => [
         a.email, a.alias, a.pinned, a.status, a.plan, a.family_count, Boolean(a.avatar),
+        a.health?.suspended, a.health?.consecutive_errors,
         a.global_reset_sync?.reset_id, a.global_reset_sync?.verified_live,
         a.weekly_info?.fraction, a.weekly_info?.reset_ms,
-        a.pools?.gemini?.fraction, a.pools?.gemini?.reset_ms, a.pools?.gemini?.burn?.rate_per_hour
+        a.pools?.gemini?.fraction, a.pools?.gemini?.reset_ms, a.pools?.gemini?.burn?.rate_per_hour,
+        a.pools?.gemini?.burn?.burst_rate_per_hour, a.pools?.third_party?.fraction_5h
       ])
     ]);
   }
 
   async function pollSnapshot() {
-    if (S.busy) return;
+    if (S.busy || S.pollInFlight) return;
+    S.pollInFlight = true;
     try {
       const res = await app.callServerTool({ name: "get_quota_snapshot", arguments: {} });
       const sc = res?.structuredContent;
@@ -5907,7 +6269,8 @@
           S.lastDigest = dg;
           S.snap = sc;
           syncPrefsFromSnap(sc);
-          if (!anyModalOpen() && document.activeElement?.id !== "settings-proxy-input") render();
+          const aeId = document.activeElement?.id;
+          if (!anyModalOpen() && aeId !== "settings-proxy-input" && aeId !== "acct-search-input") render();
         }
         if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
           fetchTimeline(Boolean(S.timelineData));
@@ -5916,6 +6279,8 @@
     } catch (e) {
       S.err = String(e?.message || e);
       render();
+    } finally {
+      S.pollInFlight = false;
     }
   }
 
@@ -5928,6 +6293,9 @@
     }
     root.querySelectorAll("[data-reset]").forEach((el) => {
       el.textContent = fmtClockPlain(Number(el.dataset.reset) - now);
+    });
+    root.querySelectorAll("[data-reset-short]").forEach((el) => {
+      el.textContent = fmtShortDur(Number(el.dataset.resetShort) - now);
     });
     root.querySelectorAll("[data-week-reset-short]").forEach((el) => {
       el.textContent = fmtWeekShort(Number(el.dataset.weekResetShort) - now);
@@ -5998,7 +6366,25 @@
       });
       return;
     }
-    if (!btn) return;
+    const focusChip = e.target.closest?.("[data-focus-key]");
+    if (focusChip && focusChip.dataset?.focusKey) {
+      const targetKey = focusChip.dataset.focusKey;
+      const cards = [...(root.querySelectorAll?.("[data-acct-key]") || [])];
+      const match = cards.find((el) => el.dataset?.acctKey === targetKey);
+      if (match) {
+        match.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        match.classList?.remove("is-pulse-locate");
+        requestAnimationFrame(() => match.classList?.add("is-pulse-locate"));
+      }
+      return;
+    }
+    if (!btn) {
+      if (S.settingsOpen && !e.target.closest?.("#settings-panel") && !e.target.closest?.("#btn-settings")) {
+        S.settingsOpen = false;
+        render();
+      }
+      return;
+    }
 
     if (btn.dataset.toggleDualFold !== undefined) {
       if (S.dualLimitedExpanded) {
@@ -6088,9 +6474,60 @@
       showToast(nextAuto ? "已开启 CLI 失步自动静默更新" : "已关闭 CLI 自动更新（改为手动提示）");
       return;
     }
+    if (btn.id === "btn-proxy-test") {
+      if (S.proxyTesting) return;
+      const inp = document.getElementById("settings-proxy-input");
+      S.proxyTesting = true;
+      S.proxyTestResult = null;
+      render();
+      try {
+        const res = await app.callServerTool({
+          name: "test_proxy_connectivity",
+          arguments: { proxy_url: inp ? inp.value.trim() : S.proxyInputDraft.trim() }
+        });
+        S.proxyTestResult = res?.structuredContent || { ok: false, error: "测速异常" };
+        showToast(S.proxyTestResult.ok ? `代理连通 · ${S.proxyTestResult.latency_ms}ms` : `连接失败：${S.proxyTestResult.error}`);
+      } catch (err) {
+        S.proxyTestResult = { ok: false, error: String(err?.message || err) };
+      } finally {
+        S.proxyTesting = false;
+        render();
+      }
+      return;
+    }
     if (btn.id === "btn-proxy-save") {
       const inp = document.getElementById("settings-proxy-input");
       await saveProxyConfig(inp ? inp.value : S.proxyInputDraft, false);
+      return;
+    }
+    if (btn.id === "btn-hud-reset-pos") {
+      await callTool("set_quota_config", { hud_offset_right: 248, hud_offset_top: 5 });
+      showToast("悬浮条已归位到右上角标题栏");
+      return;
+    }
+    if (btn.id === "btn-diag-toggle" || btn.id === "btn-diag-refresh") {
+      if (btn.id === "btn-diag-toggle" && S.diagOpen) {
+        S.diagOpen = false;
+        render();
+        return;
+      }
+      S.diagOpen = true;
+      S.diagLoading = true;
+      render();
+      try {
+        const res = await app.callServerTool({ name: "get_diagnostics_report", arguments: {} });
+        S.diagData = res?.structuredContent || null;
+      } catch (err) {
+        showToast("采集诊断失败：" + String(err?.message || err));
+      } finally {
+        S.diagLoading = false;
+        render();
+      }
+      return;
+    }
+    if (btn.id === "btn-diag-copy" && S.diagData) {
+      const ok = await safeCopyText(JSON.stringify(S.diagData, null, 2));
+      showToast(ok ? "已复制脱敏诊断报告" : "复制失败，请手动查看诊断面板");
       return;
     }
     if (btn.id === "btn-hud-toggle") {
@@ -6172,8 +6609,10 @@
       }
       return;
     }
-    if (btn.dataset.tlAcctIdx !== undefined) {
-      const target = S.acctList[Number(btn.dataset.tlAcctIdx)];
+    if (btn.dataset.tlAcctKey !== undefined || btn.dataset.tlAcctIdx !== undefined) {
+      const target = btn.dataset.tlAcctKey
+        ? findAcctByKey(btn.dataset.tlAcctKey)
+        : S.acctList[Number(btn.dataset.tlAcctIdx)];
       if (!target) return;
       if (S.timelineOpen && S.timelineScope === target.email && btn.classList.contains("is-tl-act")) {
         S.timelineOpen = false;
@@ -6225,6 +6664,7 @@
     if (btn.dataset.tlLmode) {
       if (btn.dataset.tlLmode !== S.tlLeftMode) {
         S.tlLeftMode = btn.dataset.tlLmode;
+        saveTimelinePrefs();
         render();
       }
       return;
@@ -6232,6 +6672,7 @@
     if (btn.dataset.tlRmode) {
       if (btn.dataset.tlRmode !== S.tlRightMode) {
         S.tlRightMode = btn.dataset.tlRmode;
+        saveTimelinePrefs();
         render();
       }
       return;
@@ -6239,6 +6680,7 @@
     if (btn.dataset.tlRstyle) {
       if (btn.dataset.tlRstyle !== S.tlRelayStyle) {
         S.tlRelayStyle = btn.dataset.tlRstyle;
+        saveTimelinePrefs();
         render();
       }
       return;
@@ -6248,6 +6690,7 @@
         S.tlTheoStyle = btn.dataset.tlTstyle;
         S.tlTheoSegIdx = -1;
         clearTimelineHoverState();
+        saveTimelinePrefs();
         render();
       }
       return;
@@ -6257,6 +6700,7 @@
       if (nextGz !== S.tlGapZoom || (btn.dataset.tlGzoom !== "0" && btn.dataset.tlGzoom !== "1")) {
         S.tlGapZoom = nextGz;
         clearTimelineHoverState();
+        saveTimelinePrefs();
         render();
       }
       return;
@@ -6270,9 +6714,9 @@
     }
     if (btn.dataset.hudPillItem) {
       const key = btn.dataset.hudPillItem;
-      const order = ["q5", "q1", "ctx", "tps", "io"];
+      const order = ["q5", "q1", "ctx", "tps", "io", "eta", "next"];
       const curRaw = S.snap?.config?.hud_pill_items;
-      const curSet = new Set(Array.isArray(curRaw) && curRaw.length ? curRaw : order);
+      const curSet = new Set(Array.isArray(curRaw) && curRaw.length ? curRaw : ["q5", "q1", "ctx", "tps", "io"]);
       if (curSet.has(key)) {
         if (curSet.size <= 1) {
           showToast("外显条至少保留 1 项显示内容");
@@ -6284,7 +6728,60 @@
       }
       const nextItems = order.filter((k) => curSet.has(k));
       await callTool("set_quota_config", { hud_pill_items: nextItems });
-      showToast(`已更新浮条外显项（${nextItems.length}/5 项）`);
+      showToast(`已更新浮条外显项（${nextItems.length}/7 项）`);
+      return;
+    }
+    if (btn.dataset.hudCompactIdle) {
+      const next = !(S.snap?.config?.hud_compact_idle !== false);
+      await callTool("set_quota_config", { hud_compact_idle: next });
+      showToast(next ? "已开启浮条空闲紧凑收起" : "已关闭空闲紧凑（固定显示全部项）");
+      return;
+    }
+    if (btn.dataset.hudAvoidPlugin) {
+      const next = !(S.snap?.config?.hud_avoid_plugin_page !== false);
+      await callTool("set_quota_config", { hud_avoid_plugin_page: next });
+      showToast(next ? "已开启额度监控顶栏避让" : "已关闭顶栏自动避让");
+      return;
+    }
+    if (btn.dataset.usableFloor) {
+      const vf = Number(btn.dataset.usableFloor) >= 0.04 ? 0.05 : 0.01;
+      await callTool("set_quota_config", { usable_floor: vf });
+      showToast(`可用门槛已设为 ≥${Math.round(vf * 100)}%`);
+      return;
+    }
+    if (btn.dataset.autoResetCheck) {
+      const next = !(S.snap?.config?.auto_reset_check !== false);
+      await callTool("set_quota_config", { auto_reset_check: next });
+      showToast(next ? "已开启静默 Reset 检查" : "已关闭静默 Reset 检查");
+      return;
+    }
+    if (btn.dataset.notifyToggle) {
+      const next = !Boolean(S.snap?.config?.notify_enabled);
+      await callTool("set_quota_config", { notify_enabled: next });
+      showToast(next ? "已开启低余量/回血温和提醒" : "已关闭提醒");
+      return;
+    }
+    if (btn.dataset.guardToggle) {
+      const next = !Boolean(S.snap?.config?.low_quota_guard);
+      await callTool("set_quota_config", { low_quota_guard: next });
+      showToast(next ? "已开启低额度护栏" : "已关闭低额度护栏");
+      return;
+    }
+    if (btn.dataset.langSet) {
+      S.lang = btn.dataset.langSet;
+      render();
+      app.callServerTool({ name: "save_ui_prefs", arguments: { lang: S.lang } }).catch(() => {});
+      return;
+    }
+    if (btn.dataset.statusFilter) {
+      S.statusFilter = btn.dataset.statusFilter;
+      render();
+      return;
+    }
+    if (btn.dataset.calFilter) {
+      S.calEventFilter = btn.dataset.calFilter === "unlock" ? "unlock" : "all";
+      render();
+      app.callServerTool({ name: "save_ui_prefs", arguments: { cal_event_filter: S.calEventFilter } }).catch(() => {});
       return;
     }
     if (btn.dataset.hudSideFollow) {
@@ -6316,6 +6813,7 @@
     if (btn.dataset.calHorizon) {
       S.calHorizon = btn.dataset.calHorizon === "14d" ? "14d" : "7d";
       render();
+      app.callServerTool({ name: "save_ui_prefs", arguments: { cal_horizon: S.calHorizon } }).catch(() => {});
       return;
     }
     if (btn.dataset.sortMode) {
@@ -6325,13 +6823,25 @@
       app.callServerTool({ name: "save_ui_prefs", arguments: { sort_mode: S.sortMode } }).catch(() => {});
       return;
     }
-    if (btn.dataset.pinIdx !== undefined) {
-      const target = S.acctList[Number(btn.dataset.pinIdx)];
+    if (btn.dataset.copyKey && !S.privacyMode) {
+      const target = findAcctByKey(btn.dataset.copyKey);
+      if (target) {
+        const ok = await safeCopyText(target.email);
+        showToast(ok ? "已复制账号邮箱" : "复制失败");
+      }
+      return;
+    }
+    if (btn.dataset.pinKey !== undefined || btn.dataset.pinIdx !== undefined) {
+      const target = btn.dataset.pinKey
+        ? findAcctByKey(btn.dataset.pinKey)
+        : S.acctList[Number(btn.dataset.pinIdx)];
       if (target) await callTool("set_account_meta", { email: target.email, pinned: !target.pinned });
       return;
     }
-    if (btn.dataset.aliasIdx !== undefined && !S.privacyMode) {
-      const target = S.acctList[Number(btn.dataset.aliasIdx)];
+    if ((btn.dataset.aliasKey !== undefined || btn.dataset.aliasIdx !== undefined) && !S.privacyMode) {
+      const target = btn.dataset.aliasKey
+        ? findAcctByKey(btn.dataset.aliasKey)
+        : S.acctList[Number(btn.dataset.aliasIdx)];
       if (target) {
         QMMotion.rememberTrigger(btn);
         S.aliasModalEmail = target.email;
@@ -6344,16 +6854,20 @@
       }
       return;
     }
-    if (btn.dataset.delIdx !== undefined) {
-      const idx = Number(btn.dataset.delIdx);
-      const target = S.acctList[idx];
+    if (btn.dataset.delKey !== undefined || btn.dataset.delIdx !== undefined) {
+      const target = btn.dataset.delKey
+        ? findAcctByKey(btn.dataset.delKey)
+        : S.acctList[Number(btn.dataset.delIdx)];
       if (!target) return;
-      if (S.confirmDel === idx) {
+      const email = target.email;
+      if (S.confirmDelEmail === email) {
+        S.confirmDelEmail = "";
         S.confirmDel = null;
-        await callTool("remove_quota_account", { email: target.email });
+        await callTool("remove_quota_account", { email });
       } else {
-        S.confirmDel = idx; render();
-        setTimeout(() => { if (S.confirmDel === idx) { S.confirmDel = null; render(); } }, 3000);
+        S.confirmDelEmail = email;
+        render();
+        setTimeout(() => { if (S.confirmDelEmail === email) { S.confirmDelEmail = ""; render(); } }, 3000);
       }
     }
   });
@@ -6397,7 +6911,7 @@
     const hit = e.target?.closest?.("[data-tl-idx]");
     if (hit && hit.dataset?.tlIdx !== undefined) {
       const idx = Number(hit.dataset.tlIdx);
-      if (Number.isInteger(idx)) updateTimelineHover(S.timelineHoverIdx === idx ? -1 : idx);
+      if (Number.isInteger(idx)) updateTimelineHover(S.timelinePinnedIdx === idx ? -1 : idx, true);
     }
   });
 
@@ -6409,12 +6923,8 @@
         return;
       }
     } catch {}
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast(copyToast);
-    } catch {
-      showToast(url);
-    }
+    const ok = await safeCopyText(url);
+    showToast(ok ? copyToast : url);
   }
 
   modalRoot.addEventListener("click", async (e) => {
@@ -6473,18 +6983,67 @@
       await saveProxyConfig(inp ? inp.value : S.proxyInputDraft, true);
       return;
     }
+    if (btn?.dataset?.resetPropOne) {
+      const match = findAcctByKey(btn.dataset.resetPropOne);
+      const em = match ? match.email : btn.dataset.resetPropOne;
+      S.resetPropagating = true;
+      renderModals();
+      try {
+        const res = await app.callServerTool({
+          name: "propagate_global_reset",
+          arguments: { reset_id: String(S.resetSelectedId || ""), force_fetch: false, emails: [em] }
+        });
+        const sc = res?.structuredContent;
+        if (sc?.ok) {
+          if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+          S.resetData = { ...(S.resetData || {}), official: sc.official || S.resetData?.official, audit: sc.audit || S.resetData?.audit };
+          showToast(sc.message || "已应用单号 Reset 推算");
+        } else {
+          S.resetErr = sc?.error || "单号扩散失败";
+        }
+      } finally {
+        S.resetPropagating = false;
+        render();
+      }
+      return;
+    }
+    if (btn?.dataset?.resetRevOne) {
+      const match = findAcctByKey(btn.dataset.resetRevOne);
+      const em = match ? match.email : btn.dataset.resetRevOne;
+      S.resetPropagating = true;
+      renderModals();
+      try {
+        const res = await app.callServerTool({
+          name: "revert_global_reset_propagation",
+          arguments: { reset_id: "", emails: [em] }
+        });
+        const sc = res?.structuredContent;
+        if (sc?.ok) {
+          if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+          S.resetData = { ...(S.resetData || {}), official: sc.official || S.resetData?.official, audit: sc.audit || S.resetData?.audit };
+          showToast("已撤销该账号推算");
+        } else {
+          S.resetErr = sc?.error || "单号撤销失败";
+        }
+      } finally {
+        S.resetPropagating = false;
+        render();
+      }
+      return;
+    }
     if (btn?.id === "btn-agy-copy") {
       const cmd = agyInstallCmd(S.agyUpdateInfo || S.snap?.agy_cli);
-      try {
-        await navigator.clipboard.writeText(cmd);
+      const ok = await safeCopyText(cmd);
+      if (ok) {
         S.agyCopiedUntil = Date.now() + 1700;
+        clearTimeout(agyCopyTimer);
         renderModals();
         showToast("已复制 agy 更新命令到剪贴板");
-        setTimeout(() => {
+        agyCopyTimer = setTimeout(() => {
           S.agyCopiedUntil = 0;
           if (S.updateModalOpen) renderModals();
         }, 1750);
-      } catch {
+      } else {
         S.agyUpdateErr = `请手动复制命令：${cmd}`;
         renderModals();
       }
@@ -6492,8 +7051,8 @@
     }
     if (btn?.id === "btn-upd-copy") {
       const cmd = updateInstallCmd(S.updateInfo);
-      try {
-        await navigator.clipboard.writeText(cmd);
+      const ok = await safeCopyText(cmd);
+      if (ok) {
         S.updCopiedUntil = Date.now() + 1700;
         clearTimeout(updCopyTimer);
         renderModals();
@@ -6502,7 +7061,7 @@
           S.updCopiedUntil = 0;
           if (S.updateModalOpen) renderModals();
         }, 1750);
-      } catch {
+      } else {
         S.updateErr = `请手动复制命令：${cmd}`;
         renderModals();
       }
@@ -6529,6 +7088,11 @@
     if (e.target?.id === "settings-proxy-input") {
       S.proxyInputDraft = e.target.value;
       S.proxyDirty = true;
+    } else if (e.target?.id === "acct-search-input") {
+      S.searchQuery = e.target.value;
+      render();
+      const inp = document.getElementById("acct-search-input");
+      if (inp) { inp.focus?.(); inp.setSelectionRange?.(inp.value.length, inp.value.length); }
     }
   });
 
@@ -6568,7 +7132,10 @@
   });
 
   modalRoot.addEventListener("keydown", (e) => {
-    QMMotion.trapModalFocus(e);
+    if (e.key === "Tab") {
+      QMMotion.trapModalFocus(e);
+      e.stopPropagation?.();
+    }
     if (e.target.id === "upd-proxy-input" && e.key === "Enter") {
       e.preventDefault();
       document.getElementById("btn-upd-proxy-save")?.click();
@@ -6578,6 +7145,7 @@
       if (e.key === "Enter") { e.preventDefault(); document.getElementById("btn-alias-save")?.click(); }
       else if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation?.();
         QMMotion.closeModalWithExit(() => {
           S.aliasModalEmail = "";
           renderModals();
@@ -6598,7 +7166,27 @@
           render();
         });
       }
+      return;
     }
+    if (e.key === "Escape" && S.settingsOpen) {
+      e.preventDefault();
+      S.settingsOpen = false;
+      render();
+      return;
+    }
+    // Single-key shortcuts outside inputs / modifier combos
+    const tag = String(e.target?.tagName || "").toUpperCase();
+    if (e.ctrlKey || e.metaKey || e.altKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const k = String(e.key || "").toLowerCase();
+    if (k === "r") document.getElementById("btn-refresh")?.click();
+    else if (k === "p") document.getElementById("btn-privacy")?.click();
+    else if (k === "f") {
+      S.viewMode = S.viewMode === "focus" ? "all" : "focus";
+      S.viewDirty = true;
+      render();
+      app.callServerTool({ name: "save_ui_prefs", arguments: { view_mode: S.viewMode } }).catch(() => {});
+    } else if (k === "t") document.getElementById("btn-tl-toggle")?.click();
+    else if (k === "s") document.getElementById("btn-settings")?.click();
   });
 
   function onHostContext(ctx) {

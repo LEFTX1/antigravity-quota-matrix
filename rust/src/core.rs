@@ -32,7 +32,7 @@ fn self_heal_guard() -> &'static Mutex<Option<(Instant, String)>> {
 
 /// Reads only file metadata (mtime) of Antigravity Desktop's unified-session marker so
 /// active polling immediately wakes up after a desktop sign-in/switch without reading any secrets.
-fn unified_session_mtime_epoch() -> f64 {
+pub fn unified_session_mtime_epoch() -> f64 {
     let home = env::var_os("USERPROFILE")
         .or_else(|| env::var_os("HOME"))
         .map(PathBuf::from);
@@ -46,6 +46,18 @@ fn unified_session_mtime_epoch() -> f64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+fn error_backoff_sec(st: &Value) -> f64 {
+    let errs = st
+        .get("consecutive_errors")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if errs == 0 {
+        return 0.0;
+    }
+    let exp = (errs.saturating_sub(1)).min(5) as u32;
+    (30.0 * (1u64 << exp) as f64).min(600.0)
 }
 
 /// When `agy` reports `not signed in` (often right after Antigravity Desktop updates its unified
@@ -200,12 +212,39 @@ pub fn apply_record(st: &mut Value, rec: &Value, now: f64, conv_id: Option<&str>
         if let Some(wi) = rec.get("weekly_info") {
             obj.insert("weekly_info".into(), wi.clone());
         }
+        if let Some(tp) = rec.get("third_party") {
+            obj.insert("third_party".into(), tp.clone());
+        }
+        // Reset per-account health indicators on successful live poll
+        obj.insert("consecutive_errors".into(), json!(0));
+        obj.remove("suspended");
+        obj.remove("last_error");
 
         // Live calibration: if this account had an unverified global reset propagation, mark it live-verified
+        // and record any large mismatch (e.g. predicted 100% but actually still depleted).
         if let Some(grs) = obj.get_mut("global_reset_sync").and_then(|v| v.as_object_mut()) {
             if !grs.get("verified_live").and_then(|v| v.as_bool()).unwrap_or(false) {
                 grs.insert("verified_live".into(), json!(true));
                 grs.insert("verified_at".into(), json!(now));
+                let live_wk = rec
+                    .get("weekly_info")
+                    .and_then(|w| w.get("fraction"))
+                    .and_then(|v| v.as_f64());
+                let live_5h = rec
+                    .get("families")
+                    .and_then(|f| f.as_object())
+                    .and_then(|m| m.values().next())
+                    .and_then(|x| x.get("fraction"))
+                    .and_then(|v| v.as_f64());
+                if live_wk.is_some_and(|w| w <= WEEKLY_LIMIT_FRACTION)
+                    || live_5h.is_some_and(|f| f < 0.50)
+                {
+                    grs.insert("calibration_mismatch".into(), json!(true));
+                    grs.insert(
+                        "calibration_note".into(),
+                        json!("实测额度明显低于全局 Reset 推算，该账号可能未命中本次重置"),
+                    );
+                }
             }
             obj.remove("_snapshot_before_reset");
         }
@@ -319,11 +358,13 @@ pub fn should_trigger_active_poll(st: &Value, now: f64, extra_delay_sec: f64) ->
     if cd <= 0.0 {
         return false;
     }
-    now - last >= cd + extra_delay_sec.max(0.0)
+    let backoff = error_backoff_sec(st);
+    let eff_cd = cd.max(backoff);
+    now - last >= eff_cd + extra_delay_sec.max(0.0)
 }
 
 /// Returns true once a non-full 5h or 1w bucket has just crossed its recorded reset timestamp
-/// (plus a short settle grace) so idle views automatically verify recovery without 24/7 polling.
+/// (plus a short settle grace) — even after sleep/resume longer than `RESET_CROSSING_WINDOW_SEC`!
 pub fn needs_reset_crossing_poll(st: &Value, now: f64, extra_grace_sec: f64) -> bool {
     let configured = st
         .get("config")
@@ -353,17 +394,19 @@ pub fn needs_reset_crossing_poll(st: &Value, now: f64, extra_grace_sec: f64) -> 
     };
     let last_poll = st.get("last_poll").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let grace = RESET_CROSSING_GRACE_SEC + extra_grace_sec.max(0.0);
+    let retry_cd = RESET_CROSSING_RETRY_COOLDOWN_SEC.max(error_backoff_sec(st));
 
     let bucket_crossed = |frac: f64, reset: f64| -> bool {
         if reset <= 0.0 || frac >= 0.995 {
             return false;
         }
         let grace_at = reset + grace;
-        let window_end = reset + RESET_CROSSING_WINDOW_SEC;
-        if now < grace_at || now > window_end {
+        if now < grace_at {
             return false;
         }
-        last_poll < grace_at || now - last_poll >= RESET_CROSSING_RETRY_COOLDOWN_SEC
+        // Trigger immediately on first check past reset+grace, or retry slowly if machine woke from sleep.
+        let _ = RESET_CROSSING_WINDOW_SEC;
+        last_poll < grace_at || now - last_poll >= retry_cd
     };
 
     let mut week_still_locked = false;
@@ -512,6 +555,13 @@ fn run_agy_fetch_and_apply_with_login(
         Err(AgyError::Suspended(msg)) => {
             let _g = state_lock();
             let mut st = load_state();
+            let cur = st.get("current").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !cur.is_empty() {
+                if let Some(a) = st.get_mut("accounts").and_then(|m| m.get_mut(&cur)).and_then(|v| v.as_object_mut()) {
+                    a.insert("suspended".into(), json!(true));
+                    a.insert("last_error".into(), json!(msg));
+                }
+            }
             st["connected"] = json!(false);
             st["status_state"] = json!("suspended");
             st["last_error"] = json!(msg);
@@ -524,6 +574,13 @@ fn run_agy_fetch_and_apply_with_login(
             let _g = state_lock();
             let mut st = load_state();
             let errs = st.get("consecutive_errors").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+            let cur = st.get("current").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !cur.is_empty() {
+                if let Some(a) = st.get_mut("accounts").and_then(|m| m.get_mut(&cur)).and_then(|v| v.as_object_mut()) {
+                    a.insert("consecutive_errors".into(), json!(errs));
+                    a.insert("last_error".into(), json!(e.to_string()));
+                }
+            }
             st["consecutive_errors"] = json!(errs);
             st["last_error"] = json!(e.to_string());
             st["last_poll"] = json!(now);
@@ -1177,7 +1234,7 @@ mod tests {
         let st_check = load_state();
         assert!(needs_reset_crossing_poll(&st_check, now, 0.0));
         assert!(!needs_reset_crossing_poll(&st_check, reset_at + 10.0, 0.0)); // before grace
-        assert!(!needs_reset_crossing_poll(&st_check, reset_at + 700.0, 0.0)); // past window
+        assert!(needs_reset_crossing_poll(&st_check, reset_at + 700.0, 0.0)); // still triggers after sleep/resume!
 
         let _ = sentinel_probe_and_sync_with(
             SentinelTrigger::ResetCheck,

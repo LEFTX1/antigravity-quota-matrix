@@ -97,8 +97,18 @@ fn agy_version_cache() -> &'static Mutex<Option<(PathBuf, u64, SystemTime, Strin
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
+const AGY_BIN_CACHE_TTL_SEC: u64 = 30;
+
+fn agy_bin_cache() -> &'static Mutex<Option<(Instant, Option<PathBuf>)>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<PathBuf>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
 pub fn invalidate_agy_version_cache() {
     if let Ok(mut g) = agy_version_cache().lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = agy_bin_cache().lock() {
         *g = None;
     }
 }
@@ -284,44 +294,110 @@ pub fn find_agy_binary() -> Option<PathBuf> {
         }
     }
 
+    if let Ok(g) = agy_bin_cache().lock() {
+        if let Some((at, ref cached)) = *g {
+            if at.elapsed() < Duration::from_secs(AGY_BIN_CACHE_TTL_SEC) {
+                return cached.clone();
+            }
+        }
+    }
+
     let bin_name = if cfg!(windows) { "agy.exe" } else { "agy" };
 
+    let mut found: Option<PathBuf> = None;
     if let Some(path_var) = env::var_os("PATH") {
         for dir in env::split_paths(&path_var) {
             let cand = dir.join(bin_name);
             if cand.is_file() {
-                return Some(cand);
+                found = Some(cand);
+                break;
             }
             #[cfg(windows)]
             {
                 let cmd_cand = dir.join("agy.cmd");
                 if cmd_cand.is_file() {
-                    return Some(cmd_cand);
+                    found = Some(cmd_cand);
+                    break;
                 }
             }
         }
     }
 
-    let mut fallbacks = Vec::new();
+    if found.is_none() {
+        let mut fallbacks = Vec::new();
+        #[cfg(windows)]
+        {
+            if let Some(local) = env::var_os("LOCALAPPDATA") {
+                fallbacks.push(PathBuf::from(local).join("agy").join("bin").join("agy.exe"));
+            }
+            let home = home_dir();
+            fallbacks.push(home.join(".local").join("bin").join("agy.exe"));
+            fallbacks.push(home.join(".agy").join("bin").join("agy.exe"));
+        }
+        #[cfg(not(windows))]
+        {
+            let home = home_dir();
+            fallbacks.push(home.join(".local").join("bin").join("agy"));
+            fallbacks.push(home.join(".agy").join("bin").join("agy"));
+            fallbacks.push(PathBuf::from("/usr/local/bin/agy"));
+            fallbacks.push(PathBuf::from("/opt/homebrew/bin/agy"));
+        }
+        found = fallbacks.into_iter().find(|p| p.is_file());
+    }
+
+    if let Ok(mut g) = agy_bin_cache().lock() {
+        *g = Some((Instant::now(), found.clone()));
+    }
+    found
+}
+
+/// Detects duplicate `agy` binaries across `PATH` and standard install folders that can cause
+/// an upgraded CLI to be shadowed by an older binary.
+pub fn detect_agy_path_conflicts() -> Vec<String> {
+    let bin_name = if cfg!(windows) { "agy.exe" } else { "agy" };
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.is_file() {
+            return;
+        }
+        let canon = fs::canonicalize(&p).unwrap_or(p);
+        if !found.iter().any(|existing| {
+            existing
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&canon.to_string_lossy())
+        }) {
+            found.push(canon);
+        }
+    };
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            push_unique(dir.join(bin_name));
+            #[cfg(windows)]
+            push_unique(dir.join("agy.cmd"));
+        }
+    }
     #[cfg(windows)]
     {
         if let Some(local) = env::var_os("LOCALAPPDATA") {
-            fallbacks.push(PathBuf::from(local).join("agy").join("bin").join("agy.exe"));
+            push_unique(PathBuf::from(local).join("agy").join("bin").join("agy.exe"));
         }
         let home = home_dir();
-        fallbacks.push(home.join(".local").join("bin").join("agy.exe"));
-        fallbacks.push(home.join(".agy").join("bin").join("agy.exe"));
+        push_unique(home.join(".local").join("bin").join("agy.exe"));
+        push_unique(home.join(".agy").join("bin").join("agy.exe"));
     }
     #[cfg(not(windows))]
     {
         let home = home_dir();
-        fallbacks.push(home.join(".local").join("bin").join("agy"));
-        fallbacks.push(home.join(".agy").join("bin").join("agy"));
-        fallbacks.push(PathBuf::from("/usr/local/bin/agy"));
-        fallbacks.push(PathBuf::from("/opt/homebrew/bin/agy"));
+        push_unique(home.join(".local").join("bin").join("agy"));
+        push_unique(home.join(".agy").join("bin").join("agy"));
+        push_unique(PathBuf::from("/usr/local/bin/agy"));
+        push_unique(PathBuf::from("/opt/homebrew/bin/agy"));
     }
-
-    fallbacks.into_iter().find(|p| p.is_file())
+    if found.len() <= 1 {
+        Vec::new()
+    } else {
+        found.into_iter().map(|p| p.display().to_string()).collect()
+    }
 }
 
 #[cfg(windows)]
@@ -469,6 +545,20 @@ fn run_agy_cmd_with_proxy(
         cmd.creation_flags(win_job::CREATE_NO_WINDOW);
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn setpgid(pid: i32, pgid: i32) -> i32;
+        }
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
+
     #[cfg(windows)]
     let _job = win_job::JobGuard::create();
 
@@ -507,6 +597,15 @@ fn run_agy_cmd_with_proxy(
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     timed_out = true;
+                    #[cfg(unix)]
+                    {
+                        extern "C" {
+                            fn kill(pid: i32, sig: i32) -> i32;
+                        }
+                        unsafe {
+                            let _ = kill(-(child.id() as i32), 9);
+                        }
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -583,6 +682,7 @@ pub fn is_suspension_text(text: &str) -> bool {
 
 fn is_logged_out_text(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
+    // Avoid overly broad "sign in" substring matching (which can hit proxy auth pages).
     low.contains("not signed in")
         || low.contains("not logged in")
         || low.contains("logged out")
@@ -590,7 +690,10 @@ fn is_logged_out_text(text: &str) -> bool {
         || low.contains("unauthenticated")
         || low.contains("no active session")
         || low.contains("please run `agy login`")
-        || low.contains("sign in")
+        || low.contains("please sign in")
+        || low.contains("sign in required")
+        || low.contains("sign in with google")
+        || low.contains("run `agy login`")
 }
 
 pub fn parse_login_status(stdout: &str, stderr: &str, exit_ok: bool) -> Result<LoginInfo, AgyError> {
@@ -946,6 +1049,17 @@ pub fn parse_agy_usage(
         })
     });
 
+    let third_party = find_third_party_group(&groups).map(|g| {
+        let (tp_5h, tp_wk) = extract_group_buckets(g, now);
+        json!({
+            "fraction_5h": tp_5h.map(|x| x.0),
+            "reset_5h": tp_5h.map(|x| x.1).unwrap_or(0.0),
+            "fraction_1w": tp_wk.map(|x| x.0),
+            "reset_1w": tp_wk.map(|x| x.1).unwrap_or(0.0),
+            "updated": now,
+        })
+    });
+
     let mut out = json!({
         "email": email,
         "name": emb_name,
@@ -961,6 +1075,9 @@ pub fn parse_agy_usage(
     }
     if let Some(wi) = weekly_info {
         out["weekly_info"] = wi;
+    }
+    if let Some(tp) = third_party {
+        out["third_party"] = tp;
     }
     Ok(out)
 }

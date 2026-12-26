@@ -17,3 +17,7 @@ description: 使用「额度监控 (Quota Monitor)」插件。当用户想查看
 - `set_quota_config(poll_interval, theme_mode, sort_mode, view_mode, privacy_mode, timeline_open, timeline_scope, timeline_metric, timeline_token_unit, timeline_range)`：配置活跃任务轮询与 Stop Hook 同步冷却间隔（`0` = 仅手动，`60–1800s`，低余量或周限 `<15%` 自动缩至 `60s`）、主题、排序、聚焦/全景视图、防录屏脱敏及时间线面板偏好。
 - `set_account_meta(email, alias, pinned)`：为指定账号设置备注名称或置顶状态。
 - `remove_quota_account(email)`：从本地历史记录中移除指定非当前账号。
+- `get_quota_budget_hint`：轻量只读自检当前 5h/1w 余量、突发燃速、预计可用分钟数及多代理并发安全性。
+- `test_proxy_connectivity(proxy_url)`：测试当前或自定义代理访问连通性与延迟。
+- `get_diagnostics_report`：获取 `agy` 版本/路径冲突、代理路由、UDP 端口、状态/缓存体积与最近脱敏日志。
+- `export_quota_backup(include_history, redact)` / `import_quota_backup(backup)`：导出/合并导入本地多账号配置备份。

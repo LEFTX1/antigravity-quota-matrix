@@ -9,11 +9,16 @@ use crate::core::{
     should_trigger_active_poll, tick, tick_active_poll, tick_panel_open, tick_reset_check,
 };
 use crate::hud_ctl::{hud_status, maybe_autostart_hud, toggle_hud};
-use crate::proxy::invalidate_proxy_cache;
-use crate::reset_audit::{propagate_reset_to_all, research_quota_reset, revert_reset_propagation};
+use crate::proxy::{current_route_summary, invalidate_proxy_cache, probe_proxy_connectivity};
+use crate::reset_audit::{
+    maybe_silent_reset_check, propagate_reset_selective, read_cached_reset_badge,
+    research_quota_reset, revert_reset_propagation_selective,
+};
 use crate::storage::{
-    load_state, load_state_arc, log_msg, now_epoch, plugin_root, remove_account, save_notify_port,
-    set_account_meta, set_conversation_account, update_config,
+    export_backup_json, get_data_dir, import_backup_json, load_state, load_state_arc, log_msg,
+    now_epoch, plugin_root, read_recent_logs_sanitized, remove_account, save_notify_port,
+    set_account_meta, set_conversation_account, state_path, token_cache_bin_path, update_config,
+    verify_notify_token,
 };
 use crate::timeline::{
     build_account_daily_matrix, build_conversation_gap_detail, build_gap_leaderboard,
@@ -115,6 +120,7 @@ impl SharedState {
             }
             obj.insert("hud".into(), hud_status());
             obj.insert("agy_cli".into(), read_cached_agy_cli_summary());
+            obj.insert("reset_badge".into(), read_cached_reset_badge(now_epoch()));
         }
         snap
     }
@@ -140,8 +146,20 @@ fn spawn_udp_listener(shared: Arc<SharedState>) {
                     if n == 0 || shared.stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    let _ = sock.send_to(b"ok", peer);
-                    if let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) {
+                    if let Ok(mut v) = serde_json::from_slice::<Value>(&buf[..n]) {
+                        let tok = v
+                            .as_object_mut()
+                            .and_then(|o| o.remove("_qm_tok"))
+                            .and_then(|x| x.as_str().map(String::from))
+                            .unwrap_or_default();
+                        if !verify_notify_token(&tok) {
+                            continue;
+                        }
+                        let _ = sock.send_to(b"ok", peer);
+                        // Fast-path inline conversation binding so slow `agy` network calls never delay attribution
+                        if let Some(cid) = extract_conv_id(&v) {
+                            crate::core::bind_hook_conv_fast(Some(&cid), None);
+                        }
                         if let Ok(mut q) = shared.hook_events.lock() {
                             if q.len() >= 64 {
                                 q.pop_front();
@@ -159,14 +177,15 @@ fn spawn_udp_listener(shared: Arc<SharedState>) {
 
 /// Event- and activity-driven worker:
 /// - Immediately handles SessionStart / PreInvocation / Stop hooks and panel-open refreshes.
-/// - While an agent turn is actively running (tracked via PreInvocation..Stop or recent local
-///   transcript writes), periodically runs compliant `agy usage --json` at the user's cooldown.
-/// - When idle, stays completely silent except for one-shot calibration after a 5h/1w reset crosses.
+/// - Watches Antigravity Desktop's unified-session marker mtime every heartbeat so account
+///   switches sync within ~1-2s even when idle.
+/// - Runs silent Reset badge check (>2h stale) on panel open when enabled.
 fn spawn_hook_worker(shared: Arc<SharedState>) {
     thread::spawn(move || {
         let mut active_convs: HashMap<String, f64> = HashMap::new();
         let mut last_heartbeat = Instant::now();
-        let hb_interval = Duration::from_secs(WORKER_HEARTBEAT_SEC);
+        let mut last_session_mt = crate::core::unified_session_mtime_epoch();
+        let hb_interval = Duration::from_secs(WORKER_HEARTBEAT_SEC.min(4));
 
         while !shared.stop.load(Ordering::Relaxed) {
             let mut did_work = false;
@@ -204,13 +223,20 @@ fn spawn_hook_worker(shared: Arc<SharedState>) {
             if shared.pending_open_refresh.swap(false, Ordering::AcqRel) {
                 did_work = true;
                 let _ = tick_panel_open();
+                thread::spawn(|| maybe_silent_reset_check());
             }
 
-            if !did_work || last_heartbeat.elapsed() >= hb_interval {
+            if last_heartbeat.elapsed() >= hb_interval {
                 last_heartbeat = Instant::now();
                 let now = now_epoch();
+                let cur_session_mt = crate::core::unified_session_mtime_epoch();
+                if cur_session_mt > last_session_mt + 0.5 {
+                    last_session_mt = cur_session_mt;
+                    let _ = tick_panel_open();
+                    crate::hud_ctl::wake_hud();
+                }
                 active_convs.retain(|_, ts| now - *ts <= ACTIVE_CONV_STALE_SEC);
-                let st = load_state();
+                let st = load_state_arc();
                 if should_trigger_active_poll(&st, now, 0.0)
                     && (!active_convs.is_empty()
                         || has_recent_transcript_activity(ACTIVE_TRANSCRIPT_WINDOW_SEC, now))
@@ -222,7 +248,10 @@ fn spawn_hook_worker(shared: Arc<SharedState>) {
             }
 
             if !did_work {
-                shared.wait_wake_or_timeout(hb_interval);
+                let wait_for = hb_interval
+                    .saturating_sub(last_heartbeat.elapsed())
+                    .max(Duration::from_millis(200));
+                shared.wait_wake_or_timeout(wait_for);
             }
         }
     });
@@ -251,6 +280,7 @@ fn pane_meta() -> Value {
 fn ui_prefs_properties() -> Value {
     json!({
         "theme_mode": {"type": "string"},
+        "hud_resolved_theme": {"type": "string", "enum": ["auto", "dark", "light"]},
         "sort_mode": {"type": "string"},
         "view_mode": {"type": "string"},
         "privacy_mode": {"type": "boolean"},
@@ -262,18 +292,40 @@ fn ui_prefs_properties() -> Value {
         "timeline_granularity": {"type": "string"},
         "timeline_subtab": {"type": "string"},
         "timeline_show_theo": {"type": "boolean"},
+        "timeline_left_mode": {"type": "string"},
+        "timeline_right_mode": {"type": "string"},
+        "timeline_relay_style": {"type": "string"},
+        "timeline_theo_style": {"type": "string"},
+        "timeline_gap_zoom": {"type": "boolean"},
+        "cal_horizon": {"type": "string", "enum": ["7d", "14d"]},
+        "cal_event_filter": {"type": "string", "enum": ["all", "unlock"]},
         "pricing_mode": {"type": "string"},
         "cache_ttl_sec": {"type": "integer"},
+        "usable_floor": {"type": "number"},
+        "dispatch_prefer_expiring_weekly": {"type": "boolean"},
         "hud_enabled": {"type": "boolean"},
         "hud_offset_right": {"type": "integer"},
         "hud_offset_top": {"type": "integer"},
         "hud_ctx_scale": {"type": "string", "enum": ["500k", "1m"]},
         "hud_side_follow": {"type": "boolean"},
+        "hud_compact_idle": {"type": "boolean"},
+        "hud_avoid_plugin_page": {"type": "boolean"},
         "hud_pill_items": {
             "type": "array",
-            "items": {"type": "string", "enum": ["q5", "q1", "ctx", "tps", "io"]}
+            "items": {"type": "string", "enum": ["q5", "q1", "ctx", "tps", "io", "eta", "next"]}
         },
         "auto_update_agy_cli": {"type": "boolean"},
+        "auto_reset_check": {"type": "boolean"},
+        "notify_enabled": {"type": "boolean"},
+        "notify_low_5h": {"type": "number"},
+        "notify_low_1w": {"type": "number"},
+        "notify_on_recover": {"type": "boolean"},
+        "notify_quiet_start": {"type": "integer"},
+        "notify_quiet_end": {"type": "integer"},
+        "low_quota_guard": {"type": "boolean"},
+        "lang": {"type": "string", "enum": ["auto", "zh", "en"]},
+        "account_groups": {"type": "object"},
+        "pinned_order": {"type": "array", "items": {"type": "string"}},
         "proxy_url": {"type": "string"}
     })
 }
@@ -426,7 +478,7 @@ pub fn list_tools_value() -> Value {
         {
             "name": "research_quota_reset",
             "title": "调研官方 Reset",
-            "description": "调研 X 上 @_mohansolo 发布的官方全局 Reset 公告与历史，对比官方 agy CLI 实时额度与全部账号待扩散状态。",
+            "description": "并发聚合多源公开 Antigravity Reset 追踪源（antigravity-resets.com / RadarUltra Atom / geminireset.app / antigravityreset.online，含 varunreset 备用兜底），按 X 原帖 ID 去重，对比官方 agy CLI 实时额度与全部账号待扩散状态。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -441,12 +493,13 @@ pub fn list_tools_value() -> Value {
         {
             "name": "propagate_global_reset",
             "title": "全账号扩散 Reset",
-            "description": "将官方全局 Gemini Reset 同步扩散至最后活跃早于 Reset 的离线账号，并保留可撤销快照。",
+            "description": "将官方全局 Gemini Reset 同步扩散至最后活跃早于 Reset 的离线账号（支持指定 emails 局部扩散），并保留可撤销快照。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "reset_id": {"type": "string", "default": ""},
-                    "force_fetch": {"type": "boolean", "default": false}
+                    "force_fetch": {"type": "boolean", "default": false},
+                    "emails": {"type": "array", "items": {"type": "string"}}
                 },
                 "additionalProperties": false
             },
@@ -455,10 +508,13 @@ pub fn list_tools_value() -> Value {
         {
             "name": "revert_global_reset_propagation",
             "title": "撤销 Reset 扩散",
-            "description": "撤销尚未切号实测校准的 Reset 扩散，恢复原始配额快照。",
+            "description": "撤销尚未切号实测校准的 Reset 扩散（支持指定 emails 单号撤销），恢复原始配额快照。",
             "inputSchema": {
                 "type": "object",
-                "properties": {"reset_id": {"type": "string", "default": ""}},
+                "properties": {
+                    "reset_id": {"type": "string", "default": ""},
+                    "emails": {"type": "array", "items": {"type": "string"}}
+                },
                 "additionalProperties": false
             },
             "_meta": both_meta(),
@@ -511,6 +567,57 @@ pub fn list_tools_value() -> Value {
                 "additionalProperties": false
             },
             "_meta": both_meta(),
+        },
+        {
+            "name": "get_quota_budget_hint",
+            "title": "并发额度自检",
+            "description": "轻量只读检查当前账号 Gemini 5h/1w 余量、突发燃速、预计耗尽分钟数与备用推荐号，供 Agent 在启动多代理并发前预判 429 风险。",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "_meta": both_meta(),
+        },
+        {
+            "name": "test_proxy_connectivity",
+            "title": "测试代理连通性",
+            "description": "测试当前或指定代理地址访问 GitHub 的连通性与延迟。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"proxy_url": {"type": "string"}},
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "get_diagnostics_report",
+            "title": "运行自检诊断",
+            "description": "汇总 agy 版本/路径冲突、代理通道、UDP Hook 端口、UIA 状态、状态/缓存体积与最近脱敏日志。",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "export_quota_backup",
+            "title": "导出配置备份",
+            "description": "导出本地多账号配置与配额历史 JSON 备份（可选脱敏）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "include_history": {"type": "boolean", "default": true},
+                    "redact": {"type": "boolean", "default": false}
+                },
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
+        },
+        {
+            "name": "import_quota_backup",
+            "title": "导入配置备份",
+            "description": "合并导入未脱敏的 quota-matrix 备份 JSON。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"backup": {"type": "object"}},
+                "required": ["backup"],
+                "additionalProperties": false
+            },
+            "_meta": app_only_meta(),
         }
     ])
 }
@@ -671,7 +778,15 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
                 .get("force_fetch")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let mut out = propagate_reset_to_all(reset_id, force_fetch);
+            let emails: Option<Vec<String>> = args
+                .get("emails")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                });
+            let mut out = propagate_reset_selective(reset_id, force_fetch, emails.as_deref());
             if let Some(snap) = out.get("snapshot").cloned() {
                 out["snapshot"] = shared.stamp_snapshot(snap);
             }
@@ -679,7 +794,15 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
         }
         "revert_global_reset_propagation" => {
             let reset_id = args.get("reset_id").and_then(|v| v.as_str()).unwrap_or("");
-            let mut out = revert_reset_propagation(reset_id);
+            let emails: Option<Vec<String>> = args
+                .get("emails")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                });
+            let mut out = revert_reset_propagation_selective(reset_id, emails.as_deref());
             if let Some(snap) = out.get("snapshot").cloned() {
                 out["snapshot"] = shared.stamp_snapshot(snap);
             }
@@ -726,6 +849,94 @@ pub fn call_tool_inner(name: &str, args: &Map<String, Value>, shared: &SharedSta
                 obj.insert("snapshot".into(), snap);
             }
             tool_ok(res)
+        }
+        "get_quota_budget_hint" => {
+            let st = load_state_arc();
+            let snap = get_snapshot(&st, None);
+            let now_ms = (now_epoch() * 1000.0).round() as i64;
+            let cur = snap
+                .get("accounts")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find(|a| a.get("is_current") == Some(&json!(true))));
+            let f5 = cur
+                .and_then(|a| a.get("pools"))
+                .and_then(|p| p.get("gemini"))
+                .and_then(|g| g.get("fraction"))
+                .and_then(|v| v.as_f64());
+            let f1 = cur
+                .and_then(|a| a.get("weekly_info"))
+                .and_then(|w| w.get("fraction"))
+                .and_then(|v| v.as_f64());
+            let burn = cur
+                .and_then(|a| a.get("pools"))
+                .and_then(|p| p.get("gemini"))
+                .and_then(|g| g.get("burn"));
+            let rate = burn
+                .and_then(|b| b.get("rate_per_hour"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let burst = burn
+                .and_then(|b| b.get("burst_rate_per_hour"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let eta_min = burn
+                .and_then(|b| b.get("eta_deplete_ms"))
+                .and_then(|v| v.as_i64())
+                .map(|ms| (ms - now_ms).max(0) / 60_000);
+            let safe_parallel = f5.unwrap_or(0.0) >= 0.20
+                && f1.unwrap_or(1.0) > 0.10
+                && eta_min.map(|m| m >= 15).unwrap_or(true);
+            let hint = json!({
+                "current": snap.get("current").cloned().unwrap_or(Value::Null),
+                "fraction_5h": f5,
+                "fraction_1w": f1,
+                "rate_per_hour": rate,
+                "burst_rate_per_hour": burst,
+                "eta_minutes": eta_min,
+                "safe_for_parallel_subagents": safe_parallel,
+                "recommended_backup": snap.get("fleet").and_then(|f| f.get("recommended_backup")).cloned().unwrap_or(Value::Null),
+                "blackout_windows": snap.get("fleet").and_then(|f| f.get("blackout_windows")).cloned().unwrap_or_else(|| json!([])),
+            });
+            tool_ok(hint)
+        }
+        "test_proxy_connectivity" => {
+            let p_ov = args.get("proxy_url").and_then(|v| v.as_str());
+            tool_ok(probe_proxy_connectivity(p_ov))
+        }
+        "get_diagnostics_report" => {
+            let (bin_opt, agy_ver) = crate::agy_client::detect_local_agy_version();
+            let conflicts = crate::agy_client::detect_agy_path_conflicts();
+            let st_bytes = fs::metadata(state_path()).map(|m| m.len()).unwrap_or(0);
+            let cache_bytes = fs::metadata(token_cache_bin_path()).map(|m| m.len()).unwrap_or(0);
+            let logs = read_recent_logs_sanitized(25);
+            let report = json!({
+                "server_version": shared.server_version,
+                "data_dir": get_data_dir().display().to_string(),
+                "agy_bin": bin_opt.map(|p| p.display().to_string()).unwrap_or_default(),
+                "agy_version": agy_ver,
+                "agy_path_conflicts": conflicts,
+                "proxy_route": current_route_summary(),
+                "udp_port": shared.udp_port.load(Ordering::Relaxed),
+                "hud": hud_status(),
+                "state_bytes": st_bytes,
+                "token_cache_bytes": cache_bytes,
+                "recent_logs": logs,
+            });
+            tool_ok(report)
+        }
+        "export_quota_backup" => {
+            let inc = args
+                .get("include_history")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let redact = args.get("redact").and_then(|v| v.as_bool()).unwrap_or(false);
+            tool_ok(export_backup_json(inc, redact))
+        }
+        "import_quota_backup" => {
+            let Some(backup) = args.get("backup") else {
+                return tool_err("backup object is required");
+            };
+            tool_ok(import_backup_json(backup))
         }
         _ => tool_err(&format!("Unknown tool: {name}")),
     }
@@ -888,8 +1099,7 @@ pub fn run_mcp_server() {
     maybe_autostart_hud();
 
     let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut out_lock = stdout.lock();
+    let stdout = Arc::new(Mutex::new(io::stdout()));
 
     for line_res in stdin.lock().lines() {
         let Ok(line) = line_res else {
@@ -902,10 +1112,50 @@ pub fn run_mcp_server() {
         let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        if let Some(reply) = handle_jsonrpc_message(&msg, &shared) {
+        // Dispatch potentially slow network/CLI tools on worker threads so instant reads/UI prefs
+        // never suffer head-of-line blocking behind a 15-60s external request.
+        let tool_name = msg
+            .get("params")
+            .and_then(|p| p.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let is_slow_call = msg.get("method").and_then(|v| v.as_str()) == Some("tools/call")
+            && matches!(
+                tool_name,
+                "refresh_quota_now"
+                    | "research_quota_reset"
+                    | "propagate_global_reset"
+                    | "revert_global_reset_propagation"
+                    | "check_plugin_update"
+                    | "apply_plugin_update"
+                    | "check_agy_cli_update"
+                    | "apply_agy_cli_update"
+                    | "test_proxy_connectivity"
+                    | "get_usage_timeline"
+                    | "get_account_daily_breakdown"
+                    | "get_cache_gap_report"
+                    | "get_conversation_gap_detail"
+            );
+        if is_slow_call {
+            let sh = Arc::clone(&shared);
+            let out_arc = Arc::clone(&stdout);
+            let msg_owned = msg;
+            thread::spawn(move || {
+                if let Some(reply) = handle_jsonrpc_message(&msg_owned, &sh) {
+                    if let Ok(serialized) = serde_json::to_string(&reply) {
+                        if let Ok(mut out_lock) = out_arc.lock() {
+                            let _ = writeln!(out_lock, "{serialized}");
+                            let _ = out_lock.flush();
+                        }
+                    }
+                }
+            });
+        } else if let Some(reply) = handle_jsonrpc_message(&msg, &shared) {
             if let Ok(serialized) = serde_json::to_string(&reply) {
-                if writeln!(out_lock, "{serialized}").is_err() || out_lock.flush().is_err() {
-                    break;
+                if let Ok(mut out_lock) = stdout.lock() {
+                    if writeln!(out_lock, "{serialized}").is_err() || out_lock.flush().is_err() {
+                        break;
+                    }
                 }
             }
         }
@@ -943,7 +1193,7 @@ mod tests {
             &shared,
         )
         .unwrap();
-        assert_eq!(tools_rep["result"]["tools"].as_array().unwrap().len(), 20);
+        assert_eq!(tools_rep["result"]["tools"].as_array().unwrap().len(), 25);
 
         let snap_rep = handle_jsonrpc_message(
             &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_quota_snapshot", "arguments": {}}}),

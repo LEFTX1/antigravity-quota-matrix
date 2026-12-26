@@ -2,6 +2,28 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.5.0] - 2026-12-26
+
+### Fixed & Hardened (100-Point Audit Remediation)
+- **P0 关键缺陷清零**：
+  - 修复前端 `snap.error` vs 后端 `snap.last_error` 字段错配，恢复离线/失步/受限诊断横幅及一键更新 `agy` 按钮。
+  - 修复右上角浮条遮挡「额度监控」顶栏按钮与窄窗左越界问题；新增顶栏避让开关、标题栏磁吸、右键归位、空闲紧凑收起、`eta`/`next` 可选模块及宿主退出 45s 自动回收。
+  - 修复 `theme_mode = "auto"` 时浮条硬锁暗色的问题（联动宿主 `hud_resolved_theme` 并回退 Windows `AppsUseLightTheme`）。
+  - 修复可用时间线 `明天 +1` 双重计入今日 `5h` 恢复、50% 边界色档错位、残血号提示、删除确认绑定易变下标 `idx` 导致的误删风险，以及 `render()` 销毁 `#ag-toast`。
+  - 修复 `state_lock()` 超时无锁覆盖与非原子 `fs::copy` 风险（升级 OS 原生 `LockFileEx`/`flock`、`MoveFileExW`、`state.json.bak` 滚动备份、坏文件隔离恢复、`conv_accounts` 90d/5000 条滚动清理、UTF-8 换行安全日志截断）。
+  - 剥离代理 URL 明文账密（`redact_proxy_url`），支持按目标域名记忆通道、IPv6 loopback 探测与「测试连接」延迟测速。
+- **架构并发、算法与安全升级**：
+  - MCP 服务端升级为多线程并发分发，彻底消除慢网/CLI 调用阻塞快读与界面偏好；UDP Hook 唤醒增加随机 Token 校验与快路径内联绑定。
+  - 燃速引擎升级为 5m 突发 + 30m 平滑双窗衰减模型（解除 `95%/h` 硬截断并加入停用衰减），新增 `1w` 周额日均安全预算、临期周刷优先调度、`third_party` 3P 配额池保留、`stale_synthetic` 标识、12h 接力排班与零可用空窗检测。
+  - 新增 5 个 MCP 工具：`get_quota_budget_hint`、`test_proxy_connectivity`、`get_diagnostics_report`、`export_quota_backup`、`import_quota_backup`；`propagate/revert_global_reset` 支持指定 `emails` 局部操作、`banked`/模型范围区分与 ETag 条件抓取。
+  - 插件内更新新增事务备份自动回滚、SHA-512 校验入口与浮条平滑重启；补充 `.github/workflows/release.yml` 多平台预编译工作流。
+- **体验、无障碍与性能**：
+  - 卡片直接外显 `Ultra / Pro` 等级、一键复制邮箱、平衡底部信息条、`3P` 余量、健康状态、多色头像、`>=5` 号搜索与状态筛选。
+  - 可用时间线补齐今日周刷、`<2h` 相对倒计时、前缀撞车消歧、点击定位账号卡与「全部 / 仅解锁」筛选；UIA 探测支持中/英文无障碍名称并对非对话页退避缓存。
+  - 修复 `Tab` 焦点陷阱双触发/逃逸、`Escape` 双重关闭、设置抽屉外点关闭、时间线点击锁定 hover、`execCommand` 剪贴板回退、键盘快捷键（`R/P/F/T/S`）与焦点提示气泡。
+  - `token_log` 默认优先解析紧凑型 `transcript.jsonl` 并定期 GC 孤儿缓存；`cache_diag` 支持 `pricing_override.json` 热覆盖与 `gemini-4-helium` 等新模型定价并降低 Skill/附件前缀变更误报。
+  - **悬浮条零 UIA + 事件驱动贴靠深度优化（`uia_probe.rs` / `hud_win.rs` / `hud_data.rs`）**：默认关闭跨进程 Windows UIA DOM 遍历（彻底消除触发 Antigravity/Electron Chromium `AXTree` 导致的主渲染器高 CPU 与吐字卡顿，保留 `QUOTA_MATRIX_ENABLE_UIA=1` 按需回退）；窗口贴靠升级为 `SetWinEventHook`（全局切窗/最小化 + 仅绑定 Antigravity PID 的移动/缩放/标题变更事件）与 `MsgWaitForMultipleObjects` 零空转消息循环，闲置心跳降至 `1.5s–2.5s`、数据刷新自适应 `2.5s–10s`，HUD 自身内存由 `~171 MB` 降至 `~79 MB`、空载 CPU 趋近 `0%`。
+
 ## [3.4.0] - 2026-12-13
 
 ### Added & Changed

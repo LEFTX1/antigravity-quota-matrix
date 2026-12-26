@@ -73,7 +73,7 @@ pub fn render_app_html(plugin_root: &Path) -> Result<String, String> {
         "  <title>额度监控</title>\n",
         format!("  <link rel=\"icon\" type=\"image/svg+xml\" href=\"{icon_uri}\" />\n  <style>\n"),
         styles,
-        format!("\n  </style>\n</head>\n<body>\n  <div id=\"app\"></div>\n  <div id=\"modal-root\"></div>\n  <script>\n{sdk}\n  </script>\n  <script>\n{app}\n  </script>\n</body>\n</html>\n")
+        format!("\n  </style>\n</head>\n<body>\n  <div id=\"app\"></div>\n  <div id=\"modal-root\"></div>\n  <div id=\"ag-toast\" class=\"ag-toast\" role=\"status\" aria-live=\"polite\"></div>\n  <script>\n{sdk}\n  </script>\n  <script>\n{app}\n  </script>\n</body>\n</html>\n")
     ))
 }
 

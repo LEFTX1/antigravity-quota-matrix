@@ -59,14 +59,69 @@ pub fn transcript_roots() -> Vec<PathBuf> {
     ]
 }
 
+struct ActivityCache {
+    last_hot: Option<PathBuf>,
+    last_false_at: Option<Instant>,
+    last_false_window: f64,
+}
+
+fn activity_cache() -> &'static Mutex<ActivityCache> {
+    static C: OnceLock<Mutex<ActivityCache>> = OnceLock::new();
+    C.get_or_init(|| {
+        Mutex::new(ActivityCache {
+            last_hot: None,
+            last_false_at: None,
+            last_false_window: 0.0,
+        })
+    })
+}
+
+fn is_file_modified_within(p: &PathBuf, cutoff: f64, max_ts: f64) -> bool {
+    if let Ok(meta) = fs::metadata(p) {
+        if meta.is_file() {
+            if let Ok(mt) = meta.modified() {
+                let m_sec = mt
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs_f64();
+                return m_sec >= cutoff && m_sec <= max_ts;
+            }
+        }
+    }
+    false
+}
+
 /// Fast local-disk check for whether any conversation transcript was modified within `window_sec`.
-/// Short-circuits on the first recent file without reading file contents.
+/// Short-circuits via cached hot transcript (1 stat op) and caches negative scans for 10s.
 pub fn has_recent_transcript_activity(window_sec: f64, now: f64) -> bool {
     if window_sec <= 0.0 || now <= 0.0 {
         return false;
     }
     let cutoff = now - window_sec;
-    for root in transcript_roots() {
+    let max_ts = now + 15.0;
+    let custom_env = env::var(TRANSCRIPT_ROOTS_ENV)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+
+    if !custom_env {
+        if let Ok(g) = activity_cache().lock() {
+            if let Some(ref hot) = g.last_hot {
+                if is_file_modified_within(hot, cutoff, max_ts) {
+                    return true;
+                }
+            }
+            if let Some(at) = g.last_false_at {
+                if at.elapsed().as_secs_f64() < 10.0
+                    && (g.last_false_window - window_sec).abs() < 1.0
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    let mut found: Option<PathBuf> = None;
+    'outer: for root in transcript_roots() {
         let brain = root.join("brain");
         let Ok(rd) = fs::read_dir(&brain) else {
             continue;
@@ -78,30 +133,34 @@ pub fn has_recent_transcript_activity(window_sec: f64, now: f64) -> bool {
             let logs = entry.path().join(".system_generated").join("logs");
             for fname in ["transcript.jsonl", "transcript_full.jsonl"] {
                 let p = logs.join(fname);
-                if let Ok(meta) = fs::metadata(&p) {
-                    if meta.is_file() {
-                        if let Ok(mt) = meta.modified() {
-                            let m_sec = mt
-                                .duration_since(UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_secs_f64();
-                            if m_sec >= cutoff && m_sec <= now + 15.0 {
-                                return true;
-                            }
-                        }
-                    }
+                if is_file_modified_within(&p, cutoff, max_ts) {
+                    found = Some(p);
+                    break 'outer;
                 }
             }
         }
     }
-    false
+
+    if !custom_env {
+        if let Ok(mut g) = activity_cache().lock() {
+            if found.is_some() {
+                g.last_hot = found.clone();
+                g.last_false_at = None;
+            } else {
+                g.last_hot = None;
+                g.last_false_at = Some(Instant::now());
+                g.last_false_window = window_sec;
+            }
+        }
+    }
+    found.is_some()
 }
 
-fn scan_transcript_files() -> Vec<(String, PathBuf, f64, u64)> {
+fn scan_transcript_files_mode(compact_first: bool) -> Vec<(String, PathBuf, f64, u64)> {
     let custom_env = env::var(TRANSCRIPT_ROOTS_ENV)
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
-    if !custom_env {
+    if !custom_env && compact_first {
         if let Ok(guard) = SCAN_CACHE.lock() {
             if let Some((ts, ref list)) = *guard {
                 if ts.elapsed().as_secs_f64() < 3.0 {
@@ -125,21 +184,27 @@ fn scan_transcript_files() -> Vec<(String, PathBuf, f64, u64)> {
             let logs = entry.path().join(".system_generated").join("logs");
             let full_p = logs.join("transcript_full.jsonl");
             let compact_p = logs.join("transcript.jsonl");
-            let (chosen, is_full, meta) = if let Ok(m) = fs::metadata(&full_p) {
+            // Prefer compact transcript.jsonl (5-20x faster) when enabled; fall back to full.
+            let (first_p, first_pref, second_p, second_pref) = if compact_first {
+                (compact_p, true, full_p, false)
+            } else {
+                (full_p, true, compact_p, false)
+            };
+            let (chosen, is_pref, meta) = if let Ok(m) = fs::metadata(&first_p) {
                 if m.is_file() {
-                    (full_p, true, m)
-                } else if let Ok(m2) = fs::metadata(&compact_p) {
+                    (first_p, first_pref, m)
+                } else if let Ok(m2) = fs::metadata(&second_p) {
                     if m2.is_file() {
-                        (compact_p, false, m2)
+                        (second_p, second_pref, m2)
                     } else {
                         continue;
                     }
                 } else {
                     continue;
                 }
-            } else if let Ok(m2) = fs::metadata(&compact_p) {
+            } else if let Ok(m2) = fs::metadata(&second_p) {
                 if m2.is_file() {
-                    (compact_p, false, m2)
+                    (second_p, second_pref, m2)
                 } else {
                     continue;
                 }
@@ -156,11 +221,11 @@ fn scan_transcript_files() -> Vec<(String, PathBuf, f64, u64)> {
             by_cid
                 .entry(cid)
                 .and_modify(|cur| {
-                    if (is_full && !cur.3) || (is_full == cur.3 && mtime > cur.1) {
-                        *cur = (chosen.clone(), mtime, size, is_full);
+                    if (is_pref && !cur.3) || (is_pref == cur.3 && mtime > cur.1) {
+                        *cur = (chosen.clone(), mtime, size, is_pref);
                     }
                 })
-                .or_insert((chosen, mtime, size, is_full));
+                .or_insert((chosen, mtime, size, is_pref));
         }
     }
 
@@ -170,12 +235,16 @@ fn scan_transcript_files() -> Vec<(String, PathBuf, f64, u64)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
 
-    if !custom_env {
+    if !custom_env && compact_first {
         if let Ok(mut guard) = SCAN_CACHE.lock() {
             *guard = Some((Instant::now(), out.clone()));
         }
     }
     out
+}
+
+fn scan_transcript_files() -> Vec<(String, PathBuf, f64, u64)> {
+    scan_transcript_files_mode(true)
 }
 
 pub fn find_conversation_transcript_path(cid: &str) -> Option<PathBuf> {
@@ -286,7 +355,11 @@ pub fn load_token_diagnostics(st: &Value) -> Arc<Value> {
         }
     }
 
-    let mut dirty = false;
+    let scanned_set: ahash::AHashSet<&str> = scanned.iter().map(|(cid, _, _, _)| cid.as_str()).collect();
+    let pre_len = files_map.len();
+    // Garbage-collect orphaned conversation entries deleted from disk
+    files_map.retain(|k, _| scanned_set.contains(k.as_str()));
+    let mut dirty = files_map.len() != pre_len;
     if !misses.is_empty() {
         // LPT scheduling: parse largest transcripts first across all CPU cores!
         misses.sort_by(|a, b| b.3.cmp(&a.3));

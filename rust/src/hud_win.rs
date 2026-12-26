@@ -11,24 +11,25 @@ use crate::hud_data::{
     build_sample_hud_snapshot, collect_hud_snapshot_with_uia, fmt_duration_zh, fmt_pct_opt,
     fmt_tokens_compact, hud_pid_path, HudSnapshot,
 };
-use crate::storage::{load_state, now_epoch, read_notify_port, update_config};
+use crate::storage::{load_state_arc, now_epoch, read_notify_port, update_config};
 use crate::token_log::has_recent_transcript_activity;
 use crate::uia_probe::{
     classify_cursor_zone, AgUiProbe, PaneZone, UiaMonitor, WM_HUD_UIA_UPDATED,
 };
 use serde_json::json;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GENERIC_WRITE, GetLastError, HANDLE, HWND, LPARAM,
-    LRESULT, POINT, RECT, SIZE, WPARAM,
+    LRESULT, POINT, RECT, SIZE, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
@@ -68,8 +69,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     CreateEventA, CreateMutexA, OpenProcess, QueryFullProcessImageNameW, ResetEvent,
-    WaitForSingleObject, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    WaitForSingleObject, INFINITE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -78,30 +80,186 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindow, GetWindowRect, GetWindowTextW,
+    GetCursorPos, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, IsIconic,
-    IsWindowVisible, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer,
-    SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow, GW_HWNDPREV, MSG,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WM_DESTROY,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    IsWindowVisible, KillTimer, LoadCursorW, MsgWaitForMultipleObjects, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, UpdateLayeredWindow, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GW_HWNDPREV, MSG, OBJID_WINDOW,
+    PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
+const WM_HUD_WIN_EVENT: u32 = WM_APP + 18;
+
+// Lock-free coalescing state for SetWinEventHook callbacks (avoids RefCell re-entrancy)
+static WIN_EVENT_HUD_HWND: AtomicIsize = AtomicIsize::new(0);
+static WIN_EVENT_AG_HWND: AtomicIsize = AtomicIsize::new(0);
+static WIN_EVENT_PENDING: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn hud_win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _id_event_thread: u32,
+    _dwms_event_time: u32,
+) {
+    let hud_raw = WIN_EVENT_HUD_HWND.load(Ordering::Relaxed);
+    if hud_raw == 0 {
+        return;
+    }
+    let relevant = match event {
+        EVENT_SYSTEM_FOREGROUND
+        | EVENT_SYSTEM_MOVESIZESTART
+        | EVENT_SYSTEM_MOVESIZEEND
+        | EVENT_SYSTEM_MINIMIZESTART
+        | EVENT_SYSTEM_MINIMIZEEND => true,
+        EVENT_OBJECT_LOCATIONCHANGE | EVENT_OBJECT_NAMECHANGE => {
+            if id_object != OBJID_WINDOW.0 || id_child != 0 {
+                false
+            } else {
+                let ag_raw = WIN_EVENT_AG_HWND.load(Ordering::Relaxed);
+                ag_raw == 0 || (hwnd.0 as isize) == ag_raw
+            }
+        }
+        EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
+            id_object == OBJID_WINDOW.0 && id_child == 0
+        }
+        _ => false,
+    };
+    if !relevant {
+        return;
+    }
+    if !WIN_EVENT_PENDING.swap(true, Ordering::AcqRel) {
+        let _ = PostMessageW(
+            HWND(hud_raw as *mut std::ffi::c_void),
+            WM_HUD_WIN_EVENT,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+}
 
 const PAD: f32 = 8.0; // Outer drop-shadow margin (DIPs)
 const PILL_H: f32 = 30.0;
 const MINI_W: f32 = 44.0;
 const MINI_H: f32 = 16.0;
-const CARD_W: f32 = 472.0;
+const CARD_W: f32 = 496.0;
 const CARD_H: f32 = 544.0;
 const CARD_GAP: f32 = 6.0;
 
-const PILL_ITEM_KEYS: [&str; 5] = ["q5", "q1", "ctx", "tps", "io"];
-const PILL_ITEM_LABELS: [&str; 5] = ["5h", "1w", "上下文", "速度", "Token"];
+const PILL_ITEM_KEYS: [&str; 7] = ["q5", "q1", "ctx", "tps", "io", "eta", "next"];
+const PILL_ITEM_LABELS: [&str; 7] = ["5h", "1w", "上下文", "速度", "Token", "ETA", "备用"];
+const AG_ABSENT_EXIT_SEC: u64 = 45;
+const DEFAULT_HUD_OFFSET_RIGHT: i32 = 248;
+const DEFAULT_HUD_OFFSET_TOP: i32 = 5;
 
 const TIMER_TRACK_ID: usize = 1;
 const TIMER_DATA_ID: usize = 2;
+const PID_CACHE_TTL: Duration = Duration::from_secs(45);
+const PID_CACHE_EMPTY_TTL: Duration = Duration::from_secs(5);
+const PID_CACHE_MAX_ENTRIES: usize = 256;
+const ENUM_FALLBACK_INTERVAL: Duration = Duration::from_secs(15);
+
+struct PidExeCache {
+    entries: HashMap<u32, (String, Instant)>,
+    ttl: Duration,
+    empty_ttl: Duration,
+    max_entries: usize,
+}
+
+impl PidExeCache {
+    fn new(ttl: Duration, empty_ttl: Duration, max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::with_capacity(64),
+            ttl,
+            empty_ttl,
+            max_entries,
+        }
+    }
+
+    fn get_or_fetch<F>(&mut self, pid: u32, now: Instant, fetch: F) -> String
+    where
+        F: FnOnce(u32) -> String,
+    {
+        if let Some((ref name, ts)) = self.entries.get(&pid) {
+            let max_age = if name.is_empty() {
+                self.empty_ttl
+            } else {
+                self.ttl
+            };
+            if now.saturating_duration_since(*ts) < max_age {
+                return name.clone();
+            }
+        }
+        let name = fetch(pid);
+        if self.entries.len() >= self.max_entries {
+            self.entries.retain(|_, (n, ts)| {
+                let max_age = if n.is_empty() {
+                    self.empty_ttl
+                } else {
+                    self.ttl
+                };
+                now.saturating_duration_since(*ts) < max_age
+            });
+            if self.entries.len() >= self.max_entries {
+                self.entries.clear();
+            }
+        }
+        self.entries.insert(pid, (name.clone(), now));
+        name
+    }
+}
+
+fn desired_track_interval_ms(
+    has_ag: bool,
+    ag_fg: bool,
+    dragging: bool,
+    recent_rect_change: bool,
+    expanded: bool,
+    event_hook_active: bool,
+) -> u32 {
+    if dragging {
+        33
+    } else if expanded {
+        120
+    } else if recent_rect_change && !event_hook_active {
+        33
+    } else if event_hook_active {
+        // SetWinEventHook handles foreground/move/resize/minimize/title changes with <1ms latency;
+        // timer is only a low-frequency safety heartbeat for rare Z-order occlusion changes.
+        if has_ag && ag_fg {
+            1500
+        } else {
+            2500
+        }
+    } else if has_ag && ag_fg {
+        120
+    } else if has_ag {
+        400
+    } else {
+        800
+    }
+}
+
+fn desired_data_interval_ms(visible: bool, ag_fg: bool, is_running: bool, expanded: bool) -> u32 {
+    if !visible && !expanded {
+        10_000
+    } else if is_running || expanded {
+        2_500
+    } else if ag_fg {
+        5_000
+    } else {
+        10_000
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum HitId {
@@ -593,14 +751,20 @@ struct PillMetrics {
     show_ctx: bool,
     show_tps: bool,
     show_io: bool,
+    show_eta: bool,
+    show_next: bool,
     show_scope_tag: bool,
     is_side_active: bool,
     scope_tag_txt: String,
     scope_tag_w: f32,
     q5_txt: String,
     q1_txt: String,
+    eta_txt: String,
+    next_txt: String,
     q5_w: f32,
     q1_w: f32,
+    eta_w: f32,
+    next_w: f32,
     conv: ConvPillParts,
     total_w: f32,
 }
@@ -623,12 +787,34 @@ fn active_target_conv(snap: &HudSnapshot, conv_scope: usize) -> (&crate::hud_dat
 }
 
 fn compute_pill_metrics(snap: &HudSnapshot, conv_scope: usize) -> PillMetrics {
+    let (target_conv, eff_scope) = active_target_conv(snap, conv_scope);
     let show_q5 = snap.has_pill_item("q5");
     let show_q1 = snap.has_pill_item("q1");
-    let show_ctx = snap.has_pill_item("ctx");
-    let show_tps = snap.has_pill_item("tps");
-    let show_io = snap.has_pill_item("io");
-    let (target_conv, eff_scope) = active_target_conv(snap, conv_scope);
+    let idle_conv = target_conv.ctx_used <= 0 && target_conv.ctx_pct <= 0.05 && target_conv.latest_tps <= 0.0;
+    let show_ctx = snap.has_pill_item("ctx") && !(snap.compact_idle && idle_conv);
+    let show_tps = snap.has_pill_item("tps") && !(snap.compact_idle && target_conv.latest_tps <= 0.0);
+    let show_io = snap.has_pill_item("io") && !(snap.compact_idle && target_conv.sum_total <= 0);
+    let eta_txt = if !snap.quota.week_locked && snap.quota.eta_deplete_ms.unwrap_or(0) > snap.now_ms {
+        let mins = ((snap.quota.eta_deplete_ms.unwrap_or(0) - snap.now_ms) / 60_000).max(1);
+        if mins >= 60 {
+            format!("{}h{}m", mins / 60, mins % 60)
+        } else {
+            format!("{mins}m")
+        }
+    } else {
+        String::new()
+    };
+    let show_eta = snap.has_pill_item("eta") && !eta_txt.is_empty();
+    let next_raw = snap.quota.recommended_name.trim();
+    let next_txt = if !next_raw.is_empty() && next_raw != snap.quota.account_name {
+        let short: String = next_raw.chars().take(10).collect();
+        format!("→{short}")
+    } else {
+        String::new()
+    };
+    let show_next = snap.has_pill_item("next") && !next_txt.is_empty();
+    let eta_w = if show_eta { 26.0 + mono_sm_advance(&eta_txt) } else { 0.0 };
+    let next_w = if show_next { 8.0 + mono_sm_advance(&next_txt) } else { 0.0 };
     let is_side_active = eff_scope > 0;
     let show_scope_tag =
         is_side_active || (snap.side_follow && !snap.sides.is_empty() && (show_ctx || show_tps || show_io));
@@ -673,6 +859,20 @@ fn compute_pill_metrics(snap: &HudSnapshot, conv_scope: usize) -> PillMetrics {
         x += q1_w;
         has_prev = true;
     }
+    if show_eta {
+        if has_prev {
+            x += 9.0;
+        }
+        x += eta_w;
+        has_prev = true;
+    }
+    if show_next {
+        if has_prev {
+            x += 9.0;
+        }
+        x += next_w;
+        has_prev = true;
+    }
     if show_scope_tag {
         if has_prev {
             x += 12.0;
@@ -708,14 +908,20 @@ fn compute_pill_metrics(snap: &HudSnapshot, conv_scope: usize) -> PillMetrics {
         show_ctx,
         show_tps,
         show_io,
+        show_eta,
+        show_next,
         show_scope_tag,
         is_side_active,
         scope_tag_txt,
         scope_tag_w,
         q5_txt,
         q1_txt,
+        eta_txt,
+        next_txt,
         q5_w,
         q1_w,
+        eta_w,
+        next_w,
         conv,
         total_w: x.ceil(),
     }
@@ -865,8 +1071,21 @@ fn render_hud_bitmap(
         let pill_bg = rt.CreateSolidColorBrush(&pal.pill_bg, None)?;
         rt.FillRoundedRectangle(&rrect(pill_l, pill_t, pill_r, pill_b, 9.0), &pill_bg);
         let side_pill_stroke = rt.CreateSolidColorBrush(&rgba(167, 139, 250, 0.58), None)?;
+        let low_quota_warn = snap.quota.week_locked
+            || snap.quota.frac_5h.is_some_and(|f| f < 0.15)
+            || snap.conv.ctx_pct >= 80.0;
+        let warn_pill_stroke = rt.CreateSolidColorBrush(
+            if snap.quota.week_locked || snap.quota.frac_5h.is_some_and(|f| f < 0.05) {
+                &pal.danger
+            } else {
+                &pal.warn
+            },
+            None,
+        )?;
         let pill_stroke = if pm.is_side_active {
             &side_pill_stroke
+        } else if low_quota_warn && !expanded {
+            &warn_pill_stroke
         } else if hover == HitId::PillToggle || expanded {
             &b_border_hi
         } else {
@@ -875,7 +1094,7 @@ fn render_hud_bitmap(
         rt.DrawRoundedRectangle(
             &rrect(pill_l + 0.5, pill_t + 0.5, pill_r - 0.5, pill_b - 0.5, 9.0),
             pill_stroke,
-            if pm.is_side_active { 1.25 } else { 1.0 },
+            if pm.is_side_active || low_quota_warn { 1.25 } else { 1.0 },
             None,
         );
 
@@ -1133,6 +1352,29 @@ fn render_hud_bitmap(
             }
             Ok(())
         };
+
+        // Optional Module: ETA & Recommended Backup
+        if pm.show_eta {
+            if has_prev {
+                rt.DrawLine(pt(x + 4.5, pill_t + 7.0), pt(x + 4.5, pill_b - 7.0), &b_hair, 1.0, None);
+                x += 9.0;
+            }
+            let b_warn = rt.CreateSolidColorBrush(&pal.warn, None)?;
+            draw_text(&rt, &gfx.f_xs, "ETA", rectf(x, pill_t, x + 23.0, pill_b), &b_dim, -1, true);
+            draw_text(&rt, &gfx.f_mono_sm, &pm.eta_txt, rectf(x + 22.0, pill_t, x + pm.eta_w + 4.0, pill_b), &b_warn, -1, true);
+            x += pm.eta_w;
+            has_prev = true;
+        }
+        if pm.show_next {
+            if has_prev {
+                rt.DrawLine(pt(x + 4.5, pill_t + 7.0), pt(x + 4.5, pill_b - 7.0), &b_hair, 1.0, None);
+                x += 9.0;
+            }
+            let b_ok = rt.CreateSolidColorBrush(&pal.ok, None)?;
+            draw_text(&rt, &gfx.f_mono_sm, &pm.next_txt, rectf(x + 2.0, pill_t, x + pm.next_w + 4.0, pill_b), &b_ok, -1, true);
+            x += pm.next_w;
+            has_prev = true;
+        }
 
         // Active Scope Indicator Badge ([主] vs [侧]) when Main/Side switching applies
         if pm.show_scope_tag {
@@ -1419,8 +1661,8 @@ fn render_hud_bitmap(
                 -1,
                 true,
             );
-            let chip_ws: [f32; 5] = [44.0, 44.0, 64.0, 54.0, 62.0];
-            let mut cx = body_l + 40.0;
+            let chip_ws: [f32; 7] = [36.0, 36.0, 54.0, 44.0, 54.0, 40.0, 44.0];
+            let mut cx = body_l + 38.0;
             for (idx, (&key, &lbl)) in PILL_ITEM_KEYS.iter().zip(PILL_ITEM_LABELS.iter()).enumerate() {
                 let cw = chip_ws[idx];
                 let rc = rectf(cx, ft_t + 1.0, cx + cw, ft_b - 1.0);
@@ -1614,12 +1856,13 @@ fn render_tab_quota(
         );
 
         // Row 2: Model + Main/Side Context Pills
+        let (target_conv, eff_scope) = active_target_conv(snap, conv_scope);
         let has_side = !snap.sides.is_empty();
         let model_r = if has_side { c1.right - 196.0 } else { c1.right - 110.0 };
         draw_text(
             rt,
             &gfx.f_md_b,
-            &snap.conv.model_label,
+            &target_conv.model_label,
             rectf(c1.left + 12.0, c1.top + 42.0, model_r, c1.top + 62.0),
             &b_fg,
             -1,
@@ -1632,14 +1875,21 @@ fn render_tab_quota(
                 rect: side_rc,
             });
             let side_pill = format!("侧 {:.1}%", side_c.ctx_pct);
+            let side_active = eff_scope > 0;
             draw_badge(
                 rt,
                 &gfx.f_xs,
                 &side_pill,
                 side_rc,
-                if hover == HitId::ConvScopeSide { pal.elev_bg } else { pal.purple_bg },
-                pal.purple,
-                Some(rgba(167, 139, 250, 0.42)),
+                if side_active {
+                    pal.purple
+                } else if hover == HitId::ConvScopeSide {
+                    pal.elev_bg
+                } else {
+                    pal.purple_bg
+                },
+                if side_active { rgba(255, 255, 255, 1.0) } else { pal.purple },
+                Some(rgba(167, 139, 250, if side_active { 0.9 } else { 0.42 })),
                 9.0,
             );
         }
@@ -1654,6 +1904,7 @@ fn render_tab_quota(
             id: HitId::ConvScopeMain,
             rect: main_rc,
         });
+        let main_active = has_side && eff_scope == 0;
         draw_badge(
             rt,
             &gfx.f_xs,
@@ -1661,7 +1912,7 @@ fn render_tab_quota(
             main_rc,
             if hover == HitId::ConvScopeMain { pal.elev_bg } else { pal.blue_bg },
             cc,
-            None,
+            if main_active { Some(rgba(96, 165, 250, 0.7)) } else { None },
             9.0,
         );
 
@@ -2827,14 +3078,55 @@ fn proc_basename(pid: u32) -> String {
     }
 }
 
-fn find_antigravity_window(hud_hwnd: HWND) -> Option<TargetWin> {
-    struct Ctx {
+fn proc_basename_cached(pid: u32, cache: &mut PidExeCache) -> String {
+    cache.get_or_fetch(pid, Instant::now(), proc_basename)
+}
+
+fn try_reuse_ag_window(hwnd: HWND, hud_hwnd: HWND, cache: &mut PidExeCache) -> Option<TargetWin> {
+    if hwnd.0.is_null() || hwnd == hud_hwnd {
+        return None;
+    }
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || proc_basename_cached(pid, cache) != "antigravity.exe" {
+            return None;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return None;
+        }
+        if (r.right - r.left) < 460 || (r.bottom - r.top) < 280 {
+            return None;
+        }
+        let mut tbuf = [0u16; 256];
+        let tlen = GetWindowTextW(hwnd, &mut tbuf);
+        let title = if tlen > 0 {
+            String::from_utf16_lossy(&tbuf[..tlen as usize])
+        } else {
+            String::new()
+        };
+        Some(TargetWin {
+            hwnd,
+            pid,
+            rect: r,
+            title,
+        })
+    }
+}
+
+fn find_antigravity_window(hud_hwnd: HWND, cache: &mut PidExeCache) -> Option<TargetWin> {
+    struct Ctx<'a> {
         hud: HWND,
         fg: HWND,
+        cache: &'a mut PidExeCache,
         best: Option<TargetWin>,
     }
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
-        let ctx = &mut *(lparam.0 as *mut Ctx);
+        let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
         if hwnd == ctx.hud || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return true.into();
         }
@@ -2843,7 +3135,7 @@ fn find_antigravity_window(hud_hwnd: HWND) -> Option<TargetWin> {
         if pid == 0 {
             return true.into();
         }
-        let exe = proc_basename(pid);
+        let exe = proc_basename_cached(pid, ctx.cache);
         if exe != "antigravity.exe" {
             return true.into();
         }
@@ -2878,9 +3170,10 @@ fn find_antigravity_window(hud_hwnd: HWND) -> Option<TargetWin> {
         let mut ctx = Ctx {
             hud: hud_hwnd,
             fg: GetForegroundWindow(),
+            cache,
             best: None,
         };
-        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx<'_> as isize));
         ctx.best
     }
 }
@@ -2889,7 +3182,12 @@ fn rects_overlap(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-fn is_rect_occluded_above(ag_hwnd: HWND, hud_hwnd: HWND, pill_rc: &RECT) -> bool {
+fn is_rect_occluded_above(
+    ag_hwnd: HWND,
+    hud_hwnd: HWND,
+    pill_rc: &RECT,
+    cache: &mut PidExeCache,
+) -> bool {
     unsafe {
         let fg = GetForegroundWindow();
         if fg == ag_hwnd || fg == hud_hwnd {
@@ -2915,7 +3213,7 @@ fn is_rect_occluded_above(ag_hwnd: HWND, hud_hwnd: HWND, pill_rc: &RECT) -> bool
             {
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(cur, Some(&mut pid));
-                let exe = proc_basename(pid);
+                let exe = proc_basename_cached(pid, cache);
                 if exe == "antigravity.exe" || exe == "explorer.exe" {
                     continue;
                 }
@@ -3030,8 +3328,19 @@ struct HudApp {
     last_y: i32,
     last_w: u32,
     last_h: u32,
+    last_ag_hwnd: HWND,
     last_ag_title: String,
     last_ag_rect: RECT,
+    last_fg_hwnd: HWND,
+    last_enum_at: Instant,
+    last_rect_change_at: Option<Instant>,
+    ag_absent_since: Option<Instant>,
+    track_interval_ms: u32,
+    data_interval_ms: u32,
+    global_win_hook: HWINEVENTHOOK,
+    ag_pid_hook: HWINEVENTHOOK,
+    hooked_ag_pid: u32,
+    pid_cache: PidExeCache,
     has_ag: bool,
     offset_right: i32,
     offset_top: i32,
@@ -3070,14 +3379,27 @@ impl HudApp {
         let w_px = (w_dip * scale).round().max(1.0) as u32;
         let h_px = (h_dip * scale).round().max(1.0) as u32;
         let off_r_px = (self.offset_right as f32 * scale).round() as i32;
-        let off_t_px = (self.offset_top as f32 * scale).round() as i32;
+        let title_low = self.last_ag_title.to_ascii_lowercase();
+        let on_plugin_page = self.snap.avoid_plugin_page
+            && (self.last_ag_title.contains("额度监控") || title_low.contains("quota monitor"));
+        // Avoid overlapping plugin topbar buttons when viewing Quota Monitor
+        let eff_off_t = if on_plugin_page && self.offset_top > 12 && self.offset_top <= 120 {
+            DEFAULT_HUD_OFFSET_TOP
+        } else {
+            self.offset_top
+        };
+        let off_t_px = (eff_off_t as f32 * scale).round() as i32;
         let pad_px = (PAD * scale).round() as i32;
-        // Pin right edge to ag.right - off_r_px; when minimized, hug the very top border
-        let x = self.last_ag_rect.right - off_r_px - (w_px as i32) + pad_px;
+        // Pin right edge to ag.right - off_r_px, and clamp left edge so narrow windows never clip the pill
+        let raw_x = self.last_ag_rect.right - off_r_px - (w_px as i32) + pad_px;
+        let min_x = self.last_ag_rect.left + 4 - pad_px;
+        let max_x = (self.last_ag_rect.right - (w_px as i32) + pad_px).max(min_x);
+        let x = raw_x.clamp(min_x, max_x);
         let y = if self.minimized {
             self.last_ag_rect.top + 1
         } else {
-            self.last_ag_rect.top + off_t_px - pad_px
+            let max_y = (self.last_ag_rect.bottom - (PILL_H * scale).round() as i32 - 8).max(self.last_ag_rect.top);
+            (self.last_ag_rect.top + off_t_px - pad_px).clamp(self.last_ag_rect.top - pad_px, max_y)
         };
         (x, y, w_px, h_px)
     }
@@ -3146,11 +3468,18 @@ impl HudApp {
         }
         self.last_uia_rev = rev;
         let probe = self.uia.latest();
+        let side_cid_changed = probe.side_cid != self.ui_probe.side_cid && !probe.side_cid.is_empty();
         let conv_ids_changed = probe.main_cid != self.ui_probe.main_cid
             || probe.side_cid != self.ui_probe.side_cid
             || probe.side_title != self.ui_probe.side_title
             || probe.has_side_pane != self.ui_probe.has_side_pane;
         self.ui_probe = probe;
+        if side_cid_changed {
+            self.manual_scope = None;
+            if self.conv_scope > 1 {
+                self.conv_scope = 1;
+            }
+        }
         if conv_ids_changed {
             self.refresh_snapshot();
             self.dirty = true;
@@ -3158,6 +3487,9 @@ impl HudApp {
     }
 
     fn sync_hover_scope(&mut self, ag_hwnd: HWND) -> bool {
+        if !self.uia.is_enabled() {
+            return false;
+        }
         if !self.snap.side_follow {
             self.manual_scope = None;
             if !self.expanded && self.conv_scope != 0 {
@@ -3215,9 +3547,133 @@ impl HudApp {
         self.conv_scope != prev_scope
     }
 
+    fn ensure_ag_pid_hook(&mut self, pid: u32) {
+        if pid == self.hooked_ag_pid {
+            return;
+        }
+        unsafe {
+            if !self.ag_pid_hook.0.is_null() {
+                let _ = UnhookWinEvent(self.ag_pid_hook);
+                self.ag_pid_hook = HWINEVENTHOOK::default();
+            }
+            self.hooked_ag_pid = 0;
+            if pid != 0 {
+                let h = SetWinEventHook(
+                    EVENT_OBJECT_DESTROY,
+                    EVENT_OBJECT_NAMECHANGE,
+                    None,
+                    Some(hud_win_event_proc),
+                    pid,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                if !h.0.is_null() {
+                    self.ag_pid_hook = h;
+                    self.hooked_ag_pid = pid;
+                }
+            }
+        }
+    }
+
+    fn unhook_win_events(&mut self) {
+        WIN_EVENT_HUD_HWND.store(0, Ordering::Release);
+        WIN_EVENT_AG_HWND.store(0, Ordering::Release);
+        WIN_EVENT_PENDING.store(false, Ordering::Release);
+        unsafe {
+            if !self.ag_pid_hook.0.is_null() {
+                let _ = UnhookWinEvent(self.ag_pid_hook);
+                self.ag_pid_hook = HWINEVENTHOOK::default();
+            }
+            self.hooked_ag_pid = 0;
+            if !self.global_win_hook.0.is_null() {
+                let _ = UnhookWinEvent(self.global_win_hook);
+                self.global_win_hook = HWINEVENTHOOK::default();
+            }
+        }
+    }
+
+    fn event_hooks_ready(&self) -> bool {
+        !self.global_win_hook.0.is_null() && (!self.has_ag || !self.ag_pid_hook.0.is_null())
+    }
+
+    fn update_track_timer(&mut self, ag_fg: bool) {
+        let recent_rect = self
+            .last_rect_change_at
+            .map(|t| t.elapsed() < Duration::from_millis(500))
+            .unwrap_or(false);
+        let desired = desired_track_interval_ms(
+            self.has_ag,
+            ag_fg,
+            self.dragging,
+            recent_rect,
+            self.expanded,
+            self.event_hooks_ready(),
+        );
+        if desired != self.track_interval_ms {
+            self.track_interval_ms = desired;
+            unsafe {
+                let _ = SetTimer(self.hwnd, TIMER_TRACK_ID, desired, None);
+            }
+        }
+    }
+
+    fn update_data_timer(&mut self, ag_fg: bool) {
+        let is_running =
+            self.snap.conv.is_running || self.snap.sides.iter().any(|s| s.is_running);
+        let desired = desired_data_interval_ms(self.visible, ag_fg, is_running, self.expanded);
+        if desired != self.data_interval_ms {
+            self.data_interval_ms = desired;
+            unsafe {
+                let _ = SetTimer(self.hwnd, TIMER_DATA_ID, desired, None);
+            }
+        }
+    }
+
+    fn handle_wake_signal(&mut self) {
+        self.refresh_snapshot();
+        self.minimized = self.snap.minimized;
+        if self.minimized {
+            self.expanded = false;
+        }
+        self.dirty = true;
+        self.track_tick();
+    }
+
+    fn resolve_ag_target(&mut self) -> Option<TargetWin> {
+        let fg = unsafe { GetForegroundWindow() };
+        let fg_changed = fg != self.last_fg_hwnd;
+        if fg_changed {
+            self.last_fg_hwnd = fg;
+        }
+
+        // Fast-path: check if fg switched directly to another Antigravity window
+        if fg_changed && !fg.0.is_null() && fg != self.hwnd && fg != self.last_ag_hwnd {
+            if let Some(fg_win) = try_reuse_ag_window(fg, self.hwnd, &mut self.pid_cache) {
+                self.last_enum_at = Instant::now();
+                return Some(fg_win);
+            }
+        }
+
+        // Reuse cached Antigravity HWND in O(1) without EnumWindows when valid & foreground
+        // (or within ENUM_FALLBACK_INTERVAL when background)
+        if !self.last_ag_hwnd.0.is_null()
+            && (self.last_ag_hwnd == fg || self.last_enum_at.elapsed() < ENUM_FALLBACK_INTERVAL)
+        {
+            if let Some(cached) =
+                try_reuse_ag_window(self.last_ag_hwnd, self.hwnd, &mut self.pid_cache)
+            {
+                return Some(cached);
+            }
+        }
+
+        self.last_enum_at = Instant::now();
+        find_antigravity_window(self.hwnd, &mut self.pid_cache)
+    }
+
     fn track_tick(&mut self) {
         unsafe {
             if WaitForSingleObject(self.stop_ev, 0).0 == 0 {
+                self.uia.stop();
                 let _ = DestroyWindow(self.hwnd);
                 return;
             }
@@ -3232,14 +3688,34 @@ impl HudApp {
             }
         }
 
-        let Some(target) = find_antigravity_window(self.hwnd) else {
+        let Some(target) = self.resolve_ag_target() else {
+            self.last_ag_hwnd = HWND::default();
+            WIN_EVENT_AG_HWND.store(0, Ordering::Release);
+            self.ensure_ag_pid_hook(0);
             self.uia.clear_target();
             if self.visible {
                 unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
                 self.visible = false;
             }
+            self.expanded = false;
             self.has_ag = false;
+            let absent_since = *self.ag_absent_since.get_or_insert_with(Instant::now);
+            if absent_since.elapsed() >= Duration::from_secs(AG_ABSENT_EXIT_SEC) {
+                self.uia.stop();
+                unsafe { let _ = DestroyWindow(self.hwnd); }
+                return;
+            }
+            self.update_track_timer(false);
+            self.update_data_timer(false);
             return;
+        };
+        self.ag_absent_since = None;
+        self.last_ag_hwnd = target.hwnd;
+        WIN_EVENT_AG_HWND.store(target.hwnd.0 as isize, Ordering::Release);
+        self.ensure_ag_pid_hook(target.pid);
+        let ag_fg = unsafe {
+            let fg = GetForegroundWindow();
+            fg == target.hwnd || fg == self.hwnd
         };
 
         let new_dpi = unsafe {
@@ -3255,35 +3731,72 @@ impl HudApp {
             || target.rect.top != self.last_ag_rect.top
             || target.rect.right != self.last_ag_rect.right
             || target.rect.bottom != self.last_ag_rect.bottom;
+        if rect_changed {
+            self.last_rect_change_at = Some(Instant::now());
+        }
         let title_changed = target.title != self.last_ag_title;
 
         self.has_ag = true;
         self.last_ag_rect = target.rect;
-        self.uia.set_target(target.hwnd, target.rect, self.dpi);
-        self.apply_uia_update();
         if title_changed {
             self.last_ag_title = target.title.clone();
-            self.uia.nudge();
+            self.uia.nudge_doc();
             self.refresh_snapshot();
-            self.dirty = true;
-        }
-        if self.sync_hover_scope(target.hwnd) {
             self.dirty = true;
         }
 
         let (x, y, w_px, h_px) = self.compute_pos();
+        // Auto-collapse expanded popover when user clicks outside into another region or switches apps
+        if self.expanded && !self.dragging {
+            let fg = unsafe { GetForegroundWindow() };
+            if fg != self.hwnd && fg != target.hwnd {
+                self.expanded = false;
+                self.dirty = true;
+            } else {
+                let mut cur = POINT::default();
+                let pressed = unsafe {
+                    windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) < 0
+                };
+                if pressed && unsafe { GetCursorPos(&mut cur).is_ok() } {
+                    let inside = cur.x >= self.last_x
+                        && cur.x < self.last_x + (self.last_w as i32)
+                        && cur.y >= self.last_y
+                        && cur.y < self.last_y + (self.last_h as i32);
+                    if !inside {
+                        self.expanded = false;
+                        self.dirty = true;
+                    }
+                }
+            }
+        }
+        let occ_h = if self.expanded {
+            h_px as i32
+        } else {
+            (PILL_H * (self.dpi / 96.0)) as i32 + 16
+        };
         let pill_screen = RECT {
             left: x,
             top: y,
             right: x + w_px as i32,
-            bottom: y + (PILL_H * (self.dpi / 96.0)) as i32 + 16,
+            bottom: y + occ_h,
         };
-        let occluded = !self.dragging && is_rect_occluded_above(target.hwnd, self.hwnd, &pill_screen);
+        let occluded = !self.dragging
+            && is_rect_occluded_above(target.hwnd, self.hwnd, &pill_screen, &mut self.pid_cache);
+        let uia_active = !occluded && !self.minimized;
+        self.uia
+            .set_target_state(target.hwnd, target.rect, self.dpi, uia_active, ag_fg);
+        self.apply_uia_update();
+        if uia_active && self.sync_hover_scope(target.hwnd) {
+            self.dirty = true;
+        }
+
         if occluded {
             if self.visible {
                 unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
                 self.visible = false;
             }
+            self.update_track_timer(false);
+            self.update_data_timer(false);
             return;
         }
 
@@ -3304,15 +3817,36 @@ impl HudApp {
             self.last_x = x;
             self.last_y = y;
         }
+        self.update_track_timer(ag_fg);
+        self.update_data_timer(ag_fg);
     }
 
     fn data_tick(&mut self) {
-        if self.last_data_poll.elapsed() < Duration::from_millis(1200) {
+        let min_gap_ms = (self.data_interval_ms as u64 / 2).max(1200);
+        if self.last_data_poll.elapsed() < Duration::from_millis(min_gap_ms) {
             return;
         }
         self.last_data_poll = Instant::now();
+        let ag_fg = !self.last_ag_hwnd.0.is_null() && unsafe {
+            let fg = GetForegroundWindow();
+            fg == self.last_ag_hwnd || fg == self.hwnd
+        };
+        if !self.visible && !self.expanded {
+            self.maybe_auto_refresh();
+            self.update_data_timer(ag_fg);
+            return;
+        }
+        let prev_snap = self.snap.clone();
+        let prev_off_r = self.offset_right;
+        let prev_off_t = self.offset_top;
+        let prev_min = self.minimized;
+        let prev_exp = self.expanded;
+
         self.apply_uia_update();
         self.refresh_snapshot();
+        if !self.last_ag_hwnd.0.is_null() && !self.minimized && self.sync_hover_scope(self.last_ag_hwnd) {
+            self.dirty = true;
+        }
         if !self.dragging {
             self.offset_right = self.snap.offset_right;
             self.offset_top = self.snap.offset_top;
@@ -3321,11 +3855,20 @@ impl HudApp {
                 self.expanded = false;
             }
         }
-        self.dirty = true;
-        if self.visible {
-            self.repaint_and_place();
+        let changed = self.dirty
+            || self.offset_right != prev_off_r
+            || self.offset_top != prev_off_t
+            || self.minimized != prev_min
+            || self.expanded != prev_exp
+            || !self.snap.has_same_display_as(&prev_snap, self.expanded);
+        if changed {
+            self.dirty = true;
+            if self.visible {
+                self.repaint_and_place();
+            }
         }
         self.maybe_auto_refresh();
+        self.update_data_timer(ag_fg);
     }
 
     fn maybe_auto_refresh(&mut self) {
@@ -3337,7 +3880,7 @@ impl HudApp {
             return;
         }
         let now = now_epoch();
-        let st = load_state();
+        let st = load_state_arc();
         let stagger = if read_notify_port().is_some() {
             HUD_FALLBACK_STAGGER_SEC
         } else {
@@ -3437,8 +3980,10 @@ unsafe extern "system" fn hud_wndproc(
                             let new_r = (app.drag_start_off_r - (dx as f32 / scale).round() as i32).clamp(12, max_r);
                             app.offset_right = new_r;
                             if !app.minimized {
-                                let new_t = (app.drag_start_off_t + (dy as f32 / scale).round() as i32).clamp(0, 600);
-                                app.offset_top = new_t;
+                                let max_t = (((app.last_ag_rect.bottom - app.last_ag_rect.top) as f32 / scale) - 48.0).clamp(120.0, 1200.0) as i32;
+                                let raw_t = (app.drag_start_off_t + (dy as f32 / scale).round() as i32).clamp(0, max_t);
+                                // Magnetic snap to titlebar baseline when dragged near top edge
+                                app.offset_top = if raw_t <= 12 { DEFAULT_HUD_OFFSET_TOP } else { raw_t };
                             }
                             let (nx, ny, _, _) = app.compute_pos();
                             let _ = SetWindowPos(
@@ -3512,6 +4057,7 @@ unsafe extern "system" fn hud_wndproc(
                             app.drag_start_cursor = cur;
                             app.drag_start_off_r = app.offset_right;
                             app.drag_start_off_t = app.offset_top;
+                            app.update_track_timer(true);
                             SetCapture(hwnd);
                         }
                         HitId::Tab(idx) => {
@@ -3667,23 +4213,38 @@ unsafe extern "system" fn hud_wndproc(
                             }
                             app.repaint_and_place();
                         }
+                        app.update_track_timer(true);
+                        app.update_data_timer(true);
                     }
                 }
             });
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            // Right-click on mini triangle exits HUD completely; on expanded card collapses popover
+            // Right-click on mini triangle exits HUD; on expanded card collapses; on pill resets anchor position
             HUD_APP.with(|cell| {
                 if let Some(app) = cell.borrow_mut().as_mut() {
                     if app.minimized {
                         if let Some(m) = json!({"hud_enabled": false, "hud_minimized": false}).as_object() {
                             let _ = update_config(m);
                         }
+                        app.uia.stop();
                         let _ = DestroyWindow(hwnd);
                     } else if app.expanded {
                         app.expanded = false;
                         app.repaint_and_place();
+                    } else {
+                        app.offset_right = DEFAULT_HUD_OFFSET_RIGHT;
+                        app.offset_top = DEFAULT_HUD_OFFSET_TOP;
+                        app.repaint_and_place();
+                        if let Some(m) = json!({
+                            "hud_offset_right": DEFAULT_HUD_OFFSET_RIGHT,
+                            "hud_offset_top": DEFAULT_HUD_OFFSET_TOP
+                        })
+                        .as_object()
+                        {
+                            let _ = update_config(m);
+                        }
                     }
                 }
             });
@@ -3693,19 +4254,32 @@ unsafe extern "system" fn hud_wndproc(
             let _ = KillTimer(hwnd, TIMER_TRACK_ID);
             let _ = KillTimer(hwnd, TIMER_DATA_ID);
             HUD_APP.with(|cell| {
-                if let Some(app) = cell.borrow().as_ref() {
-                    app.uia.stop();
+                if let Ok(mut g) = cell.try_borrow_mut() {
+                    if let Some(app) = g.as_mut() {
+                        app.unhook_win_events();
+                        app.uia.stop();
+                    }
                 }
             });
             PostQuitMessage(0);
+            LRESULT(0)
+        }
+        m if m == WM_HUD_WIN_EVENT => {
+            WIN_EVENT_PENDING.store(false, Ordering::Release);
+            HUD_APP.with(|cell| {
+                if let Some(app) = cell.borrow_mut().as_mut() {
+                    app.track_tick();
+                }
+            });
             LRESULT(0)
         }
         m if m == WM_HUD_UIA_UPDATED => {
             HUD_APP.with(|cell| {
                 if let Some(app) = cell.borrow_mut().as_mut() {
                     app.apply_uia_update();
-                    if let Some(target) = find_antigravity_window(hwnd) {
-                        if app.sync_hover_scope(target.hwnd) {
+                    if !app.last_ag_hwnd.0.is_null() && app.visible {
+                        let ag_hwnd = app.last_ag_hwnd;
+                        if app.sync_hover_scope(ag_hwnd) {
                             app.dirty = true;
                         }
                     }
@@ -3772,7 +4346,21 @@ pub fn run_floating_hud() -> Result<(), String> {
         let off_r = snap.offset_right;
         let off_t = snap.offset_top;
         let init_min = snap.minimized;
-        let uia = UiaMonitor::start(hwnd.0 as isize);
+        // Zero-UIA by default: avoids forcing Chromium/Electron AXTree active inside Antigravity.
+        let uia = UiaMonitor::start_or_disabled(hwnd.0 as isize);
+
+        WIN_EVENT_HUD_HWND.store(hwnd.0 as isize, Ordering::Release);
+        WIN_EVENT_AG_HWND.store(0, Ordering::Release);
+        WIN_EVENT_PENDING.store(false, Ordering::Release);
+        let global_win_hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_MINIMIZEEND,
+            None,
+            Some(hud_win_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
 
         HUD_APP.with(|cell| {
             *cell.borrow_mut() = Some(HudApp {
@@ -3799,8 +4387,19 @@ pub fn run_floating_hud() -> Result<(), String> {
                 last_y: 0,
                 last_w: 0,
                 last_h: 0,
+                last_ag_hwnd: HWND::default(),
                 last_ag_title: String::new(),
                 last_ag_rect: RECT::default(),
+                last_fg_hwnd: HWND::default(),
+                last_enum_at: Instant::now() - ENUM_FALLBACK_INTERVAL,
+                last_rect_change_at: None,
+                ag_absent_since: None,
+                track_interval_ms: 0,
+                data_interval_ms: 0,
+                global_win_hook,
+                ag_pid_hook: HWINEVENTHOOK::default(),
+                hooked_ag_pid: 0,
+                pid_cache: PidExeCache::new(PID_CACHE_TTL, PID_CACHE_EMPTY_TTL, PID_CACHE_MAX_ENTRIES),
                 has_ag: false,
                 offset_right: off_r,
                 offset_top: off_t,
@@ -3817,22 +4416,41 @@ pub fn run_floating_hud() -> Result<(), String> {
             });
         });
 
-        // Initial immediate dock attempt + timers (33ms tracking, 2000ms data refresh)
+        // Initial immediate dock attempt + event-driven adaptive timers
         HUD_APP.with(|cell| {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 app.track_tick();
             }
         });
-        let _ = SetTimer(hwnd, TIMER_TRACK_ID, 33, None);
-        let _ = SetTimer(hwnd, TIMER_DATA_ID, 2000, None);
 
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).into() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        let wait_handles = [stop_ev, wake_ev];
+        'msg_loop: loop {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    break 'msg_loop;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let wait_rc =
+                MsgWaitForMultipleObjects(Some(&wait_handles), false, INFINITE, QS_ALLINPUT);
+            if wait_rc == WAIT_OBJECT_0 {
+                let _ = DestroyWindow(hwnd);
+            } else if wait_rc.0 == WAIT_OBJECT_0.0 + 1 {
+                let _ = ResetEvent(wake_ev);
+                HUD_APP.with(|cell| {
+                    if let Some(app) = cell.borrow_mut().as_mut() {
+                        app.handle_wake_signal();
+                    }
+                });
+            }
         }
 
         HUD_APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                app.unhook_win_events();
+            }
             *cell.borrow_mut() = None;
         });
         let _ = fs::remove_file(hud_pid_path());
@@ -3842,4 +4460,84 @@ pub fn run_floating_hud() -> Result<(), String> {
         let _ = CloseHandle(mutex);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pid_exe_cache_ttl_and_bound() {
+        let mut cache = PidExeCache::new(Duration::from_secs(45), Duration::from_secs(5), 2);
+        let t0 = Instant::now();
+        let mut calls = 0usize;
+
+        let e1 = cache.get_or_fetch(100, t0, |_| {
+            calls += 1;
+            "antigravity.exe".to_string()
+        });
+        assert_eq!(e1, "antigravity.exe");
+        assert_eq!(calls, 1);
+
+        // Cache hit within TTL
+        let e1b = cache.get_or_fetch(100, t0 + Duration::from_secs(10), |_| {
+            calls += 1;
+            "other.exe".to_string()
+        });
+        assert_eq!(e1b, "antigravity.exe");
+        assert_eq!(calls, 1);
+
+        // Empty result expires sooner (5s)
+        let em = cache.get_or_fetch(200, t0, |_| {
+            calls += 1;
+            String::new()
+        });
+        assert_eq!(em, "");
+        assert_eq!(calls, 2);
+        let em2 = cache.get_or_fetch(200, t0 + Duration::from_secs(6), |_| {
+            calls += 1;
+            "late.exe".to_string()
+        });
+        assert_eq!(em2, "late.exe");
+        assert_eq!(calls, 3);
+
+        // Exceeding max_entries stays bounded
+        let _ = cache.get_or_fetch(300, t0 + Duration::from_secs(10), |_| "a.exe".into());
+        assert!(cache.entries.len() <= 2);
+
+        // Recycled PID after TTL refreshes
+        let e1c = cache.get_or_fetch(100, t0 + Duration::from_secs(46), |_| {
+            calls += 1;
+            "recycled.exe".to_string()
+        });
+        assert_eq!(e1c, "recycled.exe");
+    }
+
+    #[test]
+    fn test_desired_track_interval_ms() {
+        // Fallback polling mode (without WinEventHook)
+        assert_eq!(desired_track_interval_ms(true, true, true, false, false, false), 33);
+        assert_eq!(desired_track_interval_ms(true, true, false, true, false, false), 33);
+        assert_eq!(desired_track_interval_ms(true, true, false, false, true, false), 120);
+        assert_eq!(desired_track_interval_ms(true, true, false, false, false, false), 120);
+        assert_eq!(desired_track_interval_ms(true, false, false, false, false, false), 400);
+        assert_eq!(desired_track_interval_ms(false, false, false, false, false, false), 800);
+
+        // Event-driven mode (with SetWinEventHook active)
+        assert_eq!(desired_track_interval_ms(true, true, true, false, false, true), 33);
+        assert_eq!(desired_track_interval_ms(true, true, false, false, true, true), 120);
+        assert_eq!(desired_track_interval_ms(true, true, false, true, false, true), 1500);
+        assert_eq!(desired_track_interval_ms(true, true, false, false, false, true), 1500);
+        assert_eq!(desired_track_interval_ms(true, false, false, false, false, true), 2500);
+        assert_eq!(desired_track_interval_ms(false, false, false, false, false, true), 2500);
+    }
+
+    #[test]
+    fn test_desired_data_interval_ms() {
+        assert_eq!(desired_data_interval_ms(false, false, false, false), 10_000);
+        assert_eq!(desired_data_interval_ms(true, true, true, false), 2_500);
+        assert_eq!(desired_data_interval_ms(true, true, false, true), 2_500);
+        assert_eq!(desired_data_interval_ms(true, true, false, false), 5_000);
+        assert_eq!(desired_data_interval_ms(true, false, false, false), 10_000);
+    }
 }

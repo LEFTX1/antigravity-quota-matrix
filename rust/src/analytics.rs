@@ -1,9 +1,10 @@
 use crate::constants::{
-    ACTIVE_HEARTBEAT_SEC, BURN_HORIZON_SEC, BURN_MAX_RATE, BURN_MIN_SPAN_SEC, EXHAUSTED_THRESHOLD,
-    MAX_SPANS, RECOMMEND_FLOOR, SPAN_HEARTBEAT_SEC, SPAN_MERGE_GAP_SEC, WEEKLY_LIMIT_FRACTION,
+    ACTIVE_HEARTBEAT_SEC, BURN_HORIZON_SEC, BURN_IDLE_DECAY_GRACE_SEC, BURN_MAX_RATE,
+    BURN_MIN_SPAN_SEC, BURN_SHORT_HORIZON_SEC, EXHAUSTED_THRESHOLD, MAX_SPANS, RECOMMEND_FLOOR,
+    RESIDUAL_THRESHOLD, SPAN_HEARTBEAT_SEC, SPAN_MERGE_GAP_SEC, WEEKLY_LIMIT_FRACTION,
 };
 use crate::storage::now_epoch;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::cmp::Ordering;
 
 pub fn effective_pool(acct: &Value, now: f64) -> Option<Value> {
@@ -79,6 +80,9 @@ pub fn effective_pool(acct: &Value, now: f64) -> Option<Value> {
 
     let is_wk = fam_win == "weekly" && fam_reset > now;
     let is_refreshed = !is_wk && (fam_reset <= 0.0 || fam_reset <= now);
+    let last_seen = acct.get("last_seen").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let stale_synthetic = is_refreshed
+        && (fam_reset > 0.0 && last_seen < fam_reset || (now - last_seen) > 12.0 * 3600.0);
     let eff_frac = if is_refreshed { 1.0 } else { fam_frac };
     let eff_reset = if is_refreshed { 0.0 } else { fam_reset };
 
@@ -91,6 +95,7 @@ pub fn effective_pool(acct: &Value, now: f64) -> Option<Value> {
         "window": if is_wk { "weekly" } else { "5h" },
         "is_weekly_out": false,
         "is_refreshed": is_refreshed,
+        "stale_synthetic": stale_synthetic,
     }))
 }
 
@@ -102,6 +107,11 @@ pub fn record_history(acct: &mut Value, now: f64) {
     let gr = ep.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i64;
     let gw = ep.get("window").and_then(|v| v.as_str()).unwrap_or("5h").to_string();
 
+    let wf_opt = acct
+        .get("weekly_info")
+        .and_then(|w| w.get("fraction"))
+        .and_then(|v| v.as_f64())
+        .map(|v| (v * 10000.0).round() / 10000.0);
     if !acct.get("history").map(|v| v.is_array()).unwrap_or(false) {
         if let Some(obj) = acct.as_object_mut() {
             obj.insert("history".into(), json!([]));
@@ -127,12 +137,16 @@ pub fn record_history(acct: &mut Value, now: f64) {
     }
 
     let rounded_g = (g * 10000.0).round() / 10000.0;
-    hist.push(json!({
+    let mut pt = json!({
         "ts": now.round() as i64,
         "g": rounded_g,
         "gr": gr,
         "gw": gw,
-    }));
+    });
+    if let Some(wf) = wf_opt {
+        pt["wf"] = json!(wf);
+    }
+    hist.push(pt);
 
     if hist.len() > 2400 {
         let keep_from = hist.len() - 2400;
@@ -262,19 +276,55 @@ pub fn compute_burn(acct: &Value, ep_opt: Option<&Value>, now: f64) -> Option<Va
         return Some(json!({"rate_per_hour": 0.0, "eta_deplete_ms": Value::Null}));
     }
     let (t0, g0) = seg[0];
-    let (t1, _g1) = seg[seg.len() - 1];
+    let (t1, g1) = seg[seg.len() - 1];
     let span = t1 - t0;
     if span < BURN_MIN_SPAN_SEC {
-        return Some(json!({"rate_per_hour": 0.0, "eta_deplete_ms": Value::Null}));
+        return Some(json!({
+            "rate_per_hour": 0.0,
+            "burst_rate_per_hour": 0.0,
+            "idle_since_sec": (now - t1).max(0.0).round() as i64,
+            "eta_deplete_ms": Value::Null
+        }));
     }
 
+    // Decay burn rate smoothly with idle time after the last observed drop so stopped accounts
+    // don't keep displaying a ghost burn rate for 30 minutes.
+    let idle_sec = (now - t1).max(0.0);
+    let eff_span = if idle_sec > BURN_IDLE_DECAY_GRACE_SEC {
+        (now - t0).max(span)
+    } else {
+        span
+    };
     let drop_frac = (g0 - curr_frac).max(0.0);
-    let raw_rate = drop_frac / (span / 3600.0);
+    let raw_rate = drop_frac / (eff_span / 3600.0);
     let rate = raw_rate.min(BURN_MAX_RATE);
+
+    // 5-minute short-window burst rate to warn about multi-subagent spikes
+    let burst_cutoff = now - BURN_SHORT_HORIZON_SEC;
+    let burst_rate = seg
+        .iter()
+        .find(|&&(ts, _)| ts >= burst_cutoff)
+        .and_then(|&(bt, bg)| {
+            let bspan = (t1 - bt).max(30.0);
+            let bdrop = (bg - g1.min(curr_frac)).max(0.0);
+            if bdrop <= 0.002 || idle_sec > BURN_IDLE_DECAY_GRACE_SEC {
+                None
+            } else {
+                Some((bdrop / (bspan / 3600.0)).min(BURN_MAX_RATE))
+            }
+        })
+        .unwrap_or(0.0);
+
     if rate <= 0.005 {
-        return Some(json!({"rate_per_hour": 0.0, "eta_deplete_ms": Value::Null}));
+        return Some(json!({
+            "rate_per_hour": 0.0,
+            "burst_rate_per_hour": 0.0,
+            "idle_since_sec": idle_sec.round() as i64,
+            "eta_deplete_ms": Value::Null
+        }));
     }
-    let hours_left = curr_frac / rate;
+    let eta_rate = rate.max(burst_rate * 0.65);
+    let hours_left = curr_frac / eta_rate;
     let eta_sec = now + hours_left * 3600.0;
     let clamped_eta = if ep_reset > now && eta_sec > ep_reset {
         ep_reset
@@ -283,11 +333,78 @@ pub fn compute_burn(acct: &Value, ep_opt: Option<&Value>, now: f64) -> Option<Va
     };
     Some(json!({
         "rate_per_hour": (rate * 10000.0).round() / 10000.0,
+        "burst_rate_per_hour": (burst_rate * 10000.0).round() / 10000.0,
+        "idle_since_sec": idle_sec.round() as i64,
         "eta_deplete_ms": (clamped_eta * 1000.0).round() as i64,
     }))
 }
 
-pub fn account_status(ep_opt: Option<&Value>) -> &'static str {
+pub fn compute_weekly_burn(acct: &Value, now: f64) -> Option<Value> {
+    let wi = acct.get("weekly_info")?;
+    let wf = wi.get("fraction").and_then(|v| v.as_f64())?;
+    let wr = wi.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    if wr <= now {
+        return None;
+    }
+    let days_left = ((wr - now) / 86_400.0).max(0.05);
+    let usable_wk = (wf - WEEKLY_LIMIT_FRACTION).max(0.0);
+    let safe_daily_budget = (usable_wk / days_left).min(1.0);
+
+    let mut wk_rate_per_day = 0.0f64;
+    if let Some(hist) = acct.get("history").and_then(|v| v.as_array()) {
+        let mut wk_pts: Vec<(f64, f64)> = hist
+            .iter()
+            .filter_map(|h| {
+                let ts = h.get("ts").and_then(|v| v.as_f64())?;
+                let gw = h.get("gw").and_then(|v| v.as_str()).unwrap_or("5h");
+                let wf_h = h.get("wf").and_then(|v| v.as_f64()).or_else(|| {
+                    if gw == "weekly" {
+                        h.get("g").and_then(|v| v.as_f64())
+                    } else {
+                        None
+                    }
+                })?;
+                if ts >= now - 3.0 * 86_400.0 && ts <= now + 5.0 {
+                    Some((ts, wf_h))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        wk_pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+        if let (Some(&(t0, w0)), Some(&(t1, w1))) = (wk_pts.first(), wk_pts.last()) {
+            let span_d = (t1 - t0) / 86_400.0;
+            if span_d >= 0.08 && w0 > w1 {
+                wk_rate_per_day = ((w0 - w1) / span_d).clamp(0.0, 2.0);
+            }
+        }
+    }
+    // Fallback estimate from total week consumption elapsed so far (assuming 7d cycle)
+    if wk_rate_per_day <= 0.001 && wf < 0.99 && days_left < 6.8 {
+        let elapsed_d = (7.0 - days_left).max(0.25);
+        wk_rate_per_day = ((1.0 - wf) / elapsed_d).clamp(0.0, 2.0);
+    }
+
+    let eta_lock_ms = if wk_rate_per_day > 0.005 && usable_wk > 0.0 {
+        let eta_s = now + (usable_wk / wk_rate_per_day) * 86_400.0;
+        if eta_s < wr {
+            json!((eta_s * 1000.0).round() as i64)
+        } else {
+            Value::Null
+        }
+    } else {
+        Value::Null
+    };
+
+    Some(json!({
+        "safe_daily_budget": (safe_daily_budget * 10000.0).round() / 10000.0,
+        "weekly_rate_per_day": (wk_rate_per_day * 10000.0).round() / 10000.0,
+        "days_left": (days_left * 100.0).round() / 100.0,
+        "eta_weekly_lock_ms": eta_lock_ms,
+    }))
+}
+
+pub fn account_status_with_floor(ep_opt: Option<&Value>, usable_floor: f64) -> &'static str {
     let Some(ep) = ep_opt else {
         return "unknown";
     };
@@ -295,7 +412,7 @@ pub fn account_status(ep_opt: Option<&Value>) -> &'static str {
         return "week_locked";
     }
     let f = ep.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    if f <= EXHAUSTED_THRESHOLD + 1e-6 {
+    if f <= usable_floor + 1e-6 {
         "exhausted"
     } else if f < RECOMMEND_FLOOR {
         "low"
@@ -306,9 +423,20 @@ pub fn account_status(ep_opt: Option<&Value>) -> &'static str {
     }
 }
 
-pub fn dispatch_score(ep_opt: Option<&Value>, is_current: bool, now: f64) -> f64 {
+#[cfg(test)]
+pub fn account_status(ep_opt: Option<&Value>) -> &'static str {
+    account_status_with_floor(ep_opt, EXHAUSTED_THRESHOLD)
+}
+
+pub fn dispatch_score_detailed(
+    acct: &Value,
+    ep_opt: Option<&Value>,
+    is_current: bool,
+    now: f64,
+    prefer_expiring_weekly: bool,
+) -> (f64, String) {
     let Some(ep) = ep_opt else {
-        return -10000.0;
+        return (-10000.0, "暂无配额数据".into());
     };
     let week_locked = ep.get("is_weekly_out").and_then(|v| v.as_bool()).unwrap_or(false);
     let frac = ep.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -316,20 +444,72 @@ pub fn dispatch_score(ep_opt: Option<&Value>, is_current: bool, now: f64) -> f64
 
     if week_locked {
         let wait_h = if reset > now { (reset - now) / 3600.0 } else { 999.0 };
-        return -5000.0 - wait_h;
+        return (-5000.0 - wait_h, "周限锁定中".into());
     }
     if frac <= EXHAUSTED_THRESHOLD + 1e-6 {
         let wait_h = if reset > now { (reset - now) / 3600.0 } else { 99.0 };
-        return -1000.0 - wait_h;
+        return (-1000.0 - wait_h, "5h 冷却中".into());
     }
     let mut sc = frac * 100.0;
+    let mut reason = if frac >= 0.99 {
+        "满额待命".to_string()
+    } else if frac >= 0.50 {
+        "余量充足".to_string()
+    } else if frac >= RECOMMEND_FLOOR {
+        "中等余量".to_string()
+    } else {
+        "残余额度".to_string()
+    };
     if frac >= RECOMMEND_FLOOR {
         sc += 50.0;
+    } else if frac <= RESIDUAL_THRESHOLD {
+        sc -= 25.0;
     }
     if is_current {
         sc += 10.0;
     }
-    sc
+
+    // Factor in weekly quota safety cushion & expiring-soon weekly bonus
+    if let Some(wi) = acct.get("weekly_info") {
+        let wf = wi.get("fraction").and_then(|v| v.as_f64()).unwrap_or(1.0);
+        let wr = wi.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if wf > WEEKLY_LIMIT_FRACTION && wf < 0.15 {
+            sc -= 22.0;
+            reason = "1w 临近锁线".into();
+        }
+        if prefer_expiring_weekly && wf > 0.15 && wr > now {
+            let hours_to_wk = (wr - now) / 3600.0;
+            if hours_to_wk <= 48.0 {
+                let urgency = (48.0 - hours_to_wk) / 48.0;
+                sc += wf * urgency * 40.0;
+                if hours_to_wk <= 24.0 {
+                    reason = "临近周刷优先消耗".into();
+                }
+            }
+        }
+        if wi.get("estimated").and_then(|v| v.as_bool()).unwrap_or(false) {
+            sc -= 15.0;
+            reason = format!("{reason} (推算待校准)");
+        }
+    }
+    if acct
+        .get("global_reset_sync")
+        .and_then(|g| g.get("verified_live"))
+        .and_then(|v| v.as_bool())
+        == Some(false)
+    {
+        sc -= 12.0;
+        if !reason.contains("推算") {
+            reason = format!("{reason} (Reset推算)");
+        }
+    }
+    (sc, reason)
+}
+
+#[allow(dead_code)]
+#[cfg(test)]
+pub fn dispatch_score(ep_opt: Option<&Value>, is_current: bool, now: f64) -> f64 {
+    dispatch_score_detailed(&Value::Null, ep_opt, is_current, now, false).0
 }
 
 pub fn display_name_for(acct: &Value, email: &str) -> String {
@@ -353,20 +533,34 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
 
     let mut accounts = Vec::new();
     let mut ready_accounts = 0usize;
+    let mut residual_accounts = 0usize;
     let mut week_locked_accounts = 0usize;
     let mut reset_est_accounts = 0usize;
     let mut gemini_capacity = 0.0f64;
+
+    let cfg = st.get("config").unwrap_or(&Value::Null);
+    let usable_floor = cfg
+        .get("usable_floor")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(EXHAUSTED_THRESHOLD)
+        .clamp(EXHAUSTED_THRESHOLD, RESIDUAL_THRESHOLD);
+    let prefer_expiring_weekly = cfg
+        .get("dispatch_prefer_expiring_weekly")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
 
     let mut best_rec: Option<(f64, Value)> = None;
     let mut backup_rec: Option<(f64, Value)> = None;
     let mut next_reset_5h: Option<(f64, Value)> = None;
     let mut next_reset_wk: Option<(f64, Value)> = None;
+    let mut blackout_events: Vec<(f64, f64, bool)> = Vec::new(); // (deplete_at, reset_at, usable_now)
 
     for (email, acct) in raw_accounts {
         let is_cur = !current.is_empty() && current == *email;
         let ep_raw = effective_pool(acct, now);
-        let status = account_status(ep_raw.as_ref());
-        let score = dispatch_score(ep_raw.as_ref(), is_cur, now);
+        let status = account_status_with_floor(ep_raw.as_ref(), usable_floor);
+        let (score, rec_reason) =
+            dispatch_score_detailed(acct, ep_raw.as_ref(), is_cur, now, prefer_expiring_weekly);
 
         let ep_with_burn = ep_raw.map(|mut ep| {
             let burn = compute_burn(acct, Some(&ep), now);
@@ -374,14 +568,30 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
             ep
         });
 
+        let wk_burn = compute_weekly_burn(acct, now);
         let dname = display_name_for(acct, email);
         let first_seen = acct.get("first_seen").and_then(|v| v.as_f64()).unwrap_or(now);
         let last_seen = acct.get("last_seen").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let family_count = acct
-            .get("families")
-            .and_then(|v| v.as_object())
-            .map(|f| f.len())
-            .unwrap_or(0);
+        let fam_map = acct.get("families").and_then(|v| v.as_object());
+        let family_count = fam_map.map(|f| f.len()).unwrap_or(0);
+        let families_out: Map<String, Value> = fam_map
+            .map(|f| {
+                f.iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            json!({
+                                "fraction": v.get("fraction").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                                "reset_ms": ((v.get("reset").and_then(|x| x.as_f64()).unwrap_or(0.0)) * 1000.0).round() as i64,
+                                "window": v.get("window").and_then(|x| x.as_str()).unwrap_or("5h"),
+                            }),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let tp_pool = acct.get("third_party").cloned().filter(|v| !v.is_null());
 
         let wi = acct.get("weekly_info").map(|w| {
             let wf = w.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -406,6 +616,12 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
             }
         }
 
+        let health = json!({
+            "consecutive_errors": acct.get("consecutive_errors").and_then(|v| v.as_u64()).unwrap_or(0),
+            "suspended": acct.get("suspended").and_then(|v| v.as_bool()).unwrap_or(false),
+            "last_error": acct.get("last_error").and_then(|v| v.as_str()).unwrap_or(""),
+        });
+
         let item = json!({
             "email": email,
             "display_name": dname,
@@ -418,12 +634,17 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
             "first_seen_ms": (first_seen * 1000.0).round() as i64,
             "last_seen_ms": if last_seen > 0.0 { (last_seen * 1000.0).round() as i64 } else { 0 },
             "family_count": family_count,
+            "families": Value::Object(families_out),
             "status": status,
             "dispatch_score": (score * 100.0).round() / 100.0,
+            "dispatch_reason": rec_reason,
             "weekly_info": wi.unwrap_or(Value::Null),
+            "weekly_burn": wk_burn.unwrap_or(Value::Null),
             "global_reset_sync": grs.unwrap_or(Value::Null),
+            "health": health,
             "pools": {
-                "gemini": ep_with_burn.clone().unwrap_or(Value::Null)
+                "gemini": ep_with_burn.clone().unwrap_or(Value::Null),
+                "third_party": tp_pool.unwrap_or(Value::Null),
             }
         });
 
@@ -433,9 +654,15 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
             let rst = ep.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let rst_ms = ep.get("reset_ms").and_then(|v| v.as_i64()).unwrap_or(0);
             let win = ep.get("window").and_then(|v| v.as_str()).unwrap_or("5h");
+            let eta_ms = ep
+                .get("burn")
+                .and_then(|b| b.get("eta_deplete_ms"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
 
             if is_wl {
                 week_locked_accounts += 1;
+                blackout_events.push((now, rst, false));
                 if rst > now {
                     let cand = json!({
                         "email": email,
@@ -447,15 +674,24 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
                         next_reset_wk = Some((rst, cand));
                     }
                 }
-            } else if frac > EXHAUSTED_THRESHOLD + 1e-6 {
+            } else if frac > usable_floor + 1e-6 {
                 ready_accounts += 1;
+                if frac <= RESIDUAL_THRESHOLD {
+                    residual_accounts += 1;
+                }
                 gemini_capacity += frac;
+                if is_cur && eta_ms > 0 {
+                    blackout_events.push(((eta_ms as f64) / 1000.0, rst, true));
+                } else {
+                    blackout_events.push((f64::MAX, rst, true));
+                }
                 let mini = json!({
                     "email": email,
                     "display_name": dname,
                     "fraction": frac,
                     "status": status,
                     "is_current": is_cur,
+                    "reason": rec_reason,
                 });
                 if best_rec.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
                     best_rec = Some((score, mini.clone()));
@@ -468,19 +704,25 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
                 {
                     backup_rec = Some((score, mini));
                 }
-            } else if rst > now {
-                let cand = json!({
-                    "email": email,
-                    "display_name": dname,
-                    "reset_ms": rst_ms,
-                    "is_weekly": win == "weekly",
-                });
-                if win == "weekly" {
-                    if next_reset_wk.as_ref().map(|x| rst < x.0).unwrap_or(true) {
-                        next_reset_wk = Some((rst, cand));
+            } else {
+                if frac > EXHAUSTED_THRESHOLD + 1e-6 && frac <= usable_floor + 1e-6 {
+                    residual_accounts += 1;
+                }
+                blackout_events.push((now, rst, false));
+                if rst > now {
+                    let cand = json!({
+                        "email": email,
+                        "display_name": dname,
+                        "reset_ms": rst_ms,
+                        "is_weekly": win == "weekly",
+                    });
+                    if win == "weekly" {
+                        if next_reset_wk.as_ref().map(|x| rst < x.0).unwrap_or(true) {
+                            next_reset_wk = Some((rst, cand));
+                        }
+                    } else if next_reset_5h.as_ref().map(|x| rst < x.0).unwrap_or(true) {
+                        next_reset_5h = Some((rst, cand));
                     }
-                } else if next_reset_5h.as_ref().map(|x| rst < x.0).unwrap_or(true) {
-                    next_reset_5h = Some((rst, cand));
                 }
             }
         }
@@ -498,6 +740,77 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
     let next_reset = next_reset_5h.or(next_reset_wk).map(|x| x.1);
     let last_poll = st.get("last_poll").and_then(|v| v.as_f64()).unwrap_or(0.0);
 
+    // Detect imminent zero-availability blackout windows (when no account is ready & next reset > now)
+    let mut blackout_windows: Vec<Value> = Vec::new();
+    if ready_accounts == 0 {
+        if let Some(nr_ms) = next_reset
+            .as_ref()
+            .and_then(|nr| nr.get("reset_ms"))
+            .and_then(|v| v.as_i64())
+        {
+            let now_ms = (now * 1000.0).round() as i64;
+            if nr_ms > now_ms {
+                blackout_windows.push(json!({
+                    "start_ms": now_ms,
+                    "end_ms": nr_ms,
+                    "duration_sec": (nr_ms - now_ms) / 1000,
+                }));
+            }
+        }
+    }
+
+    // Build next-12h rotation planner sequence (current -> top backups -> earliest upcoming unlocks)
+    let mut rotation_plan: Vec<Value> = Vec::new();
+    let mut rot_candidates: Vec<(f64, i64, Value)> = account_list
+        .iter()
+        .filter_map(|a| {
+            let score = a.get("dispatch_score").and_then(|v| v.as_f64()).unwrap_or(-9999.0);
+            let status = a.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let em = a.get("email").and_then(|v| v.as_str()).unwrap_or("");
+            let dn = a.get("display_name").and_then(|v| v.as_str()).unwrap_or(em);
+            let gp = a.get("pools").and_then(|p| p.get("gemini"))?;
+            let f5 = gp.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let rst_ms = gp.get("reset_ms").and_then(|v| v.as_i64()).unwrap_or(0);
+            let is_cur = a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false);
+            let eta_ms = gp
+                .get("burn")
+                .and_then(|b| b.get("eta_deplete_ms"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let reason = a.get("dispatch_reason").and_then(|v| v.as_str()).unwrap_or("");
+            if status == "week_locked" {
+                let hrs = (rst_ms as f64 / 1000.0 - now) / 3600.0;
+                if !(0.0..=12.0).contains(&hrs) {
+                    return None;
+                }
+            }
+            Some((
+                if is_cur { 9999.0 } else { score },
+                rst_ms,
+                json!({
+                    "email": em,
+                    "display_name": dn,
+                    "is_current": is_cur,
+                    "fraction": f5,
+                    "status": status,
+                    "reset_ms": rst_ms,
+                    "eta_deplete_ms": if eta_ms > 0 { json!(eta_ms) } else { Value::Null },
+                    "reason": reason,
+                }),
+            ))
+        })
+        .collect();
+    rot_candidates.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    for (_, _, item) in rot_candidates.into_iter().take(4) {
+        rotation_plan.push(item);
+    }
+
+    let _ = blackout_events;
+
     json!({
         "connected": st.get("connected").and_then(|v| v.as_bool()).unwrap_or(false),
         "status_state": st.get("status_state").and_then(|v| v.as_str()).unwrap_or("offline"),
@@ -509,6 +822,8 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
         "fleet": {
             "total_accounts": total_accounts,
             "ready_accounts": ready_accounts,
+            "residual_accounts": residual_accounts,
+            "usable_floor": usable_floor,
             "week_locked_accounts": week_locked_accounts,
             "reset_est_accounts": reset_est_accounts,
             "gemini_capacity": (gemini_capacity * 100.0).round() / 100.0,
@@ -516,6 +831,8 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
             "recommended": best_rec.map(|x| x.1).unwrap_or(Value::Null),
             "recommended_backup": backup_rec.map(|x| x.1).unwrap_or(Value::Null),
             "next_reset": next_reset.unwrap_or(Value::Null),
+            "blackout_windows": blackout_windows,
+            "rotation_plan": rotation_plan,
         }
     })
 }
@@ -612,9 +929,21 @@ mod tests {
         let ep_valid = effective_pool(&acct_valid, now).unwrap();
         let burn_valid = compute_burn(&acct_valid, Some(&ep_valid), now).unwrap();
         let rate = burn_valid["rate_per_hour"].as_f64().unwrap();
-        assert!(rate > 0.5);
-        assert!(rate <= 0.95);
+        assert!(rate > 1.1 && rate <= BURN_MAX_RATE);
         assert!(!burn_valid["eta_deplete_ms"].is_null());
+
+        // Idle decay: if last observed drop was 30 min ago, burn rate must decay down instead of freezing
+        let acct_idle = json!({
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.50, "reset": reset_5h, "window": "5h", "updated": now}},
+            "history": [
+                {"ts": (now - 1800.0) as i64, "g": 0.80, "gr": reset_5h as i64, "gw": "5h"},
+                {"ts": (now - 900.0) as i64, "g": 0.50, "gr": reset_5h as i64, "gw": "5h"},
+            ],
+        });
+        let ep_idle = effective_pool(&acct_idle, now).unwrap();
+        let burn_idle = compute_burn(&acct_idle, Some(&ep_idle), now).unwrap();
+        assert!(burn_idle["rate_per_hour"].as_f64().unwrap() < 0.75);
+        assert!(burn_idle["idle_since_sec"].as_i64().unwrap() >= 890);
     }
 
     #[test]

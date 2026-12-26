@@ -699,9 +699,31 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   });
   assert(!rstPrivModal.includes("SecretAlpha") && !rstPrivModal.includes("locked_cur@example.com") && rstPrivModal.includes("账号 1"), "Privacy mode leaked identity inside Reset modal");
 
-  // Official agy_cli live probe card check
+  // Official agy_cli live probe card + multi-source health strip check
   const agyResetFixture = {
     ...resetResearchFixture,
+    official: {
+      ...resetResearchFixture.official,
+      median_interval_days: 7.0,
+      drop_likelihood_pct: null,
+      sources_summary: { ok: 3, total: 4, mode: "multi_source" },
+      sources: [
+        { id: "antigravity_resets", name: "antigravity-resets.com", ok: true, count: 20, latency_ms: 310, error: "" },
+        { id: "radarultra_releases", name: "RadarUltra Atom", ok: true, count: 2, latency_ms: 420, error: "" },
+        { id: "geminireset_app", name: "geminireset.app", ok: true, count: 20, latency_ms: 510, error: "" },
+        { id: "antigravityreset_online", name: "antigravityreset.online", ok: false, count: 0, latency_ms: 6000, error: "timeout" }
+      ],
+      latest: {
+        ...resetResearchFixture.official.latest,
+        sources: ["antigravity_resets", "radarultra_releases", "geminireset_app"],
+        preserves_weekly_clock: true
+      }
+    },
+    selected_reset: {
+      ...resetResearchFixture.selected_reset,
+      sources: ["antigravity_resets", "radarultra_releases", "geminireset_app"],
+      preserves_weekly_clock: true
+    },
     live_probe: {
       connected: true,
       source: "agy_cli",
@@ -709,6 +731,7 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
       realtime_5h: 0.58,
       realtime_wk: 0.60,
       realtime_reset_ms: overnightMs,
+      weekly_reset_ms: now + 3 * 86400000,
       claude_5h: 1.0,
       claude_wk: 1.0
     }
@@ -721,6 +744,55 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     agyProbeModal.includes("官方 CLI 实时额度") && agyProbeModal.includes("agy usage --json") && agyProbeModal.includes("Claude / GPT 配额"),
     "Official agy_cli probe UI cards missing"
   );
+  assert(
+    agyProbeModal.includes("rst-sources-row") && agyProbeModal.includes("多源 3/4") && agyProbeModal.includes("保留原周刷时间") && agyProbeModal.includes("3 源交叉确认") && agyProbeModal.includes("1w 刷新"),
+    "Multi-source health strip, weekly clock preserved chip, or weekly reset tooltip missing"
+  );
+
+  // v3.5.0 regression checks: last_error banner, persistent toast, 50% green tier, email-keyed actions, auto theme, Tomorrow +1 fix
+  assert(
+    builtCssHtml.indexOf('id="ag-toast"') > builtCssHtml.indexOf('id="modal-root"'),
+    "Persistent #ag-toast must live outside #app"
+  );
+  const htmlErrBanner = renderWithState("all", false, (s) => {
+    s.connected = false;
+    s.status_state = "logged_out";
+    s.error = "";
+    s.last_error = "登录态未同步：agy CLI 存在新版 v1.5.40";
+  });
+  assert(htmlErrBanner.includes("登录态未同步：agy CLI 存在新版 v1.5.40"), "Banner must read snap.last_error");
+  assert(htmlErrBanner.includes("btn-banner-agy-check") || htmlErrBanner.includes("btn-banner-agy-update"), "Banner action button missing");
+
+  const html50Green = renderWithState("all", false, (s) => {
+    s.accounts[2].weekly_info.fraction = 0.497;
+    s.accounts[2].pools.gemini.fraction = 0.497;
+    s.accounts[2].pools.gemini.raw_fraction = 0.497;
+  });
+  assert(
+    html50Green.includes('meter-pct ok') && !html50Green.includes('meter-pct warn" data-num-key="m5-'),
+    "0.497 displayed as 50% must be graded green (ok) instead of yellow (warn)"
+  );
+  assert(html50Green.includes('data-del-key="'), "Delete action must bind privacy-safe hashed email key");
+  assert(html50Green.includes('data-copy-key="'), "Copy email action missing");
+  assert(!html50Green.includes('data-del-idx="') && !html50Green.includes('data-pin-idx="'), "Volatile index action attributes must be gone");
+  assert(html50Green.includes('data-theme-set="auto"'), "Auto theme button missing");
+
+  // Tomorrow +1 double-count regression test: today 5h cooling account must NOT add a bogus +1 on tomorrow
+  const sameDaySoon = new Date(now);
+  sameDaySoon.setMinutes(sameDaySoon.getMinutes() + 15);
+  const htmlNoDupTomorrow = renderWithState("all", false, (s) => {
+    const endOfToday = new Date(now);
+    endOfToday.setHours(23, 55, 0, 0);
+    const t5 = Math.min(sameDaySoon.getTime(), endOfToday.getTime());
+    if (t5 > now + 60000) {
+      s.accounts[1].pools.gemini.reset_ms = t5;
+    }
+  });
+  if (sameDaySoon.getDate() === new Date(now).getDate()) {
+    const tomorrowIdx = htmlNoDupTomorrow.indexOf("明天");
+    const tomorrowChunk = tomorrowIdx >= 0 ? htmlNoDupTomorrow.slice(Math.max(0, tomorrowIdx - 200), tomorrowIdx) : "";
+    assert(!tomorrowChunk.includes('class="avail-delta ok">+1</span>'), "Today 5h recovery must not emit bogus +1 on tomorrow");
+  }
 
   console.log("UI_BUNDLE_TESTS_OK");
 })();

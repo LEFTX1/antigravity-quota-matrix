@@ -9,15 +9,20 @@ pub const POLL_FAIL_THRESHOLD: usize = 4;
 pub const RECOMMEND_FLOOR: f64 = 0.20;
 pub const WEEKLY_LIMIT_FRACTION: f64 = 0.05;
 pub const EXHAUSTED_THRESHOLD: f64 = 0.01;
+pub const RESIDUAL_THRESHOLD: f64 = 0.05;
 
+pub const BURN_SHORT_HORIZON_SEC: f64 = 300.0;
 pub const BURN_HORIZON_SEC: f64 = 1800.0;
 pub const BURN_MIN_SPAN_SEC: f64 = 180.0;
-pub const BURN_MAX_RATE: f64 = 0.95;
+pub const BURN_MAX_RATE: f64 = 4.0;
+pub const BURN_IDLE_DECAY_GRACE_SEC: f64 = 120.0;
 
 pub const SPAN_MERGE_GAP_SEC: i64 = 360;
 pub const SPAN_HEARTBEAT_SEC: i64 = 25;
 pub const ACTIVE_HEARTBEAT_SEC: f64 = 1800.0;
 pub const MAX_SPANS: usize = 4000;
+pub const MAX_CONV_ACCOUNTS: usize = 5000;
+pub const CONV_ACCOUNTS_TTL_SEC: i64 = 90 * 86_400;
 
 pub const STATE_VERSION: i64 = 7;
 pub const TOKEN_CACHE_VERSION: i64 = 2;
@@ -98,10 +103,11 @@ pub fn model_pricing_per_m(canon_id: &str, pricing_mode: &str) -> (f64, f64, f64
             (3.00, 0.30, 15.00)
         }
         "gemini-4-hydrogen" | "gemini-2.5-pro" => (1.25, 0.31, 10.00),
+        "gemini-4-helium" | "orchestrator-helium" | "gemini-3.8-pro" => (3.00, 0.30, 15.00),
         "gemini-4-neon" | "gemini-3.5-pro" | "gemini-3-pro" => (2.00, 0.20, 12.00),
         "orchestrator-neon" => (2.00, 0.20, 10.00),
         "gemini-4-carbon" | "orchestrator-carbon" => (2.00, 0.20, 12.00),
-        "gemini-3-flash" => (0.50, 0.05, 3.00),
+        "gemini-3-flash" | "gemini-4-flash" => (0.50, 0.05, 3.00),
         "gemini-4-argon"
         | "orchestrator-argon"
         | "gemini-3.8-flash"
@@ -115,6 +121,7 @@ pub fn default_config() -> Value {
     json!({
         "poll_interval": DEFAULT_STOP_COOLDOWN_SEC,
         "theme_mode": "auto",
+        "hud_resolved_theme": "auto",
         "sort_mode": "smart",
         "view_mode": "all",
         "privacy_mode": false,
@@ -126,16 +133,38 @@ pub fn default_config() -> Value {
         "timeline_granularity": "auto",
         "timeline_subtab": "curves",
         "timeline_show_theo": true,
+        "timeline_left_mode": "theo",
+        "timeline_right_mode": "theo",
+        "timeline_relay_style": "stack",
+        "timeline_theo_style": "seg",
+        "timeline_gap_zoom": true,
+        "cal_horizon": "7d",
+        "cal_event_filter": "all",
         "pricing_mode": "auto",
         "cache_ttl_sec": 3600,
+        "usable_floor": 0.01,
+        "dispatch_prefer_expiring_weekly": true,
         "hud_enabled": false,
         "hud_minimized": false,
         "hud_offset_right": 248,
         "hud_offset_top": 5,
         "hud_ctx_scale": "500k",
         "hud_side_follow": true,
+        "hud_compact_idle": true,
+        "hud_avoid_plugin_page": true,
         "hud_pill_items": ["q5", "q1", "ctx", "tps", "io"],
         "auto_update_agy_cli": true,
+        "auto_reset_check": true,
+        "notify_enabled": false,
+        "notify_low_5h": 0.15,
+        "notify_low_1w": 0.10,
+        "notify_on_recover": true,
+        "notify_quiet_start": 23,
+        "notify_quiet_end": 8,
+        "low_quota_guard": false,
+        "lang": "auto",
+        "account_groups": {},
+        "pinned_order": [],
         "proxy_url": ""
     })
 }

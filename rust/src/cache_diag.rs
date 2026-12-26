@@ -83,7 +83,57 @@ pub fn resolve_pricing_mode(cfg_mode: &str) -> (&'static str, &'static str) {
 
 pub fn resolve_pricing_rates(model_id: &str, eff_mode: &str) -> (f64, f64, f64) {
     let canon = canonical_model_id(model_id);
+    if let Some(ov) = lookup_pricing_override(&canon, eff_mode) {
+        return ov;
+    }
     model_pricing_per_m(&canon, eff_mode)
+}
+
+fn pricing_override_cache() -> &'static Mutex<Option<(PathBuf, u64, SystemTime, AHashMap<String, (f64, f64, f64)>)>> {
+    static C: OnceLock<Mutex<Option<(PathBuf, u64, SystemTime, AHashMap<String, (f64, f64, f64)>)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+fn lookup_pricing_override(canon: &str, eff_mode: &str) -> Option<(f64, f64, f64)> {
+    let p = crate::storage::get_data_dir().join("pricing_override.json");
+    let meta = fs::metadata(&p).ok()?;
+    let sz = meta.len();
+    let mt = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut map_opt = None;
+    if let Ok(g) = pricing_override_cache().lock() {
+        if let Some((ref cp, csz, cmt, ref cmap)) = *g {
+            if *cp == p && csz == sz && cmt == mt {
+                map_opt = Some(cmap.clone());
+            }
+        }
+    }
+    let map = match map_opt {
+        Some(m) => m,
+        None => {
+            let mut parsed = AHashMap::new();
+            if let Ok(raw) = fs::read_to_string(&p) {
+                if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) {
+                    for (k, v) in obj {
+                        if let Some(arr) = v.as_array() {
+                            if arr.len() >= 3 {
+                                if let (Some(a), Some(b), Some(c)) =
+                                    (arr[0].as_f64(), arr[1].as_f64(), arr[2].as_f64())
+                                {
+                                    parsed.insert(k.to_ascii_lowercase(), (a, b, c));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(mut g) = pricing_override_cache().lock() {
+                *g = Some((p, sz, mt, parsed.clone()));
+            }
+            parsed
+        }
+    };
+    let mode_key = format!("{canon}:{eff_mode}");
+    map.get(&mode_key).or_else(|| map.get(canon)).copied()
 }
 
 pub fn calc_step_usd_micros(
@@ -670,6 +720,7 @@ pub fn analyze_transcript_file(
     let mut prev_model = String::new();
     let mut recent_healthy_in: f64 = 0.0;
     let mut saw_checkpoint = false;
+    let mut saw_prefix_update = false;
 
     let mut bins: BTreeMap<i64, BinAccum> = BTreeMap::new();
     let mut days: BTreeMap<String, RollupAccum> = BTreeMap::new();
@@ -726,6 +777,12 @@ pub fn analyze_transcript_file(
                 .as_deref()
                 .or(obj.text.as_deref())
                 .unwrap_or("");
+            if content.contains("SKILL.md")
+                || content.contains("image(s):")
+                || content.contains(".user_uploaded")
+            {
+                saw_prefix_update = true;
+            }
             let cleaned = extract_user_request_text(content);
             if !cleaned.is_empty() {
                 if title_hint.is_empty() {
@@ -824,8 +881,9 @@ pub fn analyze_transcript_file(
             0
         };
 
-        let is_miss = waste_in >= 4000;
-        if waste_in >= 2000 {
+        let suppressed_prefix = saw_prefix_update && cause_idx == 3 && waste_in < 18_000;
+        let is_miss = waste_in >= 4000 && !suppressed_prefix;
+        if waste_in >= 2000 && !suppressed_prefix {
             anomalies.push(json!([
                 ts_i,
                 cause_idx,
@@ -922,6 +980,7 @@ pub fn analyze_transcript_file(
         prev_ts = Some(step_ts);
         prev_model = model;
         saw_checkpoint = false;
+        saw_prefix_update = false;
     }
 
     if summary.calls == 0 {

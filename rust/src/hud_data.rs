@@ -3,7 +3,7 @@ use crate::cache_diag::{
     calc_step_usd_micros, canonical_model_id, load_conversation_titles_cached,
     resolve_pricing_mode,
 };
-use crate::storage::{get_data_dir, load_state};
+use crate::storage::{get_data_dir, load_state_arc};
 use crate::token_log::transcript_roots;
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use serde::Deserialize;
@@ -13,12 +13,12 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WEEKLY_LIMIT_THRESHOLD: f64 = 0.05;
 
 #[allow(dead_code)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HudMiniAccount {
     pub name: String,
     pub is_current: bool,
@@ -31,7 +31,7 @@ pub struct HudMiniAccount {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HudQuota {
     pub connected: bool,
     pub status_state: String,
@@ -53,7 +53,7 @@ pub struct HudQuota {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HudConv {
     pub cid: String,
     pub title: String,
@@ -89,7 +89,7 @@ pub struct HudConv {
     pub recent_tps_series: Vec<(f64, i64)>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HudToday {
     pub conv_count: usize,
     pub sum_input: i64,
@@ -102,7 +102,7 @@ pub struct HudToday {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HudSnapshot {
     pub now_ms: i64,
     pub updated_hms: String,
@@ -113,6 +113,8 @@ pub struct HudSnapshot {
     pub offset_top: i32,
     pub ctx_scale: String,
     pub side_follow: bool,
+    pub compact_idle: bool,
+    pub avoid_plugin_page: bool,
     pub pill_items: Vec<String>,
     pub quota: HudQuota,
     pub conv: HudConv,
@@ -120,7 +122,7 @@ pub struct HudSnapshot {
     pub today: HudToday,
 }
 
-pub const HUD_PILL_ORDER: &[&str] = &["q5", "q1", "ctx", "tps", "io"];
+pub const HUD_PILL_ORDER: &[&str] = &["q5", "q1", "ctx", "tps", "io", "eta", "next"];
 
 pub fn sanitize_pill_items(raw: Option<&Value>) -> Vec<String> {
     let mut out = Vec::new();
@@ -132,9 +134,68 @@ pub fn sanitize_pill_items(raw: Option<&Value>) -> Vec<String> {
         }
     }
     if out.is_empty() {
-        out = HUD_PILL_ORDER.iter().map(|s| (*s).to_string()).collect();
+        out = vec!["q5", "q1", "ctx", "tps", "io"]
+            .into_iter()
+            .map(String::from)
+            .collect();
     }
     out
+}
+
+#[cfg(windows)]
+pub fn read_windows_apps_light_theme() -> Option<bool> {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            hKey: isize,
+            lpSubKey: *const u16,
+            ulOptions: u32,
+            samDesired: u32,
+            phkResult: *mut isize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            hKey: isize,
+            lpValueName: *const u16,
+            lpReserved: *mut u32,
+            lpType: *mut u32,
+            lpData: *mut u8,
+            lpcbData: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(hKey: isize) -> i32;
+    }
+    const HKEY_CURRENT_USER: isize = -0x7fff_ffff_isize;
+    const KEY_READ: u32 = 0x20019;
+    let to_w = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    unsafe {
+        let sub = to_w(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let mut hkey: isize = 0;
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let name = to_w("AppsUseLightTheme");
+        let mut val: u32 = 0;
+        let mut len: u32 = std::mem::size_of::<u32>() as u32;
+        let mut ty: u32 = 0;
+        let rc = RegQueryValueExW(
+            hkey,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            (&mut val as *mut u32).cast::<u8>(),
+            &mut len,
+        );
+        RegCloseKey(hkey);
+        if rc == 0 {
+            Some(val != 0)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_windows_apps_light_theme() -> Option<bool> {
+    None
 }
 
 impl HudSnapshot {
@@ -156,6 +217,26 @@ impl HudSnapshot {
             return true;
         }
         self.pill_items.iter().any(|k| k == key)
+    }
+
+    pub fn has_same_display_as(&self, other: &HudSnapshot, include_hms: bool) -> bool {
+        if include_hms && self.updated_hms != other.updated_hms {
+            return false;
+        }
+        self.theme_dark == other.theme_dark
+            && self.privacy_mode == other.privacy_mode
+            && self.minimized == other.minimized
+            && self.offset_right == other.offset_right
+            && self.offset_top == other.offset_top
+            && self.ctx_scale == other.ctx_scale
+            && self.side_follow == other.side_follow
+            && self.compact_idle == other.compact_idle
+            && self.avoid_plugin_page == other.avoid_plugin_page
+            && self.pill_items == other.pill_items
+            && self.quota == other.quota
+            && self.conv == other.conv
+            && self.sides == other.sides
+            && self.today == other.today
     }
 
     pub fn toggle_pill_item(&mut self, key: &str) -> bool {
@@ -564,11 +645,41 @@ fn parse_pbtxt_quoted_after(s: &str, key: &str) -> Vec<String> {
     results
 }
 
-fn parse_pbtxt_annotation_into(cid: &str, raw: &str, rel: &mut TrajRelations) {
+const ANN_RESCAN_TTL: Duration = Duration::from_secs(30);
+const COMPACT_SCAN_TTL: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Default)]
+struct ParsedAnnotation {
+    title: Option<String>,
+    view_ms: Option<i64>,
+    side_ids: Vec<String>,
+    side_titles: Vec<(String, String)>,
+}
+
+struct CachedAnnFile {
+    mtime: Option<SystemTime>,
+    size: u64,
+    cid: String,
+    parsed: ParsedAnnotation,
+}
+
+struct CachedAnnDir {
+    dir_mtime: Option<SystemTime>,
+    last_scan: Instant,
+    files: HashMap<PathBuf, CachedAnnFile>,
+}
+
+fn ann_cache() -> &'static Mutex<HashMap<PathBuf, CachedAnnDir>> {
+    static C: OnceLock<Mutex<HashMap<PathBuf, CachedAnnDir>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn parse_pbtxt_annotation_entry(raw: &str) -> ParsedAnnotation {
+    let mut out = ParsedAnnotation::default();
     if let Some(t) = parse_pbtxt_quoted_after(raw, "title:\"").into_iter().next() {
         let tc = clean_window_title(&t);
         if !tc.is_empty() {
-            rel.titles.entry(cid.to_string()).or_insert(tc);
+            out.title = Some(tc);
         }
     }
     if let Some(pos) = raw.find("last_user_view_time:{") {
@@ -580,7 +691,7 @@ fn parse_pbtxt_annotation_into(cid: &str, raw: &str, rel: &mut TrajRelations) {
                 .collect();
             if let Ok(sec) = digits.parse::<i64>() {
                 if sec > 0 {
-                    rel.view_ms.insert(cid.to_string(), sec * 1000);
+                    out.view_ms = Some(sec * 1000);
                 }
             }
         }
@@ -611,53 +722,162 @@ fn parse_pbtxt_annotation_into(cid: &str, raw: &str, rel: &mut TrajRelations) {
             }
             let tc = clean_window_title(&sval);
             if !tc.is_empty() {
-                rel.titles.insert(sid, tc);
+                out.side_titles.push((sid, tc));
             }
         }
     }
-    if !side_ids.is_empty() {
+    out.side_ids = side_ids;
+    out
+}
+
+fn merge_annotation_into(cid: &str, ann: &ParsedAnnotation, rel: &mut TrajRelations) {
+    if let Some(ref tc) = ann.title {
+        rel.titles.entry(cid.to_string()).or_insert_with(|| tc.clone());
+    }
+    if let Some(vms) = ann.view_ms {
+        rel.view_ms.insert(cid.to_string(), vms);
+    }
+    for (sid, tc) in &ann.side_titles {
+        rel.titles.insert(sid.clone(), tc.clone());
+    }
+    if !ann.side_ids.is_empty() {
         let entry = rel.parent_to_sides.entry(cid.to_string()).or_default();
-        for sid in side_ids {
+        for sid in &ann.side_ids {
             rel.is_side.insert(sid.clone());
             rel.side_to_parent.insert(sid.clone(), cid.to_string());
-            if !entry.iter().any(|x| x == &sid) {
-                entry.push(sid);
+            if !entry.iter().any(|x| x == sid) {
+                entry.push(sid.clone());
             }
         }
     }
 }
 
 /// Pure local-disk reader for `~/.gemini/antigravity/annotations/*.pbtxt` (zero private LS RPCs).
+/// Uses dir mtime + per-file `(mtime, size)` cache with a 15s safety re-stat so steady-state polls
+/// perform ~2 metadata checks instead of re-reading every `.pbtxt` file.
 fn load_local_annotation_relations(
     tx_map: &HashMap<String, (PathBuf, f64)>,
     now_ms: i64,
+    active_main_cid: Option<&str>,
 ) -> TrajRelations {
     let mut rel = TrajRelations::default();
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    for sub in ["antigravity", "antigravity-ide"] {
-        let ann_dir = home.join(".gemini").join(sub).join("annotations");
-        let Ok(rd) = fs::read_dir(&ann_dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("pbtxt") {
-                continue;
-            }
-            let Some(cid) = path.file_stem().and_then(|s| s.to_str()) else {
+
+    if let Ok(mut cache) = ann_cache().lock() {
+        for sub in ["antigravity", "antigravity-ide"] {
+            let ann_dir = home.join(".gemini").join(sub).join("annotations");
+            let dir_meta = fs::metadata(&ann_dir).ok();
+            let Some(dm) = dir_meta else {
+                cache.remove(&ann_dir);
                 continue;
             };
-            if cid.is_empty() {
-                continue;
+            let dir_mtime = dm.modified().ok();
+            let need_rescan = match cache.get(&ann_dir) {
+                Some(cd) => {
+                    cd.dir_mtime != dir_mtime || cd.last_scan.elapsed() >= ANN_RESCAN_TTL
+                }
+                None => true,
+            };
+
+            if need_rescan {
+                let mut next_files: HashMap<PathBuf, CachedAnnFile> = HashMap::new();
+                let prev_files = cache.remove(&ann_dir).map(|c| c.files).unwrap_or_default();
+                if let Ok(rd) = fs::read_dir(&ann_dir) {
+                    for entry in rd.flatten() {
+                        let path = entry.path();
+                        if path.extension().and_then(|e| e.to_str()) != Some("pbtxt") {
+                            continue;
+                        }
+                        let Some(cid) = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string())
+                        else {
+                            continue;
+                        };
+                        if cid.is_empty() {
+                            continue;
+                        }
+                        let Ok(meta) = entry.metadata().or_else(|_| fs::metadata(&path)) else {
+                            continue;
+                        };
+                        let mtime = meta.modified().ok();
+                        let size = meta.len();
+                        if let Some(prev) = prev_files.get(&path) {
+                            if prev.mtime == mtime && prev.size == size {
+                                next_files.insert(
+                                    path,
+                                    CachedAnnFile {
+                                        mtime,
+                                        size,
+                                        cid: prev.cid.clone(),
+                                        parsed: prev.parsed.clone(),
+                                    },
+                                );
+                                continue;
+                            }
+                        }
+                        if let Ok(raw) = fs::read_to_string(&path) {
+                            next_files.insert(
+                                path,
+                                CachedAnnFile {
+                                    mtime,
+                                    size,
+                                    cid,
+                                    parsed: parse_pbtxt_annotation_entry(&raw),
+                                },
+                            );
+                        }
+                    }
+                }
+                cache.insert(
+                    ann_dir.clone(),
+                    CachedAnnDir {
+                        dir_mtime,
+                        last_scan: Instant::now(),
+                        files: next_files,
+                    },
+                );
+            } else if let Some(mc) = active_main_cid.map(str::trim).filter(|s| !s.is_empty()) {
+                // NTFS does not always bump parent dir_mtime when an existing .pbtxt is edited in place;
+                // directly stat the active conversation's annotation file so new /btw side chats appear immediately.
+                let active_path = ann_dir.join(format!("{mc}.pbtxt"));
+                if let Ok(meta) = fs::metadata(&active_path) {
+                    let mtime = meta.modified().ok();
+                    let size = meta.len();
+                    if let Some(cd) = cache.get_mut(&ann_dir) {
+                        let unchanged = cd
+                            .files
+                            .get(&active_path)
+                            .is_some_and(|prev| prev.mtime == mtime && prev.size == size);
+                        if !unchanged {
+                            if let Ok(raw) = fs::read_to_string(&active_path) {
+                                cd.files.insert(
+                                    active_path,
+                                    CachedAnnFile {
+                                        mtime,
+                                        size,
+                                        cid: mc.to_string(),
+                                        parsed: parse_pbtxt_annotation_entry(&raw),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
             }
-            if let Ok(raw) = fs::read_to_string(&path) {
-                parse_pbtxt_annotation_into(cid, &raw, &mut rel);
+
+            if let Some(cd) = cache.get(&ann_dir) {
+                for f in cd.files.values() {
+                    merge_annotation_into(&f.cid, &f.parsed, &mut rel);
+                }
             }
         }
     }
+
     for (cid, (_p, mtime_sec)) in tx_map {
         let m_ms = (*mtime_sec * 1000.0) as i64;
         if m_ms > 0 {
@@ -909,9 +1129,90 @@ fn parse_transcript_conv(
     conv
 }
 
-fn scan_compact_transcripts() -> Vec<(String, PathBuf, f64)> {
+struct CompactScanCache {
+    last_full_scan: Instant,
+    dir_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
+    list: Vec<(String, PathBuf, f64)>,
+}
+
+fn compact_scan_cache() -> &'static Mutex<Option<CompactScanCache>> {
+    static C: OnceLock<Mutex<Option<CompactScanCache>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+fn stat_file_mtime_sec(path: &Path) -> Option<f64> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mt = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    Some(mt)
+}
+
+fn scan_compact_transcripts_with_hints(hint_cids: &[&str]) -> Vec<(String, PathBuf, f64)> {
+    let roots = transcript_roots();
+    let custom_env = std::env::var(crate::constants::TRANSCRIPT_ROOTS_ENV)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let dir_mtimes: Vec<(PathBuf, Option<SystemTime>)> = roots
+        .iter()
+        .map(|r| {
+            let brain = r.join("brain");
+            let mt = fs::metadata(&brain).ok().and_then(|m| m.modified().ok());
+            (brain, mt)
+        })
+        .collect();
+
+    if !custom_env {
+        if let Ok(mut guard) = compact_scan_cache().lock() {
+            if let Some(ref mut cached) = *guard {
+                if cached.dir_mtimes == dir_mtimes
+                    && cached.last_full_scan.elapsed() < COMPACT_SCAN_TTL
+                {
+                    let mut touched = false;
+                    // Refresh only top 8 most recent convs + UI-hinted active CIDs (~10 stats vs 2,200+)
+                    let top_n = cached.list.len().min(8);
+                    for i in 0..top_n {
+                        if let Some(mt) = stat_file_mtime_sec(&cached.list[i].1) {
+                            if (mt - cached.list[i].2).abs() > 1e-4 {
+                                cached.list[i].2 = mt;
+                                touched = true;
+                            }
+                        }
+                    }
+                    for &hc in hint_cids {
+                        if hc.is_empty() {
+                            continue;
+                        }
+                        if let Some(idx) = cached.list.iter().position(|(c, _, _)| c == hc) {
+                            if idx >= top_n {
+                                if let Some(mt) = stat_file_mtime_sec(&cached.list[idx].1) {
+                                    if (mt - cached.list[idx].2).abs() > 1e-4 {
+                                        cached.list[idx].2 = mt;
+                                        touched = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if touched {
+                        cached
+                            .list
+                            .sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+                    }
+                    return cached.list.clone();
+                }
+            }
+        }
+    }
+
     let mut best: HashMap<String, (PathBuf, f64)> = HashMap::new();
-    for root in transcript_roots() {
+    for root in roots {
         let brain = root.join("brain");
         let Ok(rd) = fs::read_dir(&brain) else {
             continue;
@@ -924,19 +1225,13 @@ fn scan_compact_transcripts() -> Vec<(String, PathBuf, f64)> {
             let logs = entry.path().join(".system_generated").join("logs");
             let compact = logs.join("transcript.jsonl");
             let full = logs.join("transcript_full.jsonl");
-            let path = if compact.is_file() {
-                compact
-            } else if full.is_file() {
-                full
+            let (path, mtime) = if let Some(mt) = stat_file_mtime_sec(&compact) {
+                (compact, mt)
+            } else if let Some(mt) = stat_file_mtime_sec(&full) {
+                (full, mt)
             } else {
                 continue;
             };
-            let mtime = fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs_f64())
-                .unwrap_or(0.0);
             best.entry(cid)
                 .and_modify(|cur| {
                     if mtime > cur.1 {
@@ -951,6 +1246,16 @@ fn scan_compact_transcripts() -> Vec<(String, PathBuf, f64)> {
         .map(|(cid, (p, m))| (cid, p, m))
         .collect();
     out.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+
+    if !custom_env {
+        if let Ok(mut guard) = compact_scan_cache().lock() {
+            *guard = Some(CompactScanCache {
+                last_full_scan: Instant::now(),
+                dir_mtimes,
+                list: out.clone(),
+            });
+        }
+    }
     out
 }
 
@@ -965,7 +1270,7 @@ pub fn collect_hud_snapshot_with_uia(
     ui_side_cid: Option<&str>,
     ui_side_title: Option<&str>,
 ) -> HudSnapshot {
-    let st = load_state();
+    let st = load_state_arc();
     let snap = get_snapshot(&st, None);
     let now_dt = Local::now();
     let now_ms = now_dt.timestamp_millis();
@@ -974,8 +1279,28 @@ pub fn collect_hud_snapshot_with_uia(
     let theme_mode = cfg
         .and_then(|c| c.get("theme_mode"))
         .and_then(|v| v.as_str())
-        .unwrap_or("dark");
-    let theme_dark = theme_mode != "light";
+        .unwrap_or("auto");
+    let hud_resolved = cfg
+        .and_then(|c| c.get("hud_resolved_theme"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("auto");
+    let theme_dark = match theme_mode {
+        "light" => false,
+        "dark" => true,
+        _ => match hud_resolved {
+            "light" => false,
+            "dark" => true,
+            _ => !read_windows_apps_light_theme().unwrap_or(false),
+        },
+    };
+    let compact_idle = cfg
+        .and_then(|c| c.get("hud_compact_idle"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let avoid_plugin_page = cfg
+        .and_then(|c| c.get("hud_avoid_plugin_page"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let privacy_mode = cfg
         .and_then(|c| c.get("privacy_mode"))
         .and_then(|v| v.as_bool())
@@ -1055,6 +1380,20 @@ pub fn collect_hud_snapshot_with_uia(
         .get("has_update")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let dynamic_pool_tags: Vec<String> = raw_accounts
+        .iter()
+        .find(|a| a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false))
+        .or_else(|| raw_accounts.first())
+        .and_then(|a| a.get("families"))
+        .and_then(|f| f.as_object())
+        .map(|m| {
+            let mut ks: Vec<String> = m.keys().cloned().collect();
+            ks.sort();
+            ks.truncate(6);
+            ks
+        })
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec!["Gemini".into()]);
     let mut quota = HudQuota {
         connected: snap
             .get("connected")
@@ -1070,12 +1409,7 @@ pub fn collect_hud_snapshot_with_uia(
             .and_then(|f| f.get("total_accounts"))
             .and_then(|v| v.as_u64())
             .unwrap_or(raw_accounts.len() as u64) as usize,
-        pool_tags: vec![
-            "Gemini 4 Neon".into(),
-            "Gemini 4 Carbon".into(),
-            "Gemini 4 Hydrogen".into(),
-            "Gemini 4 Argon".into(),
-        ],
+        pool_tags: dynamic_pool_tags,
         ..Default::default()
     };
 
@@ -1146,7 +1480,7 @@ pub fn collect_hud_snapshot_with_uia(
     }
 
     // Populate compact backup/fleet account list
-    let mut minis: Vec<HudMiniAccount> = raw_accounts
+    let mut mini_pairs: Vec<(bool, bool, HudMiniAccount)> = raw_accounts
         .iter()
         .map(|a| {
             let gem = a.get("pools").and_then(|p| p.get("gemini"));
@@ -1170,40 +1504,73 @@ pub fn collect_hud_snapshot_with_uia(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
             let usable = !wk_locked && f5.unwrap_or(0.0) > 0.01;
-            HudMiniAccount {
-                name: pub_name(a),
-                is_current: a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false),
-                usable,
-                week_locked: wk_locked,
-                frac_5h: f5,
-                frac_1w: f1,
-                reset_5h_ms: r5,
-                reset_1w_ms: r1,
-            }
+            let pinned = a.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_cur = a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false);
+            (
+                is_cur,
+                pinned,
+                HudMiniAccount {
+                    name: pub_name(a),
+                    is_current: is_cur,
+                    usable,
+                    week_locked: wk_locked,
+                    frac_5h: f5,
+                    frac_1w: f1,
+                    reset_5h_ms: r5,
+                    reset_1w_ms: r1,
+                },
+            )
         })
         .collect();
-    minis.sort_by(|a, b| {
-        b.usable
-            .cmp(&a.usable)
-            .then_with(|| a.week_locked.cmp(&b.week_locked))
-            .then_with(|| {
-                b.frac_1w
+    let sort_mode = cfg
+        .and_then(|c| c.get("sort_mode"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("smart");
+    mini_pairs.sort_by(|(ca, pa, a), (cb, pb, b)| {
+        cb.cmp(ca)
+            .then_with(|| pb.cmp(pa))
+            .then_with(|| match sort_mode {
+                "quota" => b
+                    .frac_5h
                     .unwrap_or(-1.0)
-                    .partial_cmp(&a.frac_1w.unwrap_or(-1.0))
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .partial_cmp(&a.frac_5h.unwrap_or(-1.0))
+                    .unwrap_or(std::cmp::Ordering::Equal),
+                "reset" => {
+                    let ra = if a.week_locked { a.reset_1w_ms } else { a.reset_5h_ms.max(a.reset_1w_ms) };
+                    let rb = if b.week_locked { b.reset_1w_ms } else { b.reset_5h_ms.max(b.reset_1w_ms) };
+                    ra.cmp(&rb)
+                }
+                _ => b
+                    .usable
+                    .cmp(&a.usable)
+                    .then_with(|| a.week_locked.cmp(&b.week_locked))
+                    .then_with(|| {
+                        b.frac_1w
+                            .unwrap_or(-1.0)
+                            .partial_cmp(&a.frac_1w.unwrap_or(-1.0))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }),
             })
             .then_with(|| a.reset_1w_ms.cmp(&b.reset_1w_ms))
     });
+    let minis: Vec<HudMiniAccount> = mini_pairs.into_iter().map(|(_, _, m)| m).collect();
     quota.other_accounts = minis;
 
     // Resolve active main conversation + linked /btw side conversations + today's fleet totals
-    let transcripts = scan_compact_transcripts();
+    let mut hints: Vec<&str> = Vec::with_capacity(2);
+    if let Some(mc) = ui_main_cid {
+        hints.push(mc);
+    }
+    if let Some(sc) = ui_side_cid {
+        hints.push(sc);
+    }
+    let transcripts = scan_compact_transcripts_with_hints(&hints);
     let tx_map: HashMap<String, (PathBuf, f64)> = transcripts
         .iter()
         .map(|(cid, p, m)| (cid.clone(), (p.clone(), *m)))
         .collect();
     let (_sig, db_titles) = load_conversation_titles_cached();
-    let rel = load_local_annotation_relations(&tx_map, now_ms);
+    let rel = load_local_annotation_relations(&tx_map, now_ms, ui_main_cid);
     let lookup_title = |cid: &str| -> String {
         if let Some(t) = rel.titles.get(cid) {
             if !t.is_empty() {
@@ -1422,7 +1789,9 @@ pub fn collect_hud_snapshot_with_uia(
             .then_with(|| b.last_activity_ms.cmp(&a.last_activity_ms))
     });
 
-    // Today aggregate across conversations modified since local midnight
+    // Accurate per-day Today aggregate using cache_diag day rollups (no 48-conv cap, no multi-day bleed,
+    // and exact per-step multi-model pricing).
+    let today_key = now_dt.format("%Y-%m-%d").to_string();
     let midnight_ts = Local
         .with_ymd_and_hms(
             now_dt.year(),
@@ -1437,28 +1806,48 @@ pub fn collect_hud_snapshot_with_uia(
         .unwrap_or(0.0);
 
     let mut today = HudToday::default();
-    for (cid, path, mtime) in transcripts.iter().take(48) {
-        if *mtime < midnight_ts {
-            break;
-        }
-        let c = parse_transcript_conv(cid, path, "", eff_mode);
-        if c.sum_total > 0 {
-            today.conv_count += 1;
-            today.sum_input += c.sum_input;
-            today.sum_cache_read += c.sum_cache_read;
-            today.sum_output += c.sum_output;
-            today.sum_total += c.sum_total;
-            today.est_usd += c.est_usd;
-            // Approximate cache savings (~75% discount on cache_read vs fresh input)
-            let full_in_micros = calc_step_usd_micros(
-                &c.model_raw,
-                c.sum_input + c.sum_cache_read,
-                0,
-                c.sum_output,
-                eff_mode,
-            );
-            let full_usd = (full_in_micros as f64) / 1_000_000.0;
-            today.saved_usd += (full_usd - c.est_usd).max(0.0);
+    let diag = crate::token_log::load_token_diagnostics(&st);
+    if let Some(convs) = diag.get("conversations").and_then(|v| v.as_object()) {
+        for rec in convs.values() {
+            let last_ts = rec.get("last_ts").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if last_ts < midnight_ts {
+                continue;
+            }
+            if let Some(d_obj) = rec.get("days").and_then(|d| d.get(&today_key)) {
+                let d_in = d_obj.get("in").and_then(|v| v.as_i64()).unwrap_or(0);
+                let d_ca = d_obj.get("ca").and_then(|v| v.as_i64()).unwrap_or(0);
+                let d_out = d_obj.get("out").and_then(|v| v.as_i64()).unwrap_or(0);
+                let d_tot = d_in + d_ca + d_out;
+                if d_tot <= 0 {
+                    continue;
+                }
+                let act_usd = (d_obj.get("act_usd_m").and_then(|v| v.as_i64()).unwrap_or(0) as f64) / 1_000_000.0;
+                // Compute accurate no-cache baseline per model inside today's rollup
+                let mut full_usd = act_usd;
+                if let Some(models) = d_obj.get("models").and_then(|v| v.as_object()) {
+                    let mut sum_full = 0i64;
+                    for (mid, arr_v) in models {
+                        if let Some(arr) = arr_v.as_array() {
+                            if arr.len() >= 4 {
+                                let m_in = arr[1].as_i64().unwrap_or(0);
+                                let m_ca = arr[2].as_i64().unwrap_or(0);
+                                let m_out = arr[3].as_i64().unwrap_or(0);
+                                sum_full += calc_step_usd_micros(mid, m_in + m_ca, 0, m_out, eff_mode);
+                            }
+                        }
+                    }
+                    if sum_full > 0 {
+                        full_usd = (sum_full as f64) / 1_000_000.0;
+                    }
+                }
+                today.conv_count += 1;
+                today.sum_input += d_in;
+                today.sum_cache_read += d_ca;
+                today.sum_output += d_out;
+                today.sum_total += d_tot;
+                today.est_usd += act_usd;
+                today.saved_usd += (full_usd - act_usd).max(0.0);
+            }
         }
     }
     let tp = today.sum_input + today.sum_cache_read;
@@ -1478,6 +1867,8 @@ pub fn collect_hud_snapshot_with_uia(
         offset_top,
         ctx_scale,
         side_follow,
+        compact_idle,
+        avoid_plugin_page,
         pill_items,
         quota,
         conv,
@@ -1562,7 +1953,12 @@ pub fn build_sample_hud_snapshot(theme_dark: bool) -> HudSnapshot {
         offset_top: 5,
         ctx_scale: "500k".into(),
         side_follow: true,
-        pill_items: HUD_PILL_ORDER.iter().map(|s| (*s).to_string()).collect(),
+        compact_idle: true,
+        avoid_plugin_page: true,
+        pill_items: vec!["q5", "q1", "ctx", "tps", "io"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
         quota: HudQuota {
             connected: true,
             status_state: "connected".into(),
@@ -2049,5 +2445,29 @@ mod tests {
 
         std::env::remove_var(crate::constants::DATA_DIR_ENV);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_display_eq_and_pbtxt_entry_cache_parser() {
+        let mut s1 = build_sample_hud_snapshot(true);
+        let mut s2 = s1.clone();
+        s2.now_ms += 2_000;
+        s2.updated_hms = "23:59:59".into();
+        assert!(s1.has_same_display_as(&s2, false));
+        assert!(!s1.has_same_display_as(&s2, true));
+        s1.offset_right += 1;
+        assert!(!s1.has_same_display_as(&s2, false));
+
+        let raw = r#"title:"Main Chat" last_user_view_time:{seconds:1700000123} side_question_cascade_ids:"side-1" side_question_titles:{key:"side-1" value:"Side Chat"}"#;
+        let parsed = parse_pbtxt_annotation_entry(raw);
+        let mut rel = TrajRelations::default();
+        merge_annotation_into("main-1", &parsed, &mut rel);
+        assert_eq!(rel.titles.get("main-1").map(String::as_str), Some("Main Chat"));
+        assert_eq!(rel.titles.get("side-1").map(String::as_str), Some("Side Chat"));
+        assert_eq!(rel.view_ms.get("main-1").copied(), Some(1_700_000_123_000));
+        assert_eq!(
+            rel.side_to_parent.get("side-1").map(String::as_str),
+            Some("main-1")
+        );
     }
 }

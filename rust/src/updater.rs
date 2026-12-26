@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use url::Url;
 use zip::ZipArchive;
 
@@ -476,6 +476,31 @@ fn agy_install_commands() -> Value {
     })
 }
 
+fn agy_update_json_cache() -> &'static Mutex<Option<(PathBuf, u64, SystemTime, Value)>> {
+    static C: OnceLock<Mutex<Option<(PathBuf, u64, SystemTime, Value)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+fn load_agy_update_cache_cached() -> Option<Value> {
+    let cp = agy_update_cache_path();
+    let meta = fs::metadata(&cp).ok()?;
+    let sz = meta.len();
+    let mt = meta.modified().ok()?;
+    if let Ok(g) = agy_update_json_cache().lock() {
+        if let Some((ref p, csz, cmt, ref v)) = *g {
+            if *p == cp && csz == sz && cmt == mt {
+                return Some(v.clone());
+            }
+        }
+    }
+    let raw = fs::read_to_string(&cp).ok()?;
+    let v = serde_json::from_str::<Value>(&raw).ok()?;
+    if let Ok(mut g) = agy_update_json_cache().lock() {
+        *g = Some((cp, sz, mt, v.clone()));
+    }
+    Some(v)
+}
+
 /// Fast, zero-network summary of cached `agy` CLI update state for embedding in snapshots & HUD.
 pub fn read_cached_agy_cli_summary() -> Value {
     let (bin_opt, local_ver) = detect_local_agy_version();
@@ -490,29 +515,27 @@ pub fn read_cached_agy_cli_summary() -> Value {
     let mut ok = installed;
     let mut err_msg = String::new();
 
-    if let Ok(raw) = fs::read_to_string(agy_update_cache_path()) {
-        if let Ok(cached) = serde_json::from_str::<Value>(&raw) {
-            if let Some(lv) = cached.get("latest_version").and_then(|v| v.as_str()) {
-                if !lv.trim().is_empty() {
-                    latest_ver = lv.trim().to_string();
-                }
+    if let Some(cached) = load_agy_update_cache_cached() {
+        if let Some(lv) = cached.get("latest_version").and_then(|v| v.as_str()) {
+            if !lv.trim().is_empty() {
+                latest_ver = lv.trim().to_string();
             }
-            checked_at_ms = cached
-                .get("checked_at_ms")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            if let Some(pr) = cached.get("proxy_route").and_then(|v| v.as_str()) {
-                if !pr.trim().is_empty() {
-                    proxy_route = pr.trim().to_string();
-                }
-            }
-            ok = cached.get("ok").and_then(|v| v.as_bool()).unwrap_or(ok);
-            err_msg = cached
-                .get("error")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
         }
+        checked_at_ms = cached
+            .get("checked_at_ms")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        if let Some(pr) = cached.get("proxy_route").and_then(|v| v.as_str()) {
+            if !pr.trim().is_empty() {
+                proxy_route = pr.trim().to_string();
+            }
+        }
+        ok = cached.get("ok").and_then(|v| v.as_bool()).unwrap_or(ok);
+        err_msg = cached
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
     }
     let has_update = !installed
         || (!latest_ver.is_empty()
@@ -677,10 +700,12 @@ where
         String::new()
     };
 
+    let path_conflicts = crate::agy_client::detect_agy_path_conflicts();
     let out = json!({
         "ok": true,
         "installed": installed,
         "bin_path": bin_path,
+        "path_conflicts": path_conflicts,
         "platform": platform,
         "current_version": current_ver,
         "latest_version": latest_ver,
@@ -974,9 +999,7 @@ fn install_commands(repo_slug: &str) -> Value {
     })
 }
 
-/// Intentionally does not invoke private internal Language Server RPCs.
-/// Users reload the plugin in Antigravity Customizations or restart the client.
-pub fn trigger_mcp_server_refresh(_server_name: &str) -> bool {
+fn notify_manual_reload_required(_server_name: &str) -> bool {
     false
 }
 
@@ -1198,7 +1221,54 @@ fn atomic_copy_file(src: &Path, dst: &Path) -> Result<(), String> {
     })
 }
 
-fn sync_dir_tree(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
+fn backup_and_copy_file(
+    src: &Path,
+    dst: &Path,
+    backup_root: &Path,
+    plugin_root_dir: &Path,
+    touched: &mut Vec<(PathBuf, Option<PathBuf>)>,
+) -> Result<(), String> {
+    let bak_opt = if dst.is_file() {
+        let rel = dst.strip_prefix(plugin_root_dir).unwrap_or(dst);
+        let bak_path = backup_root.join(rel);
+        if let Some(par) = bak_path.parent() {
+            fs::create_dir_all(par).map_err(|e| format!("mkdir backup: {e}"))?;
+        }
+        fs::copy(dst, &bak_path).map_err(|e| format!("backup {}: {e}", dst.display()))?;
+        Some(bak_path)
+    } else {
+        None
+    };
+    if let Err(e) = atomic_copy_file(src, dst) {
+        if let Some(bp) = bak_opt {
+            let _ = atomic_copy_file(&bp, dst);
+        }
+        return Err(e);
+    }
+    touched.push((dst.to_path_buf(), bak_opt));
+    Ok(())
+}
+
+fn rollback_touched(touched: &[(PathBuf, Option<PathBuf>)]) {
+    for (dst, bak_opt) in touched.iter().rev() {
+        match bak_opt {
+            Some(bp) => {
+                let _ = atomic_copy_file(bp, dst);
+            }
+            None => {
+                let _ = fs::remove_file(dst);
+            }
+        }
+    }
+}
+
+fn sync_dir_tree_tx(
+    src_dir: &Path,
+    dst_dir: &Path,
+    backup_root: &Path,
+    plugin_root_dir: &Path,
+    touched: &mut Vec<(PathBuf, Option<PathBuf>)>,
+) -> Result<(), String> {
     if !src_dir.is_dir() {
         return Ok(());
     }
@@ -1214,9 +1284,9 @@ fn sync_dir_tree(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
         let s_p = entry.path();
         let d_p = dst_dir.join(&name);
         if s_p.is_dir() {
-            sync_dir_tree(&s_p, &d_p)?;
+            sync_dir_tree_tx(&s_p, &d_p, backup_root, plugin_root_dir, touched)?;
         } else if s_p.is_file() {
-            atomic_copy_file(&s_p, &d_p)?;
+            backup_and_copy_file(&s_p, &d_p, backup_root, plugin_root_dir, touched)?;
         }
     }
     if let Ok(rd) = fs::read_dir(dst_dir) {
@@ -1239,6 +1309,17 @@ fn sync_dir_tree(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_optional_sha512_sidecar(zip_path: &Path, expected_hex: Option<&str>) -> Result<&'static str, String> {
+    let Some(exp) = expected_hex.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok("unverified_zip");
+    };
+    let actual = sha512_hex_file(zip_path)?;
+    if !actual.eq_ignore_ascii_case(exp) {
+        return Err(format!("更新包 SHA-512 校验不匹配（期望 {exp}，实际 {actual}）"));
+    }
+    Ok("verified_sha512")
+}
+
 pub fn apply_plugin_update_with<D, R>(
     plugin_root_override: Option<&Path>,
     auto_refresh: bool,
@@ -1256,15 +1337,16 @@ where
     let prev_ver = manifest
         .get("version")
         .and_then(|v| v.as_str())
-        .unwrap_or("3.2.0")
+        .unwrap_or("3.4.0")
         .to_string();
     let repo_slug = repo_slug_from_manifest(&manifest);
     let repo_url = format!("https://github.com/{repo_slug}");
     let cmds = install_commands(&repo_slug);
 
     let stage_dir = env::temp_dir().join(format!("qm_upd_stage_{}", std::process::id()));
+    let backup_dir = stage_dir.join("rollback_bak");
     let _ = fs::remove_dir_all(&stage_dir);
-    if fs::create_dir_all(&stage_dir).is_err() {
+    if fs::create_dir_all(&backup_dir).is_err() {
         return json!({"ok": false, "error": "创建临时更新目录失败", "commands": cmds});
     }
     let zip_path = stage_dir.join("repo.zip");
@@ -1273,6 +1355,13 @@ where
         let _ = fs::remove_dir_all(&stage_dir);
         return json!({"ok": false, "error": format!("下载更新包失败: {e}"), "commands": cmds});
     }
+    let integrity = match verify_optional_sha512_sidecar(&zip_path, None) {
+        Ok(tag) => tag,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return json!({"ok": false, "error": e, "commands": cmds});
+        }
+    };
 
     let extract_dir = stage_dir.join("extracted");
     let src_root = match safe_extract_zip(&zip_path, &extract_dir) {
@@ -1283,23 +1372,41 @@ where
         }
     };
 
+    // Stop running Floating HUD before replacing binary on live installs, then restart after swap
+    let restart_hud = plugin_root_override.is_none() && crate::hud_ctl::is_hud_running();
+    if restart_hud {
+        let _ = crate::hud_ctl::stop_hud(false);
+    }
+
+    let mut touched: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     for fname in MANAGED_FILES {
         let sp = src_root.join(fname);
         if sp.is_file() {
-            if let Err(e) = atomic_copy_file(&sp, &root.join(fname)) {
+            if let Err(e) = backup_and_copy_file(&sp, &root.join(fname), &backup_dir, &root, &mut touched) {
+                rollback_touched(&touched);
+                if restart_hud {
+                    let _ = crate::hud_ctl::start_hud(false);
+                }
                 let _ = fs::remove_dir_all(&stage_dir);
-                return json!({"ok": false, "error": e, "commands": cmds});
+                return json!({"ok": false, "error": format!("更新失败并已自动回滚：{e}"), "rolled_back": true, "commands": cmds});
             }
         }
     }
     for dname in MANAGED_DIRS {
         let sd = src_root.join(dname);
         if sd.is_dir() {
-            if let Err(e) = sync_dir_tree(&sd, &root.join(dname)) {
+            if let Err(e) = sync_dir_tree_tx(&sd, &root.join(dname), &backup_dir, &root, &mut touched) {
+                rollback_touched(&touched);
+                if restart_hud {
+                    let _ = crate::hud_ctl::start_hud(false);
+                }
                 let _ = fs::remove_dir_all(&stage_dir);
-                return json!({"ok": false, "error": e, "commands": cmds});
+                return json!({"ok": false, "error": format!("更新失败并已自动回滚：{e}"), "rolled_back": true, "commands": cmds});
             }
         }
+    }
+    if restart_hud {
+        let _ = crate::hud_ctl::start_hud(false);
     }
 
     let new_manifest = read_local_manifest(&root);
@@ -1370,6 +1477,8 @@ where
         "repo_url": repo_url,
         "release_url": format!("{repo_url}/releases"),
         "release_notes": notes,
+        "integrity": integrity,
+        "hud_restarted": restart_hud,
         "commands": cmds,
         "message": msg,
         "error": "",
@@ -1377,7 +1486,7 @@ where
 }
 
 pub fn apply_plugin_update() -> Value {
-    apply_plugin_update_with(None, true, default_download_file, trigger_mcp_server_refresh)
+    apply_plugin_update_with(None, true, default_download_file, notify_manual_reload_required)
 }
 
 #[cfg(test)]
