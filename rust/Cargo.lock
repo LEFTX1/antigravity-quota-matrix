@@ -520,7 +520,7 @@ dependencies = [
 
 [[package]]
 name = "quota-matrix"
-version = "3.5.1"
+version = "3.5.2"
 dependencies = [
  "ahash",
  "chrono",

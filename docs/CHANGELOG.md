@@ -2,6 +2,15 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.5.2] - 2026-12-27
+
+### Fixed & Improved
+- **修复一键安装/更新 `agy` CLI 超时并支持断点续传与实时进度展示**（[#1](https://github.com/LEFTX1/antigravity-quota-matrix/pull/1)，感谢 `@zh1297846353-byte`）：
+  - 下载引擎（`proxy.rs`）为大文件下载新增独立空闲读/写超时策略（15s 连接 / 30s 读 / 15s 写），解除原 `ureq` 180s 总耗时硬上限，解决 ~335 MB Windows `agy.exe` 慢网必超时问题。
+  - 更新器（`updater.rs`）升级为 64 KiB 流式分块下载 + HTTP `Range`（`206`/`416`）断点续传（最多 6 次重试，按 SHA-512 缓存于 `%TEMP%\qm_agy_upd_cache`，续传校验失败自动回退从 0 重下）。
+  - MCP 服务端（`mcp_stdio.rs`）为 `apply_agy_cli_update` 新增向后兼容的 `background` / `status_only` 异步进度模式与并发去重，彻底规避 MCP 前端 60s `callServerTool` 超时。
+  - 前端面板与更新弹窗（`ui/app.js` / `ui/styles.css`）支持 `650ms` 进度轮询（实时展示已下 MB / 下载速度 / 百分比进度条），并将失败诊断与「代理与详情」入口直接外显在主横幅，不再静默吞错。
+
 ## [3.5.1] - 2026-12-26
 
 ### Performance & Architecture
