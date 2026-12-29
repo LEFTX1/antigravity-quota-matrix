@@ -1,6 +1,7 @@
+pub use crate::agy_client::unified_session_mtime_epoch;
 use crate::agy_client::{
-    check_agy_login_status, fetch_agy_status_with_known_login, is_inside_agy_probe, AgyError,
-    LoginInfo,
+    check_agy_login_status, fetch_agy_status_with_known_login, is_inside_agy_probe,
+    safe_fallback_email_for_state, AgyError, LoginInfo, EMAIL_LOOKUP_TIMEOUT_ERR,
 };
 use crate::analytics::{
     effective_pool, get_snapshot, record_active_span, record_conv_account_span, record_history,
@@ -16,36 +17,16 @@ use crate::storage::{load_state, log_msg, now_epoch, save_state, send_hook_wakeu
 use crate::updater::{apply_agy_cli_update, check_agy_cli_update};
 use serde_json::{json, Map, Value};
 use std::env;
-use std::fs;
 use std::io::{self, Read};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const SELF_HEAL_COOLDOWN_SEC: u64 = 600;
 
 fn self_heal_guard() -> &'static Mutex<Option<(Instant, String)>> {
     static G: OnceLock<Mutex<Option<(Instant, String)>>> = OnceLock::new();
     G.get_or_init(|| Mutex::new(None))
-}
-
-/// Reads only file metadata (mtime) of Antigravity Desktop's unified-session marker so
-/// active polling immediately wakes up after a desktop sign-in/switch without reading any secrets.
-pub fn unified_session_mtime_epoch() -> f64 {
-    let home = env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
-        .map(PathBuf::from);
-    let Some(h) = home else {
-        return 0.0;
-    };
-    let marker = h.join(".gemini").join("antigravity-unified-session");
-    fs::metadata(marker)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 fn error_backoff_sec(st: &Value) -> f64 {
@@ -139,7 +120,18 @@ fn try_self_heal_logged_out(
         Ok(rec) => {
             let _g = state_lock();
             let mut st = load_state();
-            apply_record(&mut st, &rec, now, conv_id);
+            if let Err(err_msg) = apply_fetched_record_checked(
+                &mut st,
+                &rec,
+                now,
+                conv_id,
+                unified_session_mtime_epoch(),
+            ) {
+                record_transient_poll_error(&mut st, &err_msg, now);
+                save_state(&st);
+                crate::hud_ctl::wake_hud();
+                return Err(err_msg);
+            }
             save_state(&st);
             crate::hud_ctl::wake_hud();
             log_msg(&format!(
@@ -147,6 +139,7 @@ fn try_self_heal_logged_out(
             ));
             Ok(st)
         }
+        Err(AgyError::Cli(msg)) if msg == EMAIL_LOOKUP_TIMEOUT_ERR => Err(msg),
         Err(_) => Err(format!(
             "已自动将 agy CLI 升级至 v{latest_ver}，但当前仍未检测到登录态（请在 Antigravity 登录或在终端执行 `agy login`）。"
         )),
@@ -210,10 +203,18 @@ pub fn apply_record(st: &mut Value, rec: &Value, now: f64, conv_id: Option<&str>
             obj.insert("families".into(), fams.clone());
         }
         if let Some(wi) = rec.get("weekly_info") {
-            obj.insert("weekly_info".into(), wi.clone());
+            if wi.is_null() {
+                obj.remove("weekly_info");
+            } else {
+                obj.insert("weekly_info".into(), wi.clone());
+            }
         }
         if let Some(tp) = rec.get("third_party") {
-            obj.insert("third_party".into(), tp.clone());
+            if tp.is_null() {
+                obj.remove("third_party");
+            } else {
+                obj.insert("third_party".into(), tp.clone());
+            }
         }
         // Reset per-account health indicators on successful live poll
         obj.insert("consecutive_errors".into(), json!(0));
@@ -252,12 +253,32 @@ pub fn apply_record(st: &mut Value, rec: &Value, now: f64, conv_id: Option<&str>
         record_history(entry, now);
     }
 
+    let is_email_fallback = rec
+        .get("email_fallback")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let rec_smt = rec.get("_session_mtime").and_then(|v| v.as_f64());
+
     st["current"] = json!(email);
     st["connected"] = json!(true);
     st["last_error"] = json!("");
     st["last_poll"] = json!(now);
     st["status_state"] = json!("connected");
     st["consecutive_errors"] = json!(0);
+    if !is_email_fallback {
+        let smt = rec_smt.unwrap_or_else(unified_session_mtime_epoch);
+        st["session_mtime"] = json!(smt);
+        st["last_verified_poll"] = json!(now);
+    } else {
+        if st.get("session_mtime").is_none() {
+            if let Some(smt) = rec_smt {
+                st["session_mtime"] = json!(smt);
+            }
+        }
+        log_msg(&format!(
+            "usage synced via email_fallback for {email} (unified-session mtime unchanged)"
+        ));
+    }
 
     record_active_span(st, email, now);
     if let Some(cid) = conv_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -266,6 +287,66 @@ pub fn apply_record(st: &mut Value, rec: &Value, now: f64, conv_id: Option<&str>
 
     if !prev_current.is_empty() && prev_current != email {
         log_msg(&format!("account switched: {prev_current} -> {email}"));
+    }
+}
+
+/// Applies a freshly fetched record while performing a final TOCTOU guard under `state_lock()`
+/// for `email_fallback: true` records so a concurrent account switch can never misattribute quota.
+pub fn apply_fetched_record_checked(
+    st: &mut Value,
+    rec: &Value,
+    now: f64,
+    conv_id: Option<&str>,
+    cur_session_mt: f64,
+) -> Result<(), String> {
+    if rec
+        .get("email_fallback")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        let fetched_mt = rec
+            .get("_session_mtime")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(cur_session_mt);
+        let safe_em = safe_fallback_email_for_state(st, fetched_mt, cur_session_mt);
+        let rec_em = rec.get("email").and_then(|v| v.as_str()).map(str::trim);
+        if safe_em.as_deref() != rec_em || rec_em.is_none() {
+            return Err(EMAIL_LOOKUP_TIMEOUT_ERR.to_string());
+        }
+    }
+    apply_record(st, rec, now, conv_id);
+    Ok(())
+}
+
+fn record_transient_poll_error(st: &mut Value, err_msg: &str, now: f64) {
+    let errs = st
+        .get("consecutive_errors")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        + 1;
+    let cur = st
+        .get("current")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if !cur.is_empty() {
+        if let Some(a) = st
+            .get_mut("accounts")
+            .and_then(|m| m.get_mut(&cur))
+            .and_then(|v| v.as_object_mut())
+        {
+            a.insert("consecutive_errors".into(), json!(errs));
+            a.insert("last_error".into(), json!(err_msg));
+        }
+    }
+    st["consecutive_errors"] = json!(errs);
+    st["last_error"] = json!(err_msg);
+    st["last_poll"] = json!(now);
+    if errs as usize >= POLL_FAIL_THRESHOLD {
+        st["connected"] = json!(false);
+        st["status_state"] = json!("offline");
+    } else {
+        st["status_state"] = json!("switching");
     }
 }
 
@@ -480,6 +561,8 @@ pub fn record_account_switch_fast(
             }
         }
         st["current"] = json!(clean);
+        st["session_mtime"] = json!(unified_session_mtime_epoch());
+        st["last_verified_poll"] = json!(now);
         if st.get("status_state").and_then(|v| v.as_str()) == Some("suspended")
             || st.get("status_state").and_then(|v| v.as_str()) == Some("logged_out")
         {
@@ -513,7 +596,15 @@ fn run_agy_fetch_and_apply_with_login(
         Ok(rec) => {
             let _g = state_lock();
             let mut st = load_state();
-            apply_record(&mut st, &rec, now, conv_id);
+            if let Err(err_msg) = apply_fetched_record_checked(
+                &mut st,
+                &rec,
+                now,
+                conv_id,
+                unified_session_mtime_epoch(),
+            ) {
+                record_transient_poll_error(&mut st, &err_msg, now);
+            }
             save_state(&st);
             crate::hud_ctl::wake_hud();
             st
@@ -573,23 +664,7 @@ fn run_agy_fetch_and_apply_with_login(
         Err(e) => {
             let _g = state_lock();
             let mut st = load_state();
-            let errs = st.get("consecutive_errors").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
-            let cur = st.get("current").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if !cur.is_empty() {
-                if let Some(a) = st.get_mut("accounts").and_then(|m| m.get_mut(&cur)).and_then(|v| v.as_object_mut()) {
-                    a.insert("consecutive_errors".into(), json!(errs));
-                    a.insert("last_error".into(), json!(e.to_string()));
-                }
-            }
-            st["consecutive_errors"] = json!(errs);
-            st["last_error"] = json!(e.to_string());
-            st["last_poll"] = json!(now);
-            if errs as usize >= POLL_FAIL_THRESHOLD {
-                st["connected"] = json!(false);
-                st["status_state"] = json!("offline");
-            } else {
-                st["status_state"] = json!("switching");
-            }
+            record_transient_poll_error(&mut st, &e.to_string(), now);
             save_state(&st);
             crate::hud_ctl::wake_hud();
             st
@@ -675,7 +750,13 @@ where
     let bypass_cache = trigger == SentinelTrigger::PanelOpen;
     match login_fn(bypass_cache) {
         Ok(login) => {
-            let switched = {
+            let emailless = login.email.trim().is_empty();
+            let switched = if emailless {
+                if conv_id.is_some() {
+                    bind_hook_conv_fast(conv_id, Some(now));
+                }
+                false
+            } else {
                 let _g = state_lock();
                 let mut cur_st = load_state();
                 let sw = record_account_switch_fast(&mut cur_st, &login.email, now, conv_id);
@@ -690,9 +771,11 @@ where
             }
 
             let cur_st = load_state();
-            let suspended =
-                cur_st.get("status_state").and_then(|v| v.as_str()) == Some("suspended");
-            if suspended {
+            let status_str = cur_st
+                .get("status_state")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if status_str == "suspended" {
                 return cur_st;
             }
             let last = cur_st
@@ -705,7 +788,13 @@ where
                 .unwrap_or(false);
 
             match trigger {
-                SentinelTrigger::SessionStart => cur_st,
+                SentinelTrigger::SessionStart => {
+                    if emailless && status_str == "logged_out" {
+                        usage_fn(Some(login), conv_id)
+                    } else {
+                        cur_st
+                    }
+                }
                 SentinelTrigger::PanelOpen => {
                     if !connected || now - last >= PANEL_OPEN_COOLDOWN_SEC {
                         usage_fn(Some(login), conv_id)
@@ -1375,6 +1464,152 @@ mod tests {
             },
         );
         assert_eq!(low_stop_calls, 1);
+
+        env::remove_var(DATA_DIR_ENV);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_apply_fetched_record_checked_email_fallback_safety() {
+        let now = 1_800_000_000.0;
+        let mut st = default_state();
+        let initial_rec = json!({
+            "email": "alice@example.com",
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.90, "reset": now + 10000.0, "window": "5h", "updated": now - 60.0}},
+            "weekly_info": {"fraction": 0.80, "reset": now + 500000.0, "updated": now - 60.0},
+            "_session_mtime": 1_799_999_000.0,
+        });
+        apply_record(&mut st, &initial_rec, now - 60.0, None);
+        assert_eq!(st["session_mtime"], 1_799_999_000.0);
+        assert_eq!(st["last_verified_poll"], now - 60.0);
+
+        // 1. Safe fallback with unchanged session mtime updates Alice cleanly
+        let fb_rec = json!({
+            "email": "alice@example.com",
+            "email_fallback": true,
+            "_session_mtime": 1_799_999_000.0,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.72, "reset": now + 9940.0, "window": "5h", "updated": now}},
+            "weekly_info": {"fraction": 0.78, "reset": now + 500000.0, "updated": now},
+        });
+        apply_fetched_record_checked(&mut st, &fb_rec, now, None, 1_799_999_000.0).unwrap();
+        assert_eq!(st["current"], "alice@example.com");
+        assert_eq!(st["status_state"], "connected");
+        assert_eq!(st["accounts"]["alice@example.com"]["families"]["Gemini"]["fraction"], 0.72);
+        // `last_verified_poll` stays at the last truly verified poll timestamp
+        assert_eq!(st["last_verified_poll"], now - 60.0);
+
+        // 2. Concurrent desktop session mtime change rejects fallback (no misattribution!)
+        let fb_race = json!({
+            "email": "alice@example.com",
+            "email_fallback": true,
+            "_session_mtime": 1_799_999_000.0,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.10, "reset": now + 5000.0, "window": "5h", "updated": now + 10.0}},
+        });
+        let err = apply_fetched_record_checked(&mut st, &fb_race, now + 10.0, None, 1_799_999_999.0)
+            .unwrap_err();
+        assert_eq!(err, EMAIL_LOOKUP_TIMEOUT_ERR);
+        assert_eq!(st["accounts"]["alice@example.com"]["families"]["Gemini"]["fraction"], 0.72);
+
+        // 3. Transient error recording NEVER sets status_state to "logged_out" or clears `current`
+        record_transient_poll_error(&mut st, &err, now + 10.0);
+        assert_eq!(st["status_state"], "switching");
+        assert_eq!(st["current"], "alice@example.com");
+        assert_eq!(st["last_error"], EMAIL_LOOKUP_TIMEOUT_ERR);
+
+        // 4. Legacy state after switch: bumping `last_poll` on error MUST NOT unlock fallback on retry!
+        let mut legacy = default_state();
+        legacy["current"] = json!("alice@example.com");
+        legacy["status_state"] = json!("connected");
+        legacy["last_poll"] = json!(now - 100.0);
+        legacy["accounts"]["alice@example.com"] = json!({
+            "email": "alice@example.com",
+            "last_seen": now - 100.0,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.80, "reset": now + 9000.0, "window": "5h"}},
+        });
+        let switch_mt = now - 50.0; // switched after last_seen!
+        assert!(safe_fallback_email_for_state(&legacy, switch_mt, switch_mt).is_none());
+        record_transient_poll_error(&mut legacy, EMAIL_LOOKUP_TIMEOUT_ERR, now);
+        assert_eq!(legacy["last_poll"], now); // last_poll advanced past switch_mt
+        assert_ne!(legacy["status_state"], "logged_out");
+        // Retry must STILL refuse fallback because `last_seen` did not advance!
+        assert!(safe_fallback_email_for_state(&legacy, switch_mt, switch_mt).is_none());
+    }
+
+    #[test]
+    fn test_sentinel_emailless_signed_in_session_handling() {
+        let _lock = crate::storage::tests::ENV_LOCK.lock().unwrap();
+        let tmp = env::temp_dir().join(format!("qm_rust_emailless_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var(DATA_DIR_ENV, &tmp);
+
+        let now = 1_800_000_000.0;
+        {
+            let _g = state_lock();
+            let mut st = default_state();
+            st["current"] = json!("alice@example.com");
+            st["connected"] = json!(true);
+            st["status_state"] = json!("connected");
+            st["last_poll"] = json!(now - 300.0);
+            st["accounts"]["alice@example.com"] = json!({
+                "email": "alice@example.com",
+                "last_seen": now - 300.0,
+                "families": {"Gemini": {"label": "Gemini", "fraction": 0.65, "reset": now + 8000.0, "window": "5h"}},
+            });
+            save_state(&st);
+        }
+
+        // 1. ActivePoll with signed-in empty-email LoginInfo passes Some(login) to usage_fn
+        //    and NEVER marks status_state = "logged_out" or clears `current`.
+        let mut got_login: Option<LoginInfo> = None;
+        let _ = sentinel_probe_and_sync_with(
+            SentinelTrigger::ActivePoll,
+            Some("cid-el"),
+            now,
+            |_| {
+                Ok(LoginInfo {
+                    email: String::new(),
+                    auth_method: "Google OAuth".into(),
+                })
+            },
+            |known, _| {
+                got_login = known;
+                load_state()
+            },
+        );
+        let li = got_login.expect("usage_fn should receive empty-email LoginInfo");
+        assert_eq!(li.email, "");
+        assert_eq!(li.auth_method, "Google OAuth");
+        let after = load_state();
+        assert_eq!(after["current"], "alice@example.com");
+        assert_ne!(after["status_state"], "logged_out");
+
+        // 2. SessionStart when previously logged_out + now signed-in without email triggers usage_fn
+        {
+            let _g = state_lock();
+            let mut st = load_state();
+            st["current"] = Value::Null;
+            st["connected"] = json!(false);
+            st["status_state"] = json!("logged_out");
+            save_state(&st);
+        }
+        let mut recovery_calls = 0usize;
+        let _ = sentinel_probe_and_sync_with(
+            SentinelTrigger::SessionStart,
+            None,
+            now + 10.0,
+            |_| {
+                Ok(LoginInfo {
+                    email: String::new(),
+                    auth_method: "Google OAuth".into(),
+                })
+            },
+            |_, _| {
+                recovery_calls += 1;
+                load_state()
+            },
+        );
+        assert_eq!(recovery_calls, 1);
 
         env::remove_var(DATA_DIR_ENV);
         let _ = fs::remove_dir_all(&tmp);

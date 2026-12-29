@@ -2,6 +2,26 @@
 
 All notable changes to `antigravity-quota-matrix` are documented in this file.
 
+## [3.5.3] - 2026-12-29
+
+### Added
+- **新增 `quota-matrix --statusline` CLI 状态栏（适配 `agy v1.6.5+` `model.quota_bucket`）**：
+  - 新增 `rust/src/statusline.rs` 与 `--statusline` / `--statusline-no-color`（支持 `NO_COLOR`）命令行入口：直接读取 `agy v1.6.5` 注入的 `model.quota_bucket`（旧版自动按模型家族回退至最紧启用桶并按最近未来重置打破平局），按 `terminal_width` 自适应输出单行 ANSI 状态栏（模型与思考档位、三档色阶配额与倒计时、次窗口提示、上下文占比、会话花费及低配额 `<20%` 车队切号建议）。
+  - 内置零子进程被动额度同步（非阻塞 `<=10ms` 文件锁 + `>=30s` 节流，额度变化 `>=1%` 或切号立即落盘并唤醒悬浮条），安全剥离 Windows PowerShell UTF-8 BOM，任何异常或空输入均退出码 `0` 确保 `agy` 永不禁用状态栏。
+  - 设置抽屉新增一键「复制 CLI 状态栏命令」入口，按平台生成 `/statusline "... --statusline"` 配置命令。
+
+### Fixed & Improved
+- **全面适配 `agy v1.6.5` 无头刷新、无邮箱登录态与禁用配额桶**：
+  - 精确解析配额桶 `disabled: true` 标记（避免将周限触发后 `3p-5h` 的虚拟 `remaining_fraction: 1` 误判为可用额度）；在 `analytics.rs` 中规范化新旧缓存记录并对齐最紧启用桶规则。
+  - 兼容 `agy v1.6.5` 静默登录邮箱拉取超时 / 无邮箱会话：当 `agy usage --json` 成功且桌面端统一会话文件 `mtime` 未变更时安全回退更新当前账号（带 `state_lock()` 下二次 TOCTOU 校验防切号串台），否则返回清晰提示而不误判 `logged_out`。
+  - 利用 `agy v1.6.5` 无头模式与带 `session_mtime` 校验的登录哨兵缓存复用，减少高频刷新期间冗余 `agy login --status` 子进程拉起。
+  - 补全 `Gemini Helium` / `Orchestrator (Helium)` 等模型标签与短别名定价（`constants.rs` / `hud_data.rs`），并修复 `is_suspension_text` 对浮点数中 `403` 子串的误判。
+- **修复 `agy` CLI 后台更新完成后同步横幅死循环与悬浮条自愈**：
+  - 修复 `updater.rs` 在后台更新完成快照中残留 `update_progress: running/syncing` 及缓存未失效导致的横幅反复轮询死循环。
+  - 新增悬浮条自动重拉起防抖（`hud_ctl.rs` / `mcp_stdio.rs`）、DWM cloaked 窗口判定与自动更新期间的拉起抑制锁。
+- **净化仪表盘、Reset 调研弹窗与悬浮条（纯 Gemini 视图）**：
+  - 移除账号卡片、Reset 调研弹窗与右上角悬浮条中的 GPT / Claude (3P) 配额展示，恢复简洁的 Gemini 燃速/待命提示与平衡双列实测探针网格。
+
 ## [3.5.2] - 2026-12-27
 
 ### Fixed & Improved

@@ -1,6 +1,132 @@
 use crate::hud_data::hud_pid_path;
-use crate::storage::{load_state, update_config};
+use crate::storage::{load_state, load_state_arc, update_config};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+static HUD_SUPPRESS_AUTOSTART: AtomicBool = AtomicBool::new(false);
+const HUD_RESPAWN_COOLDOWN: Duration = Duration::from_secs(8);
+
+pub struct HudAutostartGuard;
+
+impl Drop for HudAutostartGuard {
+    fn drop(&mut self) {
+        HUD_SUPPRESS_AUTOSTART.store(false, Ordering::Release);
+    }
+}
+
+pub fn suppress_hud_autostart() -> HudAutostartGuard {
+    HUD_SUPPRESS_AUTOSTART.store(true, Ordering::Release);
+    HudAutostartGuard
+}
+
+#[cfg(windows)]
+const DWMWA_CLOAKED: u32 = 14;
+
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmGetWindowAttribute(
+        hwnd: isize,
+        dw_attribute: u32,
+        pv_attribute: *mut std::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+pub fn is_window_cloaked(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    let hr = unsafe {
+        DwmGetWindowAttribute(
+            hwnd.0 as isize,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast::<std::ffi::c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    hr == 0 && cloaked != 0
+}
+
+#[cfg(windows)]
+pub fn has_visible_antigravity_window() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    fn is_antigravity_pid(pid: u32) -> bool {
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                h,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(h);
+            if !ok || len == 0 {
+                return false;
+            }
+            let s = String::from_utf16_lossy(&buf[..len as usize]);
+            s.rsplit('\\')
+                .next()
+                .unwrap_or("")
+                .eq_ignore_ascii_case("antigravity.exe")
+        }
+    }
+
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let found = &mut *(lparam.0 as *mut bool);
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_window_cloaked(hwnd) {
+            return true.into();
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err()
+            || (r.right - r.left) < 460
+            || (r.bottom - r.top) < 280
+        {
+            return true.into();
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && is_antigravity_pid(pid) {
+            *found = true;
+            return false.into();
+        }
+        true.into()
+    }
+
+    let mut found = false;
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut found as *mut bool as isize));
+    }
+    found
+}
+
+#[cfg(not(windows))]
+pub fn has_visible_antigravity_window() -> bool {
+    false
+}
+
+fn should_auto_respawn_hud(
+    enabled: bool,
+    running: bool,
+    suppressed: bool,
+    cooldown_ready: bool,
+    ag_visible: bool,
+) -> bool {
+    enabled && !running && !suppressed && cooldown_ready && ag_visible
+}
 
 #[cfg(windows)]
 pub const HUD_MUTEX_NAME: &str = "Local\\QuotaMatrixFloatingHudV1\0";
@@ -270,5 +396,58 @@ pub fn maybe_autostart_hud() {
         if enabled && !is_hud_running() {
             let _ = start_hud(false);
         }
+    }
+}
+
+pub fn maybe_respawn_hud(last_attempt: &mut Option<Instant>, ignore_cooldown: bool) {
+    #[cfg(windows)]
+    {
+        if HUD_SUPPRESS_AUTOSTART.load(Ordering::Acquire) {
+            return;
+        }
+        let st = load_state_arc();
+        let enabled = st
+            .get("config")
+            .and_then(|c| c.get("hud_enabled"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !enabled {
+            return;
+        }
+        let running = is_hud_running();
+        if running {
+            return;
+        }
+        let cooldown_ready = ignore_cooldown
+            || last_attempt
+                .map(|t| t.elapsed() >= HUD_RESPAWN_COOLDOWN)
+                .unwrap_or(true);
+        if !cooldown_ready {
+            return;
+        }
+        let ag_visible = has_visible_antigravity_window();
+        if should_auto_respawn_hud(enabled, running, false, cooldown_ready, ag_visible) {
+            *last_attempt = Some(Instant::now());
+            let _ = start_hud(false);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (last_attempt, ignore_cooldown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_auto_respawn_hud;
+
+    #[test]
+    fn test_should_auto_respawn_hud() {
+        assert!(should_auto_respawn_hud(true, false, false, true, true));
+        assert!(!should_auto_respawn_hud(false, false, false, true, true));
+        assert!(!should_auto_respawn_hud(true, true, false, true, true));
+        assert!(!should_auto_respawn_hud(true, false, true, true, true));
+        assert!(!should_auto_respawn_hud(true, false, false, false, true));
+        assert!(!should_auto_respawn_hud(true, false, false, true, false));
     }
 }

@@ -394,10 +394,17 @@ pub fn pretty_model_label(model_raw: &str) -> String {
     };
     let canon = canonical_model_id(raw);
     let base = match canon.as_str() {
-        "gemini-4-neon" | "orchestrator-neon" => "Gemini 4 Neon".to_string(),
-        "gemini-4-carbon" | "orchestrator-carbon" => "Gemini 4 Carbon".to_string(),
-        "gemini-4-hydrogen" | "orchestrator-hydrogen" => "Gemini 4 Hydrogen".to_string(),
-        "gemini-4-argon" | "orchestrator-argon" => "Gemini 4 Argon".to_string(),
+        "gemini-4-helium" => "Gemini 4 Helium".to_string(),
+        "gemini-helium" => "Gemini Helium".to_string(),
+        "orchestrator-helium" => "Orchestrator (Helium)".to_string(),
+        "gemini-4-neon" => "Gemini 4 Neon".to_string(),
+        "orchestrator-neon" => "Orchestrator (Neon)".to_string(),
+        "gemini-4-carbon" => "Gemini 4 Carbon".to_string(),
+        "orchestrator-carbon" => "Orchestrator (Carbon)".to_string(),
+        "gemini-4-hydrogen" => "Gemini 4 Hydrogen".to_string(),
+        "orchestrator-hydrogen" => "Orchestrator (Hydrogen)".to_string(),
+        "gemini-4-argon" => "Gemini 4 Argon".to_string(),
+        "orchestrator-argon" => "Orchestrator (Argon)".to_string(),
         "gemini-3.8-pro" => "Gemini 3.8 Pro".to_string(),
         "gemini-3.8-flash" => "Gemini 3.8 Flash".to_string(),
         "gemini-2.5-pro" => "Gemini 2.5 Pro".to_string(),
@@ -892,7 +899,8 @@ fn load_local_annotation_relations(
 }
 
 fn is_generic_title(clean: &str) -> bool {
-    let low = clean.to_ascii_lowercase();
+    let head = clean.split(" - ").next().unwrap_or(clean).trim();
+    let low = head.to_ascii_lowercase();
     clean.chars().count() < 3
         || matches!(
             low.as_str(),
@@ -904,6 +912,10 @@ fn is_generic_title(clean: &str) -> bool {
                 | "额度监控"
                 | "token 热力图"
                 | "对话状态监控"
+                | "插件"
+                | "设置"
+                | "自动化"
+                | "新建对话"
         )
 }
 
@@ -1259,6 +1271,66 @@ fn scan_compact_transcripts_with_hints(hint_cids: &[&str]) -> Vec<(String, PathB
     out
 }
 
+/// Fast title-only lookup resolving the active Main conversation ID (used by zero-UIA app_storage probe).
+pub fn resolve_main_cid_from_window_title(window_title_hint: &str) -> Option<String> {
+    let hint_clean = clean_window_title(window_title_hint);
+    if is_generic_title(&hint_clean) {
+        return None;
+    }
+    let transcripts = scan_compact_transcripts_with_hints(&[]);
+    let tx_map: HashMap<String, (PathBuf, f64)> = transcripts
+        .iter()
+        .map(|(cid, p, m)| (cid.clone(), (p.clone(), *m)))
+        .collect();
+    let (_sig, db_titles) = load_conversation_titles_cached();
+    let rel = load_local_annotation_relations(&tx_map, Local::now().timestamp_millis(), None);
+    let hint_low = hint_clean.to_ascii_lowercase();
+    let mut best_score = 0u32;
+    let mut best_cid: Option<String> = None;
+    for (cid, _path, _mtime) in &transcripts {
+        let t_clean = if let Some(t) = rel.titles.get(cid) {
+            if !t.is_empty() { t.clone() } else { String::new() }
+        } else {
+            String::new()
+        };
+        let t_clean = if !t_clean.is_empty() {
+            t_clean
+        } else if let Some(t) = db_titles.get(cid) {
+            clean_window_title(t)
+        } else {
+            String::new()
+        };
+        if t_clean.is_empty() {
+            continue;
+        }
+        let t_low = t_clean.to_ascii_lowercase();
+        let base_score = if t_low == hint_low {
+            100
+        } else if t_low.starts_with(&hint_low) && hint_low.chars().count() >= 4 {
+            85
+        } else if hint_low.starts_with(&t_low) && t_low.chars().count() >= 4 {
+            75
+        } else if t_low.contains(&hint_low) && hint_low.chars().count() >= 6 {
+            60
+        } else {
+            0
+        };
+        if base_score > 0 {
+            let eff_score = base_score + if rel.is_side.contains(cid) { 0 } else { 10 };
+            if eff_score > best_score {
+                best_score = eff_score;
+                best_cid = Some(cid.clone());
+            }
+        }
+    }
+    if let Some(ref cid) = best_cid {
+        if let Some(parent) = rel.side_to_parent.get(cid) {
+            return Some(parent.clone());
+        }
+    }
+    best_cid
+}
+
 #[allow(dead_code)]
 pub fn collect_hud_snapshot(window_title_hint: Option<&str>) -> HudSnapshot {
     collect_hud_snapshot_with_uia(window_title_hint, None, None, None)
@@ -1380,20 +1452,6 @@ pub fn collect_hud_snapshot_with_uia(
         .get("has_update")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let dynamic_pool_tags: Vec<String> = raw_accounts
-        .iter()
-        .find(|a| a.get("is_current").and_then(|v| v.as_bool()).unwrap_or(false))
-        .or_else(|| raw_accounts.first())
-        .and_then(|a| a.get("families"))
-        .and_then(|f| f.as_object())
-        .map(|m| {
-            let mut ks: Vec<String> = m.keys().cloned().collect();
-            ks.sort();
-            ks.truncate(6);
-            ks
-        })
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| vec!["Gemini".into()]);
     let mut quota = HudQuota {
         connected: snap
             .get("connected")
@@ -1409,7 +1467,7 @@ pub fn collect_hud_snapshot_with_uia(
             .and_then(|f| f.get("total_accounts"))
             .and_then(|v| v.as_u64())
             .unwrap_or(raw_accounts.len() as u64) as usize,
-        pool_tags: dynamic_pool_tags,
+        pool_tags: vec!["Gemini".into()],
         ..Default::default()
     };
 
@@ -1429,6 +1487,26 @@ pub fn collect_hud_snapshot_with_uia(
     };
 
     if let Some(a) = cur_acct {
+        let mut tags: Vec<String> = a
+            .get("families")
+            .and_then(|f| f.as_object())
+            .map(|m| {
+                let mut ks: Vec<String> = m
+                    .keys()
+                    .filter(|k| {
+                        let low = k.to_ascii_lowercase();
+                        !low.contains("claude") && !low.contains("gpt") && !low.contains("3p")
+                    })
+                    .cloned()
+                    .collect();
+                ks.sort();
+                ks
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec!["Gemini".into()]);
+        tags.truncate(6);
+        quota.pool_tags = tags;
+
         quota.account_name = pub_name(a);
         let gem = a.get("pools").and_then(|p| p.get("gemini"));
         let wi = a.get("weekly_info");
@@ -2143,6 +2221,33 @@ mod tests {
             pretty_model_label("gemini-4-carbon-high"),
             "Gemini 4 Carbon (High)"
         );
+        assert_eq!(pretty_model_label("gemini-4-helium"), "Gemini 4 Helium");
+        assert_eq!(
+            pretty_model_label("gemini-4-helium-xhigh"),
+            "Gemini 4 Helium (xHigh)"
+        );
+        assert_eq!(
+            pretty_model_label("orchestrator-helium"),
+            "Orchestrator (Helium)"
+        );
+        assert_eq!(
+            pretty_model_label("orchestrator-neon"),
+            "Orchestrator (Neon)"
+        );
+        assert_eq!(
+            pretty_model_label("orchestrator-carbon"),
+            "Orchestrator (Carbon)"
+        );
+        assert_eq!(
+            pretty_model_label("orchestrator-hydrogen"),
+            "Orchestrator (Hydrogen)"
+        );
+        assert_eq!(
+            pretty_model_label("orchestrator-argon"),
+            "Orchestrator (Argon)"
+        );
+        assert_eq!(model_context_limit("gemini-4-helium"), 1_000_000);
+        assert_eq!(model_context_limit("orchestrator-helium"), 1_000_000);
         assert_eq!(fmt_tokens_compact(42_778_900), "42.8M");
         assert_eq!(fmt_tokens_compact(3_772), "3.8K");
         assert_eq!(fmt_duration_zh((3 * 86400 + 14 * 3600) * 1000), "3天 14小时");
@@ -2469,5 +2574,64 @@ mod tests {
             rel.side_to_parent.get("side-1").map(String::as_str),
             Some("main-1")
         );
+    }
+
+    #[test]
+    fn test_is_generic_title_plugin_vs_conv() {
+        assert!(is_generic_title("额度监控 - new - Antigravity"));
+        assert!(is_generic_title("Token 热力图 - new"));
+        assert!(is_generic_title("New Conversation"));
+        assert!(is_generic_title("新建对话"));
+        assert!(!is_generic_title("额度监控报错问题排查 - new - Antigr"));
+        assert!(!is_generic_title("青溪山第二季净化交接审计 - new - Anti"));
+    }
+
+    #[test]
+    fn test_hud_pool_tags_omit_third_party_claude_gpt() {
+        let _lock = crate::storage::tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("qm_hud_no_tp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        std::env::set_var(crate::constants::DATA_DIR_ENV, &tmp);
+
+        let st = serde_json::json!({
+            "version": 7,
+            "current": "tp_test@example.com",
+            "connected": true,
+            "status_state": "connected",
+            "accounts": {
+                "tp_test@example.com": {
+                    "email": "tp_test@example.com",
+                    "first_seen": 1700000000.0,
+                    "last_seen": 1700000100.0,
+                    "weekly_info": {"fraction": 0.8, "reset": 2999999999.0, "updated": 1700000100.0},
+                    "families": {
+                        "Gemini 4 Helium": {"label": "Gemini 4 Helium", "fraction": 0.8, "reset": 2999999999.0, "window": "5h", "updated": 1700000100.0}
+                    },
+                    "third_party": {
+                        "fraction_5h": 0.75,
+                        "raw_fraction_5h": 0.75,
+                        "disabled_5h": false,
+                        "fraction_1w": 0.50,
+                        "reset_1w": 2999999999.0,
+                        "week_locked": false,
+                        "effective_fraction": 0.50,
+                        "effective_window": "weekly"
+                    }
+                }
+            }
+        });
+        crate::storage::save_state(&st);
+        let hud_snap = collect_hud_snapshot(None);
+        assert_eq!(hud_snap.quota.pool_tags, vec!["Gemini 4 Helium"]);
+        for tag in &hud_snap.quota.pool_tags {
+            let low = tag.to_ascii_lowercase();
+            assert!(!low.contains("3p") && !low.contains("claude") && !low.contains("gpt"));
+        }
+
+        std::env::remove_var(crate::constants::DATA_DIR_ENV);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -3,7 +3,7 @@
   if (!ExtApps || !ExtApps.App) {
     throw new Error("MCP Ext-Apps SDK failed to load");
   }
-  const APP_VERSION = "3.5.2";
+  const APP_VERSION = "3.5.3";
   const DEFAULT_REPO_URL = "https://github.com/LEFTX1/antigravity-quota-matrix";
   const app = new ExtApps.App({ name: "额度监控", version: APP_VERSION }, {});
   const root = document.getElementById("app");
@@ -56,9 +56,11 @@
     agyUpdateApplying: false,
     agyUpdateInfo: null,
     agyUpdateProgress: null,
+    agyUpdateLastDoneStartMs: 0,
     agyUpdateNotice: "",
     agyUpdateErr: "",
     agyCopiedUntil: 0,
+    cliStatuslineCopiedUntil: 0,
     proxyInputDraft: "",
     proxyDirty: false,
     proxySaving: false,
@@ -105,6 +107,7 @@
   let toastTimer = null;
   let updCopyTimer = null;
   let agyCopyTimer = null;
+  let cliSlCopyTimer = null;
   let lastSyncedHudTheme = "";
 
   const AVATAR_TONES = [
@@ -1249,7 +1252,7 @@
     return tlDayToggleAllowed() ? S.timelineGranularity : "auto";
   }
 
-  function syncPrefsFromSnap(snap) {
+  function syncPrefsFromSnap(snap, opts) {
     const cfg = snap?.config || {};
     if (!S.themeDirty && (cfg.theme_mode === "auto" || cfg.theme_mode === "dark" || cfg.theme_mode === "light")) {
       S.themeMode = cfg.theme_mode;
@@ -1315,9 +1318,12 @@
       if (!prev.checked_at_ms || (next.checked_at_ms && next.checked_at_ms >= prev.checked_at_ms) || next.current_version !== prev.current_version) {
         S.agyUpdateInfo = { ...prev, ...next };
       }
-      if (next.update_progress && next.update_progress.status === "running") {
+      const prog = next.update_progress;
+      const progStart = Number(prog?.started_at_ms || 0);
+      const isStaleCompletedJob = progStart > 0 && progStart <= (S.agyUpdateLastDoneStartMs || 0);
+      if (!opts?.ignoreUpdateProgress && !isStaleCompletedJob && prog && prog.status === "running") {
         S.agyUpdateApplying = true;
-        S.agyUpdateProgress = next.update_progress;
+        S.agyUpdateProgress = prog;
         startAgyUpdatePoller(500);
       }
     }
@@ -1407,6 +1413,14 @@
     if (pct >= 50) return { cls: "ok", col: "var(--ok)" };
     if (Number(frac || 0) > WEEKLY_LIMIT_THRESHOLD) return { cls: "warn", col: "var(--warn)" };
     return { cls: "danger", col: "var(--danger)" };
+  }
+
+  function cliStatuslineCmd() {
+    const isWin = /win/i.test(String(navigator?.platform || navigator?.userAgent || ""));
+    const binPath = isWin
+      ? "~/.gemini/config/plugins/quota-matrix/bin/quota-matrix.exe"
+      : "~/.gemini/config/plugins/quota-matrix/bin/quota-matrix";
+    return `/statusline "${binPath} --statusline"`;
   }
 
   function evalAccount(acct, now) {
@@ -1809,6 +1823,8 @@
     const pillOrder = ["q5", "q1", "ctx", "tps", "io", "eta", "next"];
     const curPillSet = new Set(Array.isArray(cfg.hud_pill_items) && cfg.hud_pill_items.length ? cfg.hud_pill_items : ["q5", "q1", "ctx", "tps", "io"]);
     const pTest = S.proxyTestResult;
+    const slCmd = cliStatuslineCmd();
+    const isSlCopied = Date.now() < S.cliStatuslineCopiedUntil;
     const diag = S.diagData;
     const diagHtml = S.diagOpen
       ? `<div class="diag-drawer">
@@ -1912,6 +1928,19 @@
             <input type="text" class="proxy-input" id="settings-proxy-input" name="proxy_url" maxlength="256" placeholder="代理留空自动探测 (如 127.0.0.1:7897)" value="${esc(curProxyVal)}"/>
             <button type="button" class="btn sm" id="btn-proxy-test" ${S.proxyTesting ? "disabled" : ""}>${S.proxyTesting ? "测速中" : "测试连接"}</button>
             <button type="button" class="btn sm" id="btn-proxy-save" ${S.proxySaving ? "disabled" : ""}>${S.proxySaving ? "保存中" : "应用"}</button>
+          </div>
+        </div>
+        <div class="settings-row settings-divider settings-cli-row">
+          <div class="settings-cli-info">
+            <span class="settings-label">CLI 终端状态栏 · agy v1.6.5+</span>
+            <span class="settings-sub">支持 model.quota_bucket 精准配额映射与零子进程被动同步，在 agy 终端运行即可启用</span>
+          </div>
+          <div class="settings-cli-act">
+            <code class="settings-cli-cmd" title="${esc(slCmd)}">${esc(slCmd)}</code>
+            <button type="button" class="btn sm ${isSlCopied ? "is-copied" : ""}" id="btn-cli-statusline-copy" title="复制 agy /statusline 配置命令">
+              ${isSlCopied ? ico("check", 12) : ico("copy", 12)}
+              <span>${isSlCopied ? "已复制命令" : "复制 CLI 状态栏命令"}</span>
+            </button>
           </div>
         </div>
         <div class="settings-row settings-divider">
@@ -2389,8 +2418,6 @@
 
     let whisper = "";
     const wkBurn = acct.weekly_burn;
-    const tp = acct.pools?.third_party;
-    const tpTag = tp && tp.fraction_5h != null ? `3P ${fmtPct(tp.fraction_5h)}` : "";
     if (!ev.weekLocked && ev.burn && ev.burn.rate_per_hour > 0.005 && !ev.done5h && (ev.frac5h || 0) > EXHAUSTED_THRESHOLD) {
       const rate = `${(ev.burn.rate_per_hour * 100).toFixed(0)}%/h`;
       const burst = ev.burn.burst_rate_per_hour && ev.burn.burst_rate_per_hour >= 1.0 && ev.burn.burst_rate_per_hour > ev.burn.rate_per_hour * 1.25
@@ -2400,9 +2427,9 @@
       whisper = `<div class="card-whisper"><span>平滑燃速 ${rate}${burst}</span><span>${eta}</span></div>`;
     } else if (wkBurn && wkBurn.safe_daily_budget > 0) {
       const dailyPct = Math.round(wkBurn.safe_daily_budget * 100);
-      whisper = `<div class="card-whisper is-muted"><span>日均可烧 ${dailyPct}%/天</span><span>${tpTag || (ev.weekLocked ? "等待周解" : ev.done5h ? "满额待命" : "待命中")}</span></div>`;
+      whisper = `<div class="card-whisper is-muted"><span>日均可烧 ${dailyPct}%/天</span><span>${ev.weekLocked ? "等待周解" : ev.done5h ? "满额待命" : "待命中"}</span></div>`;
     } else {
-      whisper = `<div class="card-whisper is-muted"><span>${acct.pools?.gemini?.stale_synthetic ? "过点本地推算" : (ev.done5h ? "满额待命" : (ev.weekLocked ? "周限锁定" : "—"))}</span><span>${tpTag}</span></div>`;
+      whisper = `<div class="card-whisper is-muted"><span>${acct.pools?.gemini?.stale_synthetic ? "过点本地推算" : (ev.done5h ? "满额待命" : (ev.weekLocked ? "周限锁定" : "—"))}</span><span></span></div>`;
     }
 
     return `<div class="dual-meters">${box5h}${box1w}</div>${whisper}`;
@@ -5327,21 +5354,16 @@
       const wkResetStr = probe.weekly_reset_ms ? fmtDateTime(probe.weekly_reset_ms) : "—";
       probeHtml = isAgyCli
         ? `
-        <div class="rst-probe-grid">
+        <div class="rst-probe-grid is-two">
           <div class="rst-probe-cell" title="通过官方 agy usage --json 实时查询当前账号 Gemini 配额与周刷新时间">
             <span class="rst-probe-k">官方 CLI 实时额度 · ${esc(pName)}</span>
             <span class="rst-probe-v">${probe.realtime_5h != null ? fmtPct(probe.realtime_5h) : "—"} / 1w ${probe.realtime_wk != null ? fmtPct(probe.realtime_wk) : "—"}</span>
             <span class="rst-probe-s" title="5h 刷新 ${probe.realtime_reset_ms ? esc(fmtDateTime(probe.realtime_reset_ms)) : "—"} · 1w 刷新 ${esc(wkResetStr)}">5h ${probe.realtime_reset_ms ? fmtTime(probe.realtime_reset_ms) : "—"} · 1w ${probe.weekly_reset_ms ? fmtDateShort(probe.weekly_reset_ms) : "—"}</span>
           </div>
-          <div class="rst-probe-cell" title="通过官方 agy usage --json 同步读取 Claude / GPT 模型池状态">
-            <span class="rst-probe-k">Claude / GPT 配额</span>
-            <span class="rst-probe-v">${probe.claude_5h != null ? fmtPct(probe.claude_5h) : "—"} / 1w ${probe.claude_wk != null ? fmtPct(probe.claude_wk) : "—"}</span>
-            <span class="rst-probe-s">数据源 agy usage --json</span>
-          </div>
           <div class="rst-probe-cell" title="基于官方命令行实测结果自动对齐历史 Reset 公告">
             <span class="rst-probe-k">合规模式</span>
             <span class="rst-probe-v">100% 官方 CLI</span>
-            <span class="rst-probe-s">零私有接口 · 仅活跃按需同步</span>
+            <span class="rst-probe-s">数据源 agy usage --json · 零私有接口</span>
           </div>
         </div>`
         : `
@@ -6156,6 +6178,10 @@
 
   function finishAgyCliUpdateResult(sc, fallbackErr) {
     stopAgyUpdatePoller();
+    const doneStart = Number(sc?.progress?.started_at_ms || 0);
+    if (doneStart > (S.agyUpdateLastDoneStartMs || 0)) {
+      S.agyUpdateLastDoneStartMs = doneStart;
+    }
     S.agyUpdateApplying = false;
     S.agyUpdateProgress = null;
     if (!sc || !sc.ok) {
@@ -6163,9 +6189,14 @@
       showToast(`agy CLI 操作失败：${S.agyUpdateErr.slice(0, 64)}`);
     } else {
       S.agyUpdateErr = "";
-      S.agyUpdateInfo = { ...(S.agyUpdateInfo || {}), ...sc, has_update: false, installed: true };
+      S.agyUpdateInfo = { ...(S.agyUpdateInfo || {}), ...sc, has_update: false, installed: true, update_progress: null };
       S.agyUpdateNotice = sc.message || `官方 agy CLI 已更新至 v${sc.updated_version || ""}`;
-      if (sc.snapshot) applySnapshot({ structuredContent: sc.snapshot });
+      if (sc.snapshot) {
+        const cleanSnap = sc.snapshot?.agy_cli?.update_progress
+          ? { ...sc.snapshot, agy_cli: { ...sc.snapshot.agy_cli, update_progress: null } }
+          : sc.snapshot;
+        applySnapshot({ structuredContent: cleanSnap }, { ignoreUpdateProgress: true });
+      }
       showToast(sc.snapshot?.connected ? `agy 已就绪 v${sc.updated_version || ""} 并恢复同步` : (sc.message || `agy CLI 已更新至 v${sc.updated_version || ""}`));
     }
     render();
@@ -6393,7 +6424,7 @@
     }
   }
 
-  function applySnapshot(res) {
+  function applySnapshot(res, opts) {
     const sc = res?.structuredContent;
     if (!sc) return;
     S.snap = sc;
@@ -6407,7 +6438,7 @@
         pending_restart_version: APP_VERSION,
       };
     }
-    syncPrefsFromSnap(sc);
+    syncPrefsFromSnap(sc, opts);
     if (S.timelineOpen && (!S.timelineData || (Date.now() - S.timelineLastFetchAt) >= 15000)) {
       fetchTimeline(Boolean(S.timelineData));
     }
@@ -6447,7 +6478,7 @@
         a.global_reset_sync?.reset_id, a.global_reset_sync?.verified_live,
         a.weekly_info?.fraction, a.weekly_info?.reset_ms,
         a.pools?.gemini?.fraction, a.pools?.gemini?.reset_ms, a.pools?.gemini?.burn?.rate_per_hour,
-        a.pools?.gemini?.burn?.burst_rate_per_hour, a.pools?.third_party?.fraction_5h
+        a.pools?.gemini?.burn?.burst_rate_per_hour
       ])
     ]);
   }
@@ -6704,6 +6735,23 @@
     if (btn.id === "btn-proxy-save") {
       const inp = document.getElementById("settings-proxy-input");
       await saveProxyConfig(inp ? inp.value : S.proxyInputDraft, false);
+      return;
+    }
+    if (btn.id === "btn-cli-statusline-copy") {
+      const cmd = cliStatuslineCmd();
+      const ok = await safeCopyText(cmd);
+      if (ok) {
+        S.cliStatuslineCopiedUntil = Date.now() + 1700;
+        clearTimeout(cliSlCopyTimer);
+        render();
+        showToast("已复制 CLI 状态栏命令，在 agy 终端运行即可启用");
+        cliSlCopyTimer = setTimeout(() => {
+          S.cliStatuslineCopiedUntil = 0;
+          if (S.settingsOpen) render();
+        }, 1750);
+      } else {
+        showToast(`复制失败，请手动复制：${cmd}`);
+      }
       return;
     }
     if (btn.id === "btn-hud-reset-pos") {

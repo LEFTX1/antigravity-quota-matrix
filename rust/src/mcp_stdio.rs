@@ -189,6 +189,7 @@ fn spawn_hook_worker(shared: Arc<SharedState>) {
         let mut active_convs: HashMap<String, f64> = HashMap::new();
         let mut last_heartbeat = Instant::now();
         let mut last_session_mt = crate::core::unified_session_mtime_epoch();
+        let mut last_hud_respawn: Option<Instant> = None;
         let hb_interval = Duration::from_secs(WORKER_HEARTBEAT_SEC.min(4));
 
         while !shared.stop.load(Ordering::Relaxed) {
@@ -226,6 +227,7 @@ fn spawn_hook_worker(shared: Arc<SharedState>) {
 
             if shared.pending_open_refresh.swap(false, Ordering::AcqRel) {
                 did_work = true;
+                crate::hud_ctl::maybe_respawn_hud(&mut last_hud_respawn, true);
                 let _ = tick_panel_open();
                 thread::spawn(|| maybe_silent_reset_check());
             }
@@ -233,6 +235,7 @@ fn spawn_hook_worker(shared: Arc<SharedState>) {
             if last_heartbeat.elapsed() >= hb_interval {
                 last_heartbeat = Instant::now();
                 let now = now_epoch();
+                crate::hud_ctl::maybe_respawn_hud(&mut last_hud_respawn, false);
                 let cur_session_mt = crate::core::unified_session_mtime_epoch();
                 if cur_session_mt > last_session_mt + 0.5 {
                     last_session_mt = cur_session_mt;

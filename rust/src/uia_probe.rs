@@ -1,4 +1,8 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::PathBuf;
+use std::time::SystemTime;
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AgPaneRect {
@@ -493,6 +497,232 @@ pub fn compute_uia_wait_ms(active: bool, hwnd_raw: isize, ag_foreground: bool) -
         Some(1000)
     } else {
         Some(5000)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppStorageAuxPane {
+    pub is_open: bool,
+    pub active_side_cid: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppStorageLayout {
+    pub sidebar_width: f64,
+    pub aux_pane_width: f64,
+    pub zoom_level: f64,
+    pub panes: HashMap<String, AppStorageAuxPane>,
+}
+
+fn parse_embedded_json(v: &Value) -> Option<Value> {
+    match v {
+        Value::Object(_) => Some(v.clone()),
+        Value::String(s) => serde_json::from_str::<Value>(s).ok(),
+        _ => None,
+    }
+}
+
+fn parse_json_f64(v: Option<&Value>, default: f64) -> f64 {
+    match v {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(default),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(default),
+        _ => default,
+    }
+}
+
+/// Pure local-disk parser for Antigravity's `%APPDATA%\Antigravity\app_storage.json`.
+/// Zero UIA / zero AXTree / zero private RPCs.
+pub fn parse_app_storage_layout(raw: &str) -> Option<AppStorageLayout> {
+    let root: Value = serde_json::from_str(raw).ok()?;
+    let obj = root.as_object()?;
+    let sidebar_width = parse_json_f64(obj.get("sidebarWidth"), 256.0).clamp(0.0, 640.0);
+    let aux_pane_width = parse_json_f64(obj.get("auxPaneWidth"), 45.0);
+    let zoom_level = parse_json_f64(obj.get("zoomLevel"), 0.0).clamp(-3.0, 5.0);
+
+    let mut panes: HashMap<String, AppStorageAuxPane> = HashMap::new();
+    if let Some(v1) = obj.get("aux-pane-session").and_then(parse_embedded_json) {
+        if let Some(cp) = v1.get("conversationPanes").and_then(|v| v.as_object()) {
+            for (cid, entry) in cp {
+                let open = entry
+                    .get("isPaneOpen")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                panes.entry(cid.clone()).or_default().is_open = open;
+            }
+        }
+    }
+    if let Some(v2) = obj.get("aux-pane-v2-session").and_then(parse_embedded_json) {
+        if let Some(cp) = v2.get("conversationPanes").and_then(|v| v.as_object()) {
+            for (cid, entry) in cp {
+                let active_id = entry
+                    .get("activeTabId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let mut side_cid = String::new();
+                if let Some(rest) = active_id.strip_prefix("side_question__") {
+                    if is_uuid_token(rest) {
+                        side_cid = rest.to_string();
+                    }
+                }
+                if side_cid.is_empty() && !active_id.is_empty() {
+                    if let Some(tabs) = entry.get("tabs").and_then(|v| v.as_array()) {
+                        for tab in tabs {
+                            if tab.get("id").and_then(|v| v.as_str()) == Some(active_id) {
+                                if let Some(sc) = tab
+                                    .get("content")
+                                    .and_then(|c| c.get("sideQuestionView"))
+                                    .and_then(|s| s.get("cascadeId"))
+                                    .and_then(|v| v.as_str())
+                                {
+                                    if is_uuid_token(sc) {
+                                        side_cid = sc.to_string();
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !side_cid.is_empty() {
+                    panes.entry(cid.clone()).or_default().active_side_cid = side_cid;
+                }
+            }
+        }
+    }
+
+    Some(AppStorageLayout {
+        sidebar_width,
+        aux_pane_width,
+        zoom_level,
+        panes,
+    })
+}
+
+pub fn antigravity_app_storage_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .map(|p| PathBuf::from(p).join("Antigravity").join("app_storage.json"))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn build_probe_from_app_storage(
+    layout: &AppStorageLayout,
+    hwnd_raw: isize,
+    client_box: AgPaneRect,
+    dpi: f32,
+    main_cid: &str,
+    side_title: &str,
+) -> AgUiProbe {
+    let mut out = AgUiProbe {
+        hwnd_raw,
+        main_cid: main_cid.to_string(),
+        ..Default::default()
+    };
+    if client_box.width() < 260 || client_box.height() < 180 {
+        return out;
+    }
+
+    let dpi_scale = if dpi >= 96.0 { (dpi as f64) / 96.0 } else { 1.0 };
+    let zoom_factor = 1.2_f64.powf(layout.zoom_level) * dpi_scale;
+    let top_min = client_box.top + (38.0 * zoom_factor).round() as i32;
+    let sidebar_w = (layout.sidebar_width * zoom_factor).round() as i32;
+    let work_left = if sidebar_w > 0 && sidebar_w < client_box.width() - 260 {
+        client_box.left + sidebar_w
+    } else {
+        client_box.left
+    };
+    let work_w = (client_box.right - work_left).max(0);
+
+    let active_side = if main_cid.is_empty() {
+        None
+    } else {
+        layout
+            .panes
+            .get(main_cid)
+            .filter(|p| p.is_open && !p.active_side_cid.is_empty())
+            .map(|p| p.active_side_cid.as_str())
+    };
+
+    if let Some(side_cid) = active_side {
+        if work_w >= 420 {
+            let raw_aux = layout.aux_pane_width;
+            let aux_px_f = if raw_aux > 100.0 {
+                raw_aux * zoom_factor
+            } else if raw_aux >= 10.0 && raw_aux <= 90.0 {
+                (work_w as f64) * (raw_aux / 100.0)
+            } else {
+                (work_w as f64) * 0.45
+            };
+            let min_pane = 180;
+            let max_aux = (work_w - min_pane).max(min_pane);
+            let aux_px = (aux_px_f.round() as i32).clamp(min_pane, max_aux);
+            let split_x = (client_box.right - aux_px)
+                .clamp(work_left + min_pane, client_box.right - min_pane);
+
+            out.side_cid = side_cid.to_string();
+            out.side_title = side_title.to_string();
+            out.has_side_pane = true;
+            out.main_pane = Some(AgPaneRect {
+                left: work_left,
+                top: top_min,
+                right: split_x,
+                bottom: client_box.bottom,
+            });
+            out.side_pane = Some(AgPaneRect {
+                left: split_x,
+                top: top_min,
+                right: client_box.right,
+                bottom: client_box.bottom,
+            });
+            return out;
+        }
+    }
+
+    out.has_side_pane = false;
+    out.main_pane = Some(AgPaneRect {
+        left: work_left,
+        top: top_min,
+        right: client_box.right,
+        bottom: client_box.bottom,
+    });
+    out
+}
+
+#[derive(Default)]
+pub struct AppStorageCache {
+    mtime: Option<SystemTime>,
+    size: u64,
+    layout: Option<AppStorageLayout>,
+}
+
+impl AppStorageCache {
+    /// Returns `(layout_ref, changed)` using a single `fs::metadata` stat on steady-state ticks.
+    pub fn load_if_changed(&mut self, path: &PathBuf) -> (Option<&AppStorageLayout>, bool) {
+        let Ok(meta) = fs::metadata(path) else {
+            return (self.layout.as_ref(), false);
+        };
+        let mtime = meta.modified().ok();
+        let size = meta.len();
+        if self.layout.is_some() && self.mtime == mtime && self.size == size {
+            return (self.layout.as_ref(), false);
+        }
+        let Ok(raw) = fs::read_to_string(path) else {
+            return (self.layout.as_ref(), false);
+        };
+        if let Some(parsed) = parse_app_storage_layout(&raw) {
+            self.mtime = mtime;
+            self.size = size;
+            self.layout = Some(parsed);
+            (self.layout.as_ref(), true)
+        } else {
+            // Keep last valid layout if file was caught mid-write.
+            (self.layout.as_ref(), false)
+        }
     }
 }
 
@@ -1616,5 +1846,56 @@ mod tests {
         assert_eq!(out.main_pane.unwrap().left, 358);
         assert_eq!(out.main_pane.unwrap().right, 1370);
         assert_eq!(classify_cursor_zone(&out, 1100, 500), PaneZone::Main);
+    }
+
+    #[test]
+    fn test_app_storage_layout_and_exact_split_geometry() {
+        let sample = r#"{
+            "sidebarWidth": "256",
+            "auxPaneWidth": "66.59267480577137",
+            "zoomLevel": "0.5",
+            "aux-pane-session": "{\"conversationPanes\":{\"main-open\":{\"isPaneOpen\":true,\"tabs\":[]},\"main-closed\":{\"isPaneOpen\":false,\"tabs\":[]},\"main-bgtask\":{\"isPaneOpen\":true,\"tabs\":[]}}}",
+            "aux-pane-v2-session": "{\"version\":1,\"conversationPanes\":{\"main-open\":{\"tabs\":[{\"id\":\"side_question__58743671-8938-48b1-a867-6aa07cefd35b\",\"content\":{\"type\":\"sideQuestionView\",\"sideQuestionView\":{\"cascadeId\":\"58743671-8938-48b1-a867-6aa07cefd35b\",\"parentCascadeId\":\"main-open\"}}}],\"activeTabId\":\"side_question__58743671-8938-48b1-a867-6aa07cefd35b\"},\"main-closed\":{\"tabs\":[],\"activeTabId\":\"side_question__aaaaaaaa-1111-2222-3333-444444444444\"},\"main-bgtask\":{\"tabs\":[],\"activeTabId\":\"bgtask__main-bgtask/task-1\"}}}"
+        }"#;
+        let layout = parse_app_storage_layout(sample).unwrap();
+        let client = AgPaneRect {
+            left: 307,
+            top: 143,
+            right: 1575,
+            bottom: 934,
+        };
+        let p_open = build_probe_from_app_storage(
+            &layout,
+            133230,
+            client,
+            96.0,
+            "main-open",
+            "Project Code Review And Fix Plan",
+        );
+        assert!(p_open.has_side_pane);
+        assert_eq!(p_open.side_cid, "58743671-8938-48b1-a867-6aa07cefd35b");
+        let mp = p_open.main_pane.unwrap();
+        let sp = p_open.side_pane.unwrap();
+        // 256 * 1.2^0.5 = 280.4 -> 307 + 280 = 587
+        assert!((mp.left - 587).abs() <= 2, "mp.left={}", mp.left);
+        // 1575 - (1575 - 587) * 0.6659267 = 917 (observed screenshot splitter: 307 + 611 = 918)
+        assert!((sp.left - 918).abs() <= 2, "sp.left={}", sp.left);
+        assert_eq!(classify_cursor_zone(&p_open, 307 + 120, 400), PaneZone::None);
+        assert_eq!(classify_cursor_zone(&p_open, 307 + 450, 400), PaneZone::Main);
+        assert_eq!(classify_cursor_zone(&p_open, 307 + 850, 400), PaneZone::Side);
+        assert_eq!(classify_cursor_zone(&p_open, 307 + 450, 740), PaneZone::Main);
+        assert_eq!(classify_cursor_zone(&p_open, 307 + 850, 740), PaneZone::Side);
+
+        let p_closed =
+            build_probe_from_app_storage(&layout, 133230, client, 96.0, "main-closed", "");
+        assert!(!p_closed.has_side_pane);
+        assert!(p_closed.side_cid.is_empty());
+
+        let p_bgtask =
+            build_probe_from_app_storage(&layout, 133230, client, 96.0, "main-bgtask", "");
+        assert!(!p_bgtask.has_side_pane);
+
+        let p_empty = build_probe_from_app_storage(&layout, 133230, client, 96.0, "", "");
+        assert!(!p_empty.has_side_pane);
     }
 }

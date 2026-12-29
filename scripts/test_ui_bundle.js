@@ -206,7 +206,10 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   const scheduled = [];
   const ctx = {
     console, Date, Math, Number, String, Boolean, Array, Map, Set, JSON, RegExp, Error, Promise,
-    navigator: { platform: "Win32", userAgent: "Win64" },
+    navigator: {
+      platform: opts.platform || "Win32",
+      userAgent: opts.userAgent || (opts.platform && !/win/i.test(opts.platform) ? opts.platform : "Win64")
+    },
     setTimeout: (fn) => { scheduled.push(fn); return scheduled.length; },
     clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
     requestAnimationFrame: (fn) => fn(),
@@ -260,6 +263,9 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   }
   if (opts.openUpdateModal) {
     appEl._trigger("click", { target: { closest: () => ({ id: "btn-update", dataset: {} }) } });
+  }
+  if (opts.openSettings) {
+    appEl._trigger("click", { target: { closest: (sel) => (sel === "button" ? { id: "btn-settings", dataset: {} } : null) } });
   }
   if (opts.openResetModal) {
     appEl._trigger("click", { target: { closest: () => ({ id: "btn-reset-research", dataset: {} }) } });
@@ -762,8 +768,12 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     resetResearch: agyResetFixture
   });
   assert(
-    agyProbeModal.includes("官方 CLI 实时额度") && agyProbeModal.includes("agy usage --json") && agyProbeModal.includes("Claude / GPT 配额"),
+    agyProbeModal.includes("官方 CLI 实时额度") && agyProbeModal.includes("agy usage --json") && agyProbeModal.includes("rst-probe-grid is-two"),
     "Official agy_cli probe UI cards missing"
+  );
+  assert(
+    !agyProbeModal.includes("Claude / GPT 配额") && !agyProbeModal.includes("Claude / GPT (3P)") && !agyProbeModal.includes("3P "),
+    "Reset modal must NOT display GPT/Claude (3P) quota cells"
   );
   assert(
     agyProbeModal.includes("rst-sources-row") && agyProbeModal.includes("多源 3/4") && agyProbeModal.includes("保留原周刷时间") && agyProbeModal.includes("3 源交叉确认") && agyProbeModal.includes("1w 刷新"),
@@ -857,8 +867,28 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
             installed: true,
             updated_version: "1.6.4",
             message: "已安装官方 agy CLI v1.6.4",
-            progress: { status: "done", phase: "done", pct: 100 },
-            snapshot: { ...fixture, connected: true, status_state: "connected", last_error: "", agy_cli: { ok: true, installed: true, has_update: false, current_version: "1.6.4", latest_version: "1.6.4" } }
+            progress: { status: "done", phase: "done", pct: 100, started_at_ms: 1798533450000 },
+            // Intentionally include a stale running/syncing progress inside snapshot to verify
+            // finishAgyCliUpdateResult never re-arms the poller or freezes the syncing banner.
+            snapshot: {
+              ...fixture,
+              connected: true,
+              status_state: "connected",
+              last_error: "",
+              agy_cli: {
+                ok: true,
+                installed: true,
+                has_update: false,
+                current_version: "1.6.4",
+                latest_version: "1.6.4",
+                update_progress: {
+                  status: "running",
+                  phase: "syncing",
+                  started_at_ms: 1798533450000,
+                  message: "安装完成，正在同步账号登录态与实时额度…"
+                }
+              }
+            }
           }
         };
       }
@@ -874,8 +904,13 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
     "Live download progress bar (MB, %, button text) missing during background install"
   );
   assert(
-    !agyDoneHtml.includes("agy-prog-wrap") && !agyDoneHtml.includes("未检测到官方 agy CLI"),
-    "Progress bar and offline error banner must clear once install completes and syncs"
+    !agyDoneHtml.includes("agy-prog-wrap") && !agyDoneHtml.includes("未检测到官方 agy CLI") && !agyDoneHtml.includes("正在同步账号登录态"),
+    "Progress bar, syncing banner, and offline error banner must clear once install completes and syncs"
+  );
+  assert.strictEqual(
+    agyToolCalls.filter((a) => a.status_only === true).length,
+    1,
+    "Completed update must not re-arm status_only polling loop"
   );
 
   const { html: agyErrHtml } = await renderWithState("all", false, (s) => {
@@ -895,6 +930,56 @@ function renderWithState(viewMode, privacyMode, mutateFn, opts = {}) {
   assert(
     agyErrHtml.includes("Simulated network failure") && agyErrHtml.includes('id="btn-banner-open-update"'),
     "CLI install error must be visible directly on main dashboard banner when modal is closed"
+  );
+
+  // Negative regression test: GPT/Claude (3P) quota must never be displayed on dashboard cards
+  const htmlNoThirdParty = renderWithState("all", false, (s) => {
+    s.accounts[0].pools.third_party = {
+      fraction_5h: null,
+      raw_fraction_5h: 1.0,
+      disabled_5h: true,
+      fraction_1w: 0.0,
+      week_locked: true,
+      effective_fraction: 0.0,
+      effective_window: "weekly"
+    };
+    s.accounts[1].pools.third_party = { fraction_5h: 1.0, fraction_1w: 0.0 };
+    s.accounts[2].pools.third_party = {
+      fraction_5h: 0.14,
+      fraction_1w: 0.80,
+      effective_fraction: 0.14,
+      effective_window: "5h"
+    };
+    s.accounts[3].pools.third_party = {
+      fraction_5h: 0.85,
+      fraction_1w: 0.32,
+      effective_fraction: 0.32,
+      effective_window: "weekly"
+    };
+  });
+  assert(
+    !htmlNoThirdParty.includes("3P ") &&
+    !htmlNoThirdParty.includes("tp-pill") &&
+    !htmlNoThirdParty.includes("Claude / GPT (3P)") &&
+    !htmlNoThirdParty.includes("Claude / GPT 配额"),
+    "Main dashboard cards must NOT display any 3P / GPT / Claude quota pills or tooltips"
+  );
+
+  // CLI --statusline integration card & 1-click copy command in Settings popover (Windows & Unix)
+  const htmlSettingsWin = renderWithState("all", false, null, { openSettings: true, platform: "Win32" });
+  assert(
+    htmlSettingsWin.includes('id="btn-cli-statusline-copy"') &&
+    htmlSettingsWin.includes("复制 CLI 状态栏命令") &&
+    htmlSettingsWin.includes("model.quota_bucket") &&
+    htmlSettingsWin.includes("零子进程被动同步") &&
+    htmlSettingsWin.includes('/statusline &quot;~/.gemini/config/plugins/quota-matrix/bin/quota-matrix.exe --statusline&quot;'),
+    "Settings popover missing CLI --statusline integration row or Windows command"
+  );
+  const htmlSettingsUnix = renderWithState("all", false, null, { openSettings: true, platform: "MacIntel" });
+  assert(
+    htmlSettingsUnix.includes('/statusline &quot;~/.gemini/config/plugins/quota-matrix/bin/quota-matrix --statusline&quot;') &&
+    !htmlSettingsUnix.includes("quota-matrix.exe --statusline"),
+    "Settings popover CLI --statusline command must use Unix binary path on non-Windows platforms"
   );
 
   console.log("UI_BUNDLE_TESTS_OK");

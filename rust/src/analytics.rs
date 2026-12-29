@@ -7,11 +7,171 @@ use crate::storage::now_epoch;
 use serde_json::{json, Map, Value};
 use std::cmp::Ordering;
 
+/// Selects the tightest enabled quota bucket per `agy v1.6.5`'s `model.quota_bucket` rule:
+/// lowest remaining fraction wins; ties break by soonest future reset (`reset > now`).
+pub fn pick_tightest_bucket(
+    b5h: Option<(f64, f64)>,
+    bwk: Option<(f64, f64)>,
+    now: f64,
+) -> Option<(f64, f64, &'static str)> {
+    match (b5h, bwk) {
+        (Some((f5, r5)), None) => Some((f5, r5, "5h")),
+        (None, Some((fw, rw))) => Some((fw, rw, "weekly")),
+        (None, None) => None,
+        (Some((f5, r5)), Some((fw, rw))) => {
+            if f5 < fw - 1e-6 {
+                Some((f5, r5, "5h"))
+            } else if fw < f5 - 1e-6 {
+                Some((fw, rw, "weekly"))
+            } else {
+                let r5_fut = if r5 > now { Some(r5) } else { None };
+                let rw_fut = if rw > now { Some(rw) } else { None };
+                match (r5_fut, rw_fut) {
+                    (Some(a), Some(b)) if b < a - 1e-6 => Some((fw, rw, "weekly")),
+                    (None, Some(_)) => Some((fw, rw, "weekly")),
+                    _ => Some((f5, r5, "5h")),
+                }
+            }
+        }
+    }
+}
+
+/// Builds a backward-compatible `third_party` quota pool object following the `agy v1.6.5`
+/// disabled-bucket and tightest-enabled-bucket semantics.
+pub fn build_third_party_pool(
+    en_5h: Option<(f64, f64)>,
+    raw_fraction_5h: Option<f64>,
+    disabled_5h: bool,
+    en_1w: Option<(f64, f64)>,
+    disabled_1w: bool,
+    now: f64,
+    updated: f64,
+) -> Value {
+    let en_5h = if disabled_5h {
+        None
+    } else {
+        en_5h.map(|(f, r)| (f.clamp(0.0, 1.0), r))
+    };
+    let en_1w = if disabled_1w {
+        None
+    } else {
+        en_1w.map(|(f, r)| (f.clamp(0.0, 1.0), r))
+    };
+    let raw_f5 = raw_fraction_5h
+        .or_else(|| en_5h.map(|x| x.0))
+        .map(|f| f.clamp(0.0, 1.0));
+    let reset_5h = en_5h.map(|x| x.1).unwrap_or(0.0);
+    let reset_1w = en_1w.map(|x| x.1).unwrap_or(0.0);
+    let fraction_1w = en_1w.map(|x| x.0);
+
+    let week_locked = en_1w
+        .map(|(wf, wr)| wf <= WEEKLY_LIMIT_FRACTION && (wr <= 0.0 || wr > now))
+        .unwrap_or(false);
+
+    let fraction_5h = if disabled_5h {
+        None
+    } else if week_locked {
+        Some(0.0)
+    } else {
+        en_5h.map(|x| x.0)
+    };
+
+    let (effective_fraction, effective_window, effective_reset) = if week_locked {
+        (Some(0.0), Some("weekly"), reset_1w)
+    } else if let Some((ef, er, ew)) = pick_tightest_bucket(en_5h, en_1w, now) {
+        (Some(ef), Some(ew), er)
+    } else {
+        (None, None, 0.0)
+    };
+
+    json!({
+        "fraction_5h": fraction_5h,
+        "raw_fraction_5h": raw_f5,
+        "disabled_5h": disabled_5h,
+        "reset_5h": reset_5h,
+        "fraction_1w": fraction_1w,
+        "disabled_1w": disabled_1w,
+        "reset_1w": reset_1w,
+        "week_locked": week_locked,
+        "effective_fraction": effective_fraction,
+        "effective_window": effective_window,
+        "effective_reset": effective_reset,
+        "updated": updated,
+    })
+}
+
+/// Normalizes both current (`agy v1.6.5+`) and legacy persisted `third_party` records so
+/// old cached state with `fraction_1w <= WEEKLY_LIMIT_FRACTION` never presents dummy `100%` 5h quota.
+pub fn normalize_third_party(tp: &Value, now: f64) -> Option<Value> {
+    let obj = tp.as_object()?;
+    if obj.is_empty() {
+        return None;
+    }
+    let disabled_5h = obj
+        .get("disabled_5h")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disabled_1w = obj
+        .get("disabled_1w")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let raw_fraction_5h = obj
+        .get("raw_fraction_5h")
+        .and_then(|v| v.as_f64())
+        .or_else(|| obj.get("fraction_5h").and_then(|v| v.as_f64()))
+        .map(|f| f.clamp(0.0, 1.0));
+
+    let r5 = if disabled_5h {
+        0.0
+    } else {
+        obj.get("reset_5h").and_then(|v| v.as_f64()).unwrap_or(0.0)
+    };
+    let en_5h = if disabled_5h {
+        None
+    } else {
+        obj.get("fraction_5h")
+            .and_then(|v| v.as_f64())
+            .map(|f| (f.clamp(0.0, 1.0), r5))
+    };
+
+    let r1 = if disabled_1w {
+        0.0
+    } else {
+        obj.get("reset_1w").and_then(|v| v.as_f64()).unwrap_or(0.0)
+    };
+    let en_1w = if disabled_1w {
+        None
+    } else {
+        obj.get("fraction_1w")
+            .and_then(|v| v.as_f64())
+            .map(|f| (f.clamp(0.0, 1.0), r1))
+    };
+
+    let updated = obj.get("updated").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+    Some(build_third_party_pool(
+        en_5h,
+        raw_fraction_5h,
+        disabled_5h,
+        en_1w,
+        disabled_1w,
+        now,
+        updated,
+    ))
+}
+
 pub fn effective_pool(acct: &Value, now: f64) -> Option<Value> {
     let fams = acct.get("families").and_then(|v| v.as_object())?;
-    if fams.is_empty() {
+    let enabled_fams: Vec<(&String, &Value)> = fams
+        .iter()
+        .filter(|(_, v)| !v.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false))
+        .collect();
+    if enabled_fams.is_empty() {
         // Fallback when only weekly_info exists
-        let wi = acct.get("weekly_info")?;
+        let wi = acct
+            .get("weekly_info")
+            .filter(|w| !w.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false))?;
         let wf = wi.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let wr = wi.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let is_wk_out = wf <= WEEKLY_LIMIT_FRACTION && (wr <= 0.0 || wr > now);
@@ -28,15 +188,19 @@ pub fn effective_pool(acct: &Value, now: f64) -> Option<Value> {
         }));
     }
 
-    // Prefer lowest remaining fraction among Gemini families
+    // Prefer lowest remaining fraction among enabled Gemini families; break ties by soonest future reset
     let mut chosen: Option<(&String, &Value)> = None;
-    for (k, v) in fams {
+    for (k, v) in enabled_fams {
         let vf = v.get("fraction").and_then(|x| x.as_f64()).unwrap_or(1.0);
+        let vr = v.get("reset").and_then(|x| x.as_f64()).unwrap_or(0.0);
         match chosen {
             None => chosen = Some((k, v)),
             Some((_, prev)) => {
                 let pf = prev.get("fraction").and_then(|x| x.as_f64()).unwrap_or(1.0);
+                let pr = prev.get("reset").and_then(|x| x.as_f64()).unwrap_or(0.0);
                 if vf < pf - 1e-6 {
+                    chosen = Some((k, v));
+                } else if (vf - pf).abs() <= 1e-6 && vr > now && (pr <= now || vr < pr - 1e-6) {
                     chosen = Some((k, v));
                 }
             }
@@ -51,7 +215,9 @@ pub fn effective_pool(acct: &Value, now: f64) -> Option<Value> {
     let fam_reset = fam.get("reset").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let fam_win = fam.get("window").and_then(|v| v.as_str()).unwrap_or("5h");
 
-    let wi = acct.get("weekly_info");
+    let wi = acct
+        .get("weekly_info")
+        .filter(|w| !w.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false));
     let wi_frac = wi.and_then(|w| w.get("fraction")).and_then(|v| v.as_f64());
     let wi_reset = wi
         .and_then(|w| w.get("reset"))
@@ -591,7 +757,9 @@ pub fn get_snapshot(st: &Value, now_override: Option<f64>) -> Value {
             })
             .unwrap_or_default();
 
-        let tp_pool = acct.get("third_party").cloned().filter(|v| !v.is_null());
+        let tp_pool = acct
+            .get("third_party")
+            .and_then(|v| normalize_third_party(v, now));
 
         let wi = acct.get("weekly_info").map(|w| {
             let wf = w.get("fraction").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -1081,5 +1249,152 @@ mod tests {
             snap["fleet"]["recommended_backup"]["email"],
             "full100@example.com"
         );
+    }
+
+    #[test]
+    fn test_normalize_third_party_legacy_week_locked_and_disabled() {
+        let now = 1_800_000_000.0;
+        let reset_1w = now + 14.0 * 3600.0;
+
+        // Legacy persisted state: dummy 1.0 on 5h while 1w is 0.0 (week-locked)
+        let legacy = json!({
+            "fraction_5h": 1.0,
+            "reset_5h": 0.0,
+            "fraction_1w": 0.0,
+            "reset_1w": reset_1w,
+            "updated": now - 30.0,
+        });
+        let norm = normalize_third_party(&legacy, now).unwrap();
+        assert_eq!(norm["week_locked"], true);
+        assert_eq!(norm["fraction_5h"], 0.0);
+        assert_eq!(norm["raw_fraction_5h"], 1.0);
+        assert_eq!(norm["disabled_5h"], false);
+        assert_eq!(norm["fraction_1w"], 0.0);
+        assert_eq!(norm["disabled_1w"], false);
+        assert_eq!(norm["effective_fraction"], 0.0);
+        assert_eq!(norm["effective_window"], "weekly");
+        assert_eq!(norm["effective_reset"], reset_1w);
+
+        // Legacy persisted state at <= 0.05 without reset_1w
+        let legacy_no_rst = json!({
+            "fraction_5h": 0.92,
+            "fraction_1w": 0.04,
+            "updated": now,
+        });
+        let norm_nr = normalize_third_party(&legacy_no_rst, now).unwrap();
+        assert_eq!(norm_nr["week_locked"], true);
+        assert_eq!(norm_nr["fraction_5h"], 0.0);
+        assert_eq!(norm_nr["raw_fraction_5h"], 0.92);
+        assert_eq!(norm_nr["effective_fraction"], 0.0);
+        assert_eq!(norm_nr["effective_window"], "weekly");
+
+        // v1.6.5 live persisted state: disabled_5h = true, dummy raw_fraction_5h = 1.0
+        let v165 = json!({
+            "fraction_5h": Value::Null,
+            "raw_fraction_5h": 1.0,
+            "disabled_5h": true,
+            "reset_5h": 0.0,
+            "fraction_1w": 0.0,
+            "disabled_1w": false,
+            "reset_1w": reset_1w,
+            "week_locked": true,
+            "effective_fraction": 0.0,
+            "effective_window": "weekly",
+            "effective_reset": reset_1w,
+            "updated": now,
+        });
+        let norm_v = normalize_third_party(&v165, now).unwrap();
+        assert!(norm_v["fraction_5h"].is_null());
+        assert_eq!(norm_v["raw_fraction_5h"], 1.0);
+        assert_eq!(norm_v["disabled_5h"], true);
+        assert_eq!(norm_v["week_locked"], true);
+        assert_eq!(norm_v["effective_fraction"], 0.0);
+        assert_eq!(norm_v["effective_window"], "weekly");
+        assert_eq!(norm_v["effective_reset"], reset_1w);
+    }
+
+    #[test]
+    fn test_normalize_third_party_tightest_and_tie_break() {
+        let now = 1_800_000_000.0;
+
+        // 1w tighter than 5h (not week-locked)
+        let wk_tighter = json!({
+            "fraction_5h": 0.85,
+            "reset_5h": now + 3600.0,
+            "fraction_1w": 0.42,
+            "reset_1w": now + 86400.0,
+            "updated": now,
+        });
+        let n1 = normalize_third_party(&wk_tighter, now).unwrap();
+        assert_eq!(n1["week_locked"], false);
+        assert_eq!(n1["effective_fraction"], 0.42);
+        assert_eq!(n1["effective_window"], "weekly");
+        assert_eq!(n1["effective_reset"], now + 86400.0);
+
+        // Tie on remaining_fraction breaks by soonest future reset (weekly resets sooner than 5h)
+        let tie_wk_sooner = json!({
+            "fraction_5h": 0.50,
+            "reset_5h": now + 14400.0,
+            "fraction_1w": 0.50,
+            "reset_1w": now + 3600.0,
+            "updated": now,
+        });
+        let n2 = normalize_third_party(&tie_wk_sooner, now).unwrap();
+        assert_eq!(n2["effective_fraction"], 0.50);
+        assert_eq!(n2["effective_window"], "weekly");
+        assert_eq!(n2["effective_reset"], now + 3600.0);
+
+        // Tie on remaining_fraction breaks by soonest future reset (5h resets sooner than weekly)
+        let tie_5h_sooner = json!({
+            "fraction_5h": 0.50,
+            "reset_5h": now + 3600.0,
+            "fraction_1w": 0.50,
+            "reset_1w": now + 86400.0,
+            "updated": now,
+        });
+        let n3 = normalize_third_party(&tie_5h_sooner, now).unwrap();
+        assert_eq!(n3["effective_fraction"], 0.50);
+        assert_eq!(n3["effective_window"], "5h");
+        assert_eq!(n3["effective_reset"], now + 3600.0);
+
+        // disabled_1w ignores dummy 0.0 on 1w so it does NOT trigger week_locked
+        let dis_1w = json!({
+            "fraction_5h": 0.65,
+            "reset_5h": now + 7200.0,
+            "fraction_1w": 0.0,
+            "disabled_1w": true,
+            "reset_1w": now + 86400.0,
+            "updated": now,
+        });
+        let n4 = normalize_third_party(&dis_1w, now).unwrap();
+        assert_eq!(n4["week_locked"], false);
+        assert!(n4["fraction_1w"].is_null());
+        assert_eq!(n4["effective_fraction"], 0.65);
+        assert_eq!(n4["effective_window"], "5h");
+    }
+
+    #[test]
+    fn test_snapshot_normalizes_legacy_third_party() {
+        let now = 1_800_000_000.0;
+        let reset_1w = now + 50_000.0;
+        let mut st = default_state();
+        st["current"] = json!("u@example.com");
+        st["connected"] = json!(true);
+        st["accounts"]["u@example.com"] = json!({
+            "email": "u@example.com",
+            "first_seen": now - 1000.0,
+            "last_seen": now - 10.0,
+            "families": {"Gemini": {"label": "Gemini", "fraction": 0.88, "reset": now + 10000.0, "window": "5h", "updated": now - 10.0}},
+            "weekly_info": {"fraction": 0.73, "reset": now + 500000.0, "updated": now - 10.0},
+            "third_party": {"fraction_5h": 1.0, "reset_5h": 0.0, "fraction_1w": 0.0, "reset_1w": reset_1w, "updated": now - 10.0},
+        });
+        let snap = get_snapshot(&st, Some(now));
+        let tp = &snap["accounts"][0]["pools"]["third_party"];
+        assert_eq!(tp["week_locked"], true);
+        assert_eq!(tp["effective_fraction"], 0.0);
+        assert_eq!(tp["fraction_5h"], 0.0);
+        assert_eq!(tp["raw_fraction_5h"], 1.0);
+        assert_eq!(tp["effective_window"], "weekly");
+        assert_eq!(tp["effective_reset"], reset_1w);
     }
 }

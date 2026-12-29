@@ -12,6 +12,7 @@ mod hud_win;
 mod mcp_stdio;
 mod proxy;
 mod reset_audit;
+mod statusline;
 mod storage;
 mod timeline;
 mod token_log;
@@ -34,6 +35,8 @@ fn main() {
     let mut is_mcp = false;
     let mut is_hook = false;
     let mut is_hud = false;
+    let mut is_statusline = false;
+    let mut statusline_no_color = false;
     let mut hud_dump_dir: Option<String> = None;
     let mut is_build_ui = false;
     let mut is_check_ui = false;
@@ -45,6 +48,11 @@ fn main() {
             "--mcp" => is_mcp = true,
             "--hook" => is_hook = true,
             "--hud" => is_hud = true,
+            "--statusline" => is_statusline = true,
+            "--statusline-no-color" => {
+                is_statusline = true;
+                statusline_no_color = true;
+            }
             "--hud-dump-png" => {
                 if i + 1 < args.len() {
                     hud_dump_dir = Some(args[i + 1].clone());
@@ -68,6 +76,11 @@ fn main() {
             _ => {}
         }
         i += 1;
+    }
+
+    if is_statusline {
+        statusline::run_statusline(statusline_no_color);
+        return;
     }
 
     if is_build_ui || is_check_ui {

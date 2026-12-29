@@ -90,8 +90,10 @@ pub const DEFAULT_PRICING_PER_M: (f64, f64, f64) = (1.50, 0.20, 8.00);
 pub fn model_pricing_per_m(canon_id: &str, pricing_mode: &str) -> (f64, f64, f64) {
     if pricing_mode == "standard" {
         match canon_id {
-            "gemini-4-carbon" | "orchestrator-carbon" => return (4.00, 0.20, 20.00),
-            "gemini-4-argon" | "orchestrator-argon" => return (0.80, 0.08, 4.00),
+            "gemini-4-carbon" | "gemini-carbon" | "orchestrator-carbon" => {
+                return (4.00, 0.20, 20.00)
+            }
+            "gemini-4-argon" | "gemini-argon" | "orchestrator-argon" => return (0.80, 0.08, 4.00),
             "orchestrator-neon" => return (4.00, 0.20, 20.00),
             _ => {}
         }
@@ -102,13 +104,18 @@ pub fn model_pricing_per_m(canon_id: &str, pricing_mode: &str) -> (f64, f64, f64
         "claude-sonnet-5-5" | "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-4-sonnet" => {
             (3.00, 0.30, 15.00)
         }
-        "gemini-4-hydrogen" | "gemini-2.5-pro" => (1.25, 0.31, 10.00),
-        "gemini-4-helium" | "orchestrator-helium" | "gemini-3.8-pro" => (3.00, 0.30, 15.00),
-        "gemini-4-neon" | "gemini-3.5-pro" | "gemini-3-pro" => (2.00, 0.20, 12.00),
+        "gemini-4-hydrogen" | "gemini-hydrogen" | "orchestrator-hydrogen" | "gemini-2.5-pro" => {
+            (1.25, 0.31, 10.00)
+        }
+        "gemini-4-helium" | "gemini-helium" | "orchestrator-helium" | "gemini-3.8-pro" => {
+            (3.00, 0.30, 15.00)
+        }
+        "gemini-4-neon" | "gemini-neon" | "gemini-3.5-pro" | "gemini-3-pro" => (2.00, 0.20, 12.00),
         "orchestrator-neon" => (2.00, 0.20, 10.00),
-        "gemini-4-carbon" | "orchestrator-carbon" => (2.00, 0.20, 12.00),
+        "gemini-4-carbon" | "gemini-carbon" | "orchestrator-carbon" => (2.00, 0.20, 12.00),
         "gemini-3-flash" | "gemini-4-flash" => (0.50, 0.05, 3.00),
         "gemini-4-argon"
+        | "gemini-argon"
         | "orchestrator-argon"
         | "gemini-3.8-flash"
         | "gemini-flash-worker-agy"
@@ -184,16 +191,34 @@ mod tests {
     #[test]
     fn test_is_gemini_and_normalize_label() {
         assert!(is_gemini_label("Gemini 3.0 Flash"));
+        assert!(is_gemini_label("Gemini Helium"));
+        assert!(is_gemini_label("Gemini 4 Helium"));
         assert!(is_gemini_label("orchestrator-fast"));
+        assert!(is_gemini_label("orchestrator-helium"));
         assert!(is_gemini_label("Orchestrator (Neon)"));
+        assert!(is_gemini_label("Orchestrator (Helium)"));
         assert!(!is_gemini_label("Claude Opus"));
         assert!(!is_gemini_label("Custom Gemini Wrapper"));
         assert_eq!(normalize_label("Gemini 3.0 Pro (High)"), "Gemini 3.0 Pro");
         assert_eq!(normalize_label("Gemini 4 Neon (XHigh)"), "Gemini 4 Neon");
+        assert_eq!(normalize_label("Gemini Helium (XHigh)"), "Gemini Helium");
+        assert_eq!(normalize_label("Gemini 4 Helium (High)"), "Gemini 4 Helium");
         assert_eq!(normalize_label("Gemini 4 Hydrogen (Extra High)"), "Gemini 4 Hydrogen");
         assert_eq!(normalize_label("Gemini 4 Neon (Minimal)"), "Gemini 4 Neon");
         assert_eq!(normalize_label("Orchestrator (Neon)"), "Orchestrator (Neon)");
+        assert_eq!(normalize_label("Orchestrator (Helium)"), "Orchestrator (Helium)");
+        assert_eq!(normalize_label("Orchestrator (Helium) (XHigh)"), "Orchestrator (Helium)");
         assert_eq!(normalize_label("Orchestrator (Argon)"), "Orchestrator (Argon)");
         assert_eq!(normalize_label("Gemini 4 Hydrogen"), "Gemini 4 Hydrogen");
+    }
+
+    #[test]
+    fn test_helium_and_short_model_pricing() {
+        assert_eq!(model_pricing_per_m("gemini-4-helium", "auto"), (3.00, 0.30, 15.00));
+        assert_eq!(model_pricing_per_m("gemini-helium", "standard"), (3.00, 0.30, 15.00));
+        assert_eq!(model_pricing_per_m("orchestrator-helium", "auto"), (3.00, 0.30, 15.00));
+        assert_eq!(model_pricing_per_m("gemini-carbon", "standard"), (4.00, 0.20, 20.00));
+        assert_eq!(model_pricing_per_m("gemini-argon", "standard"), (0.80, 0.08, 4.00));
+        assert_eq!(model_pricing_per_m("gemini-hydrogen", "auto"), (1.25, 0.31, 10.00));
     }
 }

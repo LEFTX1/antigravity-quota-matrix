@@ -665,6 +665,12 @@ fn agy_update_json_cache() -> &'static Mutex<Option<(PathBuf, u64, SystemTime, V
     C.get_or_init(|| Mutex::new(None))
 }
 
+fn invalidate_agy_update_json_cache() {
+    if let Ok(mut g) = agy_update_json_cache().lock() {
+        *g = None;
+    }
+}
+
 fn load_agy_update_cache_cached() -> Option<Value> {
     let cp = agy_update_cache_path();
     let meta = fs::metadata(&cp).ok()?;
@@ -739,7 +745,7 @@ pub fn read_cached_agy_cli_summary() -> Value {
         "error": err_msg,
     });
     let prog = read_agy_cli_update_progress();
-    if prog.get("status").and_then(|v| v.as_str()) != Some("idle") {
+    if prog.get("status").and_then(|v| v.as_str()) == Some("running") {
         if let Some(obj) = out.as_object_mut() {
             obj.insert("update_progress".into(), prog);
         }
@@ -915,6 +921,7 @@ where
     }
     if let Ok(s) = serde_json::to_string(&out) {
         let _ = fs::write(&cache_p, s);
+        invalidate_agy_update_json_cache();
     }
     out
 }
@@ -1225,6 +1232,7 @@ where
     }
     if let Ok(s) = serde_json::to_string(&cache_payload) {
         let _ = fs::write(cp, s);
+        invalidate_agy_update_json_cache();
     }
 
     log_msg(&format!(
@@ -1376,6 +1384,15 @@ where
         if ok {
             set_agy_job_phase("syncing", "安装完成，正在同步账号登录态与实时额度…");
             post_sync_fn(&mut res);
+        }
+        // `post_sync_fn` captures the snapshot while the job is still in `running/syncing`;
+        // strip that transient progress so applying `result.snapshot` never re-arms the poller.
+        if let Some(agy_cli) = res
+            .get_mut("snapshot")
+            .and_then(|s| s.get_mut("agy_cli"))
+            .and_then(|a| a.as_object_mut())
+        {
+            agy_cli.remove("update_progress");
         }
         let finish_ms = (now_epoch() * 1000.0).round() as i64;
         if let Ok(mut g) = agy_update_job().lock() {
@@ -1586,6 +1603,7 @@ where
     }
     if let Ok(s) = serde_json::to_string(&out) {
         let _ = fs::write(&cache_p, s);
+        invalidate_agy_update_json_cache();
     }
     out
 }
@@ -1807,6 +1825,11 @@ where
     };
 
     // Stop running Floating HUD before replacing binary on live installs, then restart after swap
+    let _hud_autostart_guard = if plugin_root_override.is_none() {
+        Some(crate::hud_ctl::suppress_hud_autostart())
+    } else {
+        None
+    };
     let restart_hud = plugin_root_override.is_none() && crate::hud_ctl::is_hud_running();
     if restart_hud {
         let _ = crate::hud_ctl::stop_hud(false);
@@ -2156,8 +2179,13 @@ mod tests {
                 })
             },
             |res| {
+                // Mirror `mcp_stdio.rs`: capture `agy_cli` summary while job is in `syncing` phase.
+                let syncing_summary = read_cached_agy_cli_summary();
+                assert_eq!(syncing_summary["update_progress"]["status"], "running");
+                assert_eq!(syncing_summary["update_progress"]["phase"], "syncing");
                 if let Some(obj) = res.as_object_mut() {
                     obj.insert("synced".into(), json!(true));
+                    obj.insert("snapshot".into(), json!({ "agy_cli": syncing_summary }));
                 }
             },
         );
@@ -2190,6 +2218,14 @@ mod tests {
         assert_eq!(final_st["updated_version"], "1.6.4");
         assert_eq!(final_st["synced"], true);
         assert_eq!(final_st["progress"]["status"], "done");
+        assert!(
+            final_st["snapshot"]["agy_cli"].get("update_progress").is_none(),
+            "Completed job snapshot must not embed stale running/syncing update_progress"
+        );
+        assert!(
+            read_cached_agy_cli_summary().get("update_progress").is_none(),
+            "Cached agy summary must omit update_progress once job is no longer running"
+        );
 
         if let Ok(mut g) = agy_update_job().lock() {
             *g = AgyUpdateJobState::default();

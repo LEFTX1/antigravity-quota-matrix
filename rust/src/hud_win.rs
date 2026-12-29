@@ -6,15 +6,18 @@ use crate::constants::{
 use crate::core::{
     needs_reset_crossing_poll, should_trigger_active_poll, tick, tick_active_poll, tick_reset_check,
 };
-use crate::hud_ctl::{wake_hud, HUD_MUTEX_NAME, HUD_STOP_EVENT_NAME, HUD_WAKE_EVENT_NAME};
+use crate::hud_ctl::{
+    is_window_cloaked, wake_hud, HUD_MUTEX_NAME, HUD_STOP_EVENT_NAME, HUD_WAKE_EVENT_NAME,
+};
 use crate::hud_data::{
     build_sample_hud_snapshot, collect_hud_snapshot_with_uia, fmt_duration_zh, fmt_pct_opt,
-    fmt_tokens_compact, hud_pid_path, HudSnapshot,
+    fmt_tokens_compact, hud_pid_path, resolve_main_cid_from_window_title, HudSnapshot,
 };
 use crate::storage::{load_state_arc, now_epoch, read_notify_port, update_config};
 use crate::token_log::has_recent_transcript_activity;
 use crate::uia_probe::{
-    classify_cursor_zone, AgUiProbe, PaneZone, UiaMonitor, WM_HUD_UIA_UPDATED,
+    antigravity_app_storage_path, build_probe_from_app_storage, classify_cursor_zone, AgPaneRect,
+    AgUiProbe, AppStorageCache, PaneZone, UiaMonitor, WM_HUD_UIA_UPDATED,
 };
 use serde_json::json;
 use std::cell::RefCell;
@@ -55,8 +58,8 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
-    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICBitmap,
@@ -79,20 +82,34 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
-    GetCursorPos, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, IsIconic,
-    IsWindowVisible, KillTimer, LoadCursorW, MsgWaitForMultipleObjects, PeekMessageW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, UpdateLayeredWindow, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect,
+    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    IDC_SIZEALL, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, MsgWaitForMultipleObjects,
+    PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer,
+    SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow, EVENT_OBJECT_DESTROY,
+    EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GW_HWNDPREV, MSG, OBJID_WINDOW,
-    PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GWL_EXSTYLE, GW_HWNDPREV,
+    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW, PM_REMOVE, QS_ALLINPUT,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
+
+const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+const OCCLUDER_MIN_ALPHA: u8 = 10;
+
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmGetWindowAttribute(
+        hwnd: isize,
+        dw_attribute: u32,
+        pv_attribute: *mut std::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
 
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 const WM_HUD_WIN_EVENT: u32 = WM_APP + 18;
@@ -163,6 +180,9 @@ const DEFAULT_HUD_OFFSET_TOP: i32 = 5;
 
 const TIMER_TRACK_ID: usize = 1;
 const TIMER_DATA_ID: usize = 2;
+const TIMER_HOVER_ID: usize = 3;
+const HOVER_POLL_INTERVAL_MS: u32 = 100;
+const STORAGE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const PID_CACHE_TTL: Duration = Duration::from_secs(45);
 const PID_CACHE_EMPTY_TTL: Duration = Duration::from_secs(5);
 const PID_CACHE_MAX_ENTRIES: usize = 256;
@@ -216,6 +236,38 @@ impl PidExeCache {
         self.entries.insert(pid, (name.clone(), now));
         name
     }
+}
+
+fn should_run_hover_timer(
+    visible: bool,
+    ag_fg: bool,
+    minimized: bool,
+    dragging: bool,
+    side_follow: bool,
+    has_side_pane: bool,
+) -> bool {
+    visible && ag_fg && !minimized && !dragging && side_follow && has_side_pane
+}
+
+fn window_client_box_screen(hwnd: HWND) -> Option<AgPaneRect> {
+    let mut rc = RECT::default();
+    let mut origin = POINT::default();
+    unsafe {
+        if GetClientRect(hwnd, &mut rc).is_err() || !ClientToScreen(hwnd, &mut origin).as_bool() {
+            return None;
+        }
+    }
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    if w < 200 || h < 160 {
+        return None;
+    }
+    Some(AgPaneRect {
+        left: origin.x,
+        top: origin.y,
+        right: origin.x + w,
+        bottom: origin.y + h,
+    })
 }
 
 fn desired_track_interval_ms(
@@ -3087,7 +3139,7 @@ fn try_reuse_ag_window(hwnd: HWND, hud_hwnd: HWND, cache: &mut PidExeCache) -> O
         return None;
     }
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_window_cloaked(hwnd) {
             return None;
         }
         let mut pid = 0u32;
@@ -3127,7 +3179,11 @@ fn find_antigravity_window(hud_hwnd: HWND, cache: &mut PidExeCache) -> Option<Ta
     }
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
         let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
-        if hwnd == ctx.hud || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        if hwnd == ctx.hud
+            || !IsWindowVisible(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool()
+            || is_window_cloaked(hwnd)
+        {
             return true.into();
         }
         let mut pid = 0u32;
@@ -3182,6 +3238,44 @@ fn rects_overlap(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
+fn window_occluder_rect(hwnd: HWND) -> Option<RECT> {
+    let mut r = RECT::default();
+    let hr = unsafe {
+        DwmGetWindowAttribute(
+            hwnd.0 as isize,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut r as *mut RECT).cast::<std::ffi::c_void>(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+    };
+    if hr == 0 && r.right > r.left && r.bottom > r.top {
+        return Some(r);
+    }
+    unsafe { GetWindowRect(hwnd, &mut r).ok().map(|_| r) }
+}
+
+fn should_ignore_occluder(
+    cloaked: bool,
+    ex_style: u32,
+    lwa_alpha: Option<u8>,
+    exe: &str,
+) -> bool {
+    if cloaked {
+        return true;
+    }
+    if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
+        return true;
+    }
+    if (ex_style & WS_EX_LAYERED.0) != 0 {
+        if let Some(alpha) = lwa_alpha {
+            if alpha <= OCCLUDER_MIN_ALPHA {
+                return true;
+            }
+        }
+    }
+    exe == "antigravity.exe" || exe == "explorer.exe"
+}
+
 fn is_rect_occluded_above(
     ag_hwnd: HWND,
     hud_hwnd: HWND,
@@ -3205,16 +3299,32 @@ fn is_rect_occluded_above(
             if cur == hud_hwnd || !IsWindowVisible(cur).as_bool() || IsIconic(cur).as_bool() {
                 continue;
             }
-            let mut r = RECT::default();
-            if GetWindowRect(cur, &mut r).is_ok()
-                && (r.right - r.left) >= 120
-                && (r.bottom - r.top) >= 80
-                && rects_overlap(&r, pill_rc)
-            {
+            let cloaked = is_window_cloaked(cur);
+            let ex_style = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+            let lwa_alpha = if (ex_style & WS_EX_LAYERED.0) != 0 {
+                let mut alpha = 255u8;
+                let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if GetLayeredWindowAttributes(cur, None, Some(&mut alpha), Some(&mut flags)).is_ok()
+                    && (flags.0 & LWA_ALPHA.0) != 0
+                {
+                    Some(alpha)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if should_ignore_occluder(cloaked, ex_style, lwa_alpha, "") {
+                continue;
+            }
+            let Some(r) = window_occluder_rect(cur) else {
+                continue;
+            };
+            if (r.right - r.left) >= 120 && (r.bottom - r.top) >= 80 && rects_overlap(&r, pill_rc) {
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(cur, Some(&mut pid));
                 let exe = proc_basename_cached(pid, cache);
-                if exe == "antigravity.exe" || exe == "explorer.exe" {
+                if should_ignore_occluder(cloaked, ex_style, lwa_alpha, &exe) {
                     continue;
                 }
                 return true;
@@ -3312,6 +3422,12 @@ struct HudApp {
     uia: UiaMonitor,
     ui_probe: AgUiProbe,
     last_uia_rev: u64,
+    storage_cache: AppStorageCache,
+    storage_path: Option<std::path::PathBuf>,
+    storage_main_cid: String,
+    storage_title_key: String,
+    last_storage_check: Instant,
+    hover_timer_active: bool,
     last_hover_zone: PaneZone,
     last_focus_zone: PaneZone,
     manual_scope: Option<usize>,
@@ -3486,10 +3602,92 @@ impl HudApp {
         }
     }
 
-    fn sync_hover_scope(&mut self, ag_hwnd: HWND) -> bool {
-        if !self.uia.is_enabled() {
+    fn refresh_storage_probe(
+        &mut self,
+        ag_hwnd: HWND,
+        force_title: bool,
+        force_layout: bool,
+    ) -> bool {
+        if self.uia.is_enabled() {
             return false;
         }
+        let Some(path) = self.storage_path.clone() else {
+            return false;
+        };
+        let title_mismatch = self.last_ag_title != self.storage_title_key;
+        if !force_title
+            && !force_layout
+            && !title_mismatch
+            && self.last_storage_check.elapsed() < STORAGE_CHECK_INTERVAL
+        {
+            return false;
+        }
+        self.last_storage_check = Instant::now();
+        if force_title || title_mismatch {
+            self.storage_title_key = self.last_ag_title.clone();
+            self.storage_main_cid = if self.last_ag_title.is_empty() {
+                String::new()
+            } else {
+                resolve_main_cid_from_window_title(&self.last_ag_title).unwrap_or_default()
+            };
+        }
+        let (layout_opt, _file_changed) = self.storage_cache.load_if_changed(&path);
+        let Some(layout) = layout_opt else {
+            return false;
+        };
+        let Some(client_box) = window_client_box_screen(ag_hwnd) else {
+            return false;
+        };
+        let probe = build_probe_from_app_storage(
+            layout,
+            ag_hwnd.0 as isize,
+            client_box,
+            self.dpi,
+            &self.storage_main_cid,
+            "",
+        );
+        let side_cid_changed =
+            probe.side_cid != self.ui_probe.side_cid && !probe.side_cid.is_empty();
+        let side_closed = self.ui_probe.has_side_pane && !probe.has_side_pane;
+        let conv_ids_changed = probe.main_cid != self.ui_probe.main_cid
+            || probe.side_cid != self.ui_probe.side_cid
+            || probe.has_side_pane != self.ui_probe.has_side_pane;
+        self.ui_probe = probe;
+        if side_cid_changed {
+            self.manual_scope = None;
+            if self.conv_scope > 1 {
+                self.conv_scope = 1;
+            }
+        } else if side_closed {
+            self.manual_scope = None;
+            self.last_hover_zone = PaneZone::None;
+            self.conv_scope = 0;
+        }
+        conv_ids_changed
+    }
+
+    fn update_hover_timer(&mut self, ag_fg: bool) {
+        let desired = should_run_hover_timer(
+            self.visible,
+            ag_fg,
+            self.minimized,
+            self.dragging,
+            self.snap.side_follow,
+            self.ui_probe.has_side_pane,
+        );
+        if desired != self.hover_timer_active {
+            self.hover_timer_active = desired;
+            unsafe {
+                if desired {
+                    let _ = SetTimer(self.hwnd, TIMER_HOVER_ID, HOVER_POLL_INTERVAL_MS, None);
+                } else {
+                    let _ = KillTimer(self.hwnd, TIMER_HOVER_ID);
+                }
+            }
+        }
+    }
+
+    fn sync_hover_scope(&mut self, ag_hwnd: HWND) -> bool {
         if !self.snap.side_follow {
             self.manual_scope = None;
             if !self.expanded && self.conv_scope != 0 {
@@ -3499,6 +3697,15 @@ impl HudApp {
             return false;
         }
         if self.dragging {
+            return false;
+        }
+        // If no side pane is open right now, don't stay stuck on historical closed side chats.
+        if !self.ui_probe.has_side_pane {
+            if self.manual_scope.is_none() && self.conv_scope != 0 {
+                self.conv_scope = 0;
+                self.last_hover_zone = PaneZone::None;
+                return true;
+            }
             return false;
         }
         let mut cur = POINT::default();
@@ -3528,7 +3735,7 @@ impl HudApp {
                     0
                 };
             }
-        } else {
+        } else if self.uia.is_enabled() {
             let ag_fg = unsafe { GetForegroundWindow() == ag_hwnd };
             let fz = self.ui_probe.focused_zone;
             if ag_fg && fz != self.last_focus_zone {
@@ -3540,8 +3747,6 @@ impl HudApp {
                         0
                     };
                 }
-            } else if !self.ui_probe.has_side_pane && self.snap.sides.is_empty() {
-                self.conv_scope = 0;
             }
         }
         self.conv_scope != prev_scope
@@ -3707,6 +3912,7 @@ impl HudApp {
             }
             self.update_track_timer(false);
             self.update_data_timer(false);
+            self.update_hover_timer(false);
             return;
         };
         self.ag_absent_since = None;
@@ -3740,7 +3946,15 @@ impl HudApp {
         self.last_ag_rect = target.rect;
         if title_changed {
             self.last_ag_title = target.title.clone();
-            self.uia.nudge_doc();
+            self.ui_probe = AgUiProbe::default();
+            self.manual_scope = None;
+            self.last_hover_zone = PaneZone::None;
+            self.conv_scope = 0;
+            if self.uia.is_enabled() {
+                self.uia.nudge_doc();
+            } else {
+                let _ = self.refresh_storage_probe(target.hwnd, true, true);
+            }
             self.refresh_snapshot();
             self.dirty = true;
         }
@@ -3783,9 +3997,14 @@ impl HudApp {
         let occluded = !self.dragging
             && is_rect_occluded_above(target.hwnd, self.hwnd, &pill_screen, &mut self.pid_cache);
         let uia_active = !occluded && !self.minimized;
-        self.uia
-            .set_target_state(target.hwnd, target.rect, self.dpi, uia_active, ag_fg);
-        self.apply_uia_update();
+        if self.uia.is_enabled() {
+            self.uia
+                .set_target_state(target.hwnd, target.rect, self.dpi, uia_active, ag_fg);
+            self.apply_uia_update();
+        } else if uia_active && self.refresh_storage_probe(target.hwnd, false, rect_changed) {
+            self.refresh_snapshot();
+            self.dirty = true;
+        }
         if uia_active && self.sync_hover_scope(target.hwnd) {
             self.dirty = true;
         }
@@ -3797,6 +4016,7 @@ impl HudApp {
             }
             self.update_track_timer(false);
             self.update_data_timer(false);
+            self.update_hover_timer(false);
             return;
         }
 
@@ -3819,6 +4039,7 @@ impl HudApp {
         }
         self.update_track_timer(ag_fg);
         self.update_data_timer(ag_fg);
+        self.update_hover_timer(ag_fg);
     }
 
     fn data_tick(&mut self) {
@@ -3842,7 +4063,11 @@ impl HudApp {
         let prev_min = self.minimized;
         let prev_exp = self.expanded;
 
-        self.apply_uia_update();
+        if self.uia.is_enabled() {
+            self.apply_uia_update();
+        } else if !self.last_ag_hwnd.0.is_null() && !self.minimized {
+            let _ = self.refresh_storage_probe(self.last_ag_hwnd, false, false);
+        }
         self.refresh_snapshot();
         if !self.last_ag_hwnd.0.is_null() && !self.minimized && self.sync_hover_scope(self.last_ag_hwnd) {
             self.dirty = true;
@@ -3869,6 +4094,7 @@ impl HudApp {
         }
         self.maybe_auto_refresh();
         self.update_data_timer(ag_fg);
+        self.update_hover_timer(ag_fg);
     }
 
     fn maybe_auto_refresh(&mut self) {
@@ -3941,6 +4167,31 @@ unsafe extern "system" fn hud_wndproc(
                         app.track_tick();
                     } else if wparam.0 == TIMER_DATA_ID {
                         app.data_tick();
+                    } else if wparam.0 == TIMER_HOVER_ID {
+                        let ag_hwnd = app.last_ag_hwnd;
+                        if !ag_hwnd.0.is_null() && app.visible && !app.minimized && !app.dragging {
+                            let mut need_repaint = false;
+                            if !app.uia.is_enabled()
+                                && app.last_storage_check.elapsed() >= STORAGE_CHECK_INTERVAL
+                                && app.refresh_storage_probe(ag_hwnd, false, false)
+                            {
+                                app.refresh_snapshot();
+                                need_repaint = true;
+                            }
+                            if app.sync_hover_scope(ag_hwnd) {
+                                need_repaint = true;
+                            }
+                            if need_repaint {
+                                app.repaint_and_place();
+                            }
+                            let ag_fg = unsafe {
+                                let fg = GetForegroundWindow();
+                                fg == ag_hwnd || fg == app.hwnd
+                            };
+                            app.update_hover_timer(ag_fg);
+                        } else {
+                            app.update_hover_timer(false);
+                        }
                     }
                 }
             });
@@ -4165,6 +4416,7 @@ unsafe extern "system" fn hud_wndproc(
                                 app.conv_scope = 0;
                             }
                             app.repaint_and_place();
+                            app.update_hover_timer(true);
                             if let Some(m) = json!({"hud_side_follow": app.snap.side_follow}).as_object() {
                                 let _ = update_config(m);
                             }
@@ -4215,6 +4467,7 @@ unsafe extern "system" fn hud_wndproc(
                         }
                         app.update_track_timer(true);
                         app.update_data_timer(true);
+                        app.update_hover_timer(true);
                     }
                 }
             });
@@ -4253,6 +4506,7 @@ unsafe extern "system" fn hud_wndproc(
         WM_DESTROY => {
             let _ = KillTimer(hwnd, TIMER_TRACK_ID);
             let _ = KillTimer(hwnd, TIMER_DATA_ID);
+            let _ = KillTimer(hwnd, TIMER_HOVER_ID);
             HUD_APP.with(|cell| {
                 if let Ok(mut g) = cell.try_borrow_mut() {
                     if let Some(app) = g.as_mut() {
@@ -4371,6 +4625,12 @@ pub fn run_floating_hud() -> Result<(), String> {
                 uia,
                 ui_probe: AgUiProbe::default(),
                 last_uia_rev: 0,
+                storage_cache: AppStorageCache::default(),
+                storage_path: antigravity_app_storage_path(),
+                storage_main_cid: String::new(),
+                storage_title_key: String::new(),
+                last_storage_check: Instant::now() - STORAGE_CHECK_INTERVAL,
+                hover_timer_active: false,
                 last_hover_zone: PaneZone::None,
                 last_focus_zone: PaneZone::None,
                 manual_scope: None,
@@ -4539,5 +4799,39 @@ mod tests {
         assert_eq!(desired_data_interval_ms(true, true, false, true), 2_500);
         assert_eq!(desired_data_interval_ms(true, true, false, false), 5_000);
         assert_eq!(desired_data_interval_ms(true, false, false, false), 10_000);
+    }
+
+    #[test]
+    fn test_should_ignore_occluder() {
+        let normal = 0u32;
+        let click_through = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+        let layered = WS_EX_LAYERED.0;
+        // Cloaked shell/UWP windows (e.g. TextInputHost, SystemSettings)
+        assert!(should_ignore_occluder(true, normal, None, "textinputhost.exe"));
+        // Transparent click-through overlays (e.g. Cua.AgentCursorOverlay)
+        assert!(should_ignore_occluder(false, click_through, None, "cua-driver.exe"));
+        // Fully or nearly invisible layered windows (e.g. NVIDIA GeForce Overlay alpha=0)
+        assert!(should_ignore_occluder(false, layered, Some(0), "nvidia overlay.exe"));
+        assert!(should_ignore_occluder(false, layered, Some(10), "helper.exe"));
+        // Visible layered overlay stays a valid occluder
+        assert!(!should_ignore_occluder(false, layered, Some(255), "overlay.exe"));
+        assert!(!should_ignore_occluder(false, layered, None, "overlay.exe"));
+        // Own app and explorer shell are ignored
+        assert!(should_ignore_occluder(false, normal, None, "antigravity.exe"));
+        assert!(should_ignore_occluder(false, normal, None, "explorer.exe"));
+        // Normal opaque foreground/covering windows still occlude properly
+        assert!(!should_ignore_occluder(false, normal, None, "msedge.exe"));
+        assert!(!should_ignore_occluder(false, normal, None, "weixin.exe"));
+    }
+
+    #[test]
+    fn test_should_run_hover_timer() {
+        assert!(should_run_hover_timer(true, true, false, false, true, true));
+        assert!(!should_run_hover_timer(false, true, false, false, true, true));
+        assert!(!should_run_hover_timer(true, false, false, false, true, true));
+        assert!(!should_run_hover_timer(true, true, true, false, true, true));
+        assert!(!should_run_hover_timer(true, true, false, true, true, true));
+        assert!(!should_run_hover_timer(true, true, false, false, false, true));
+        assert!(!should_run_hover_timer(true, true, false, false, true, false));
     }
 }
